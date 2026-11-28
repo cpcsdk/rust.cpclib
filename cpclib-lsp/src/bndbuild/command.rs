@@ -1884,6 +1884,7 @@ mod tests {
         let document = doc(tmp.path().as_std_path(), bnd_content);
         let asm_path = tmp.path().as_std_path().join("broken.asm");
         std::fs::write(&asm_path, "ld a, ,\n").unwrap();
+        let asm_path = std::fs::canonicalize(&asm_path).unwrap();
 
         let full_output = format!(
             "error: Syntax error\n  ┌─ {}:1:7\n  │\n1 │ ld a, ,\n  │       ^ invalid LD: wrong source\n",
@@ -1946,6 +1947,7 @@ mod tests {
         let document = doc(tmp.path().as_std_path(), bnd_content);
         let asm_path = tmp.path().as_std_path().join("demo_code.asm");
         std::fs::write(&asm_path, "    jp demo_run\n").unwrap();
+        let asm_path = std::fs::canonicalize(&asm_path).unwrap();
 
         let msg = format!(
             "Error 1:\nUnable to build birthtro.sna: Error while assembling.\n\
@@ -2075,6 +2077,7 @@ mod tests {
         let tmp = camino_tempfile::tempdir().unwrap();
         let asm_path = tmp.path().join("sna.asm");
         std::fs::write(&asm_path, "fail\n").unwrap();
+        let asm_path = std::fs::canonicalize(&asm_path).unwrap();
         let bnd_document = doc(
             tmp.path().as_std_path(),
             "- tgt: test\n  cmd: basm sna.asm\n"
@@ -2222,6 +2225,7 @@ mod tests {
         let tmp = camino_tempfile::tempdir().unwrap();
         let asm_path = tmp.path().join("broken.asm");
         std::fs::write(&asm_path, "ld a, ,\n").unwrap();
+        let asm_path = std::fs::canonicalize(&asm_path).unwrap();
 
         // A tiny failing script standing in for a real failing tool (e.g.
         // `basm`), whose own stderr references `broken.asm`'s locus in the
@@ -2232,7 +2236,7 @@ mod tests {
             &script_path,
             format!(
                 "#!/bin/sh\necho 'error: Syntax error' >&2\necho '  \u{250c}\u{2500} {}:1:7' >&2\nexit 1\n",
-                asm_path
+                asm_path.display()
             )
         )
         .unwrap();
