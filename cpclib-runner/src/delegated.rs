@@ -711,6 +711,33 @@ impl<E: EventObserver> Runner for DelegatedRunner<E> {
     }
 }
 
+/// Write a tiny `cat`-alike shell script used as the pre‑placed delegated
+/// binary. It prints each readable file to stdout and reports an unreadable
+/// one to stderr with a nonzero exit — the exact shape this test asserts on,
+/// so the test does not depend on a system `cat` that differs across platforms
+/// (macOS keeps it at `/bin/cat` and refuses to run it from arbitrary paths).
+fn write_cat_replacement(dest: &Utf8Path) -> std::io::Result<()> {
+    let script = r#"#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ -r "$1" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            printf '%s\n' "$line"
+        done < "$1"
+    else
+        printf 'cat: %s: No such file or directory\n' "$1" >&2
+        exit 1
+    fi
+    shift
+done
+"#;
+    fs_err::write(dest, script)?;
+    let mut perms = fs_err::metadata(dest)?.permissions();
+    use std::os::unix::fs::PermissionsExt;
+    perms.set_mode(0o755);
+    fs_err::set_permissions(dest, perms)?;
+    Ok(())
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod delegated_stdin_tests {
@@ -737,13 +764,7 @@ mod delegated_stdin_tests {
         let dest_dir = base_cache_folder().join(folder);
         fs_err::create_dir_all(&dest_dir).unwrap();
         let dest_bin = dest_dir.join("cat");
-        fs_err::copy("/usr/bin/cat", &dest_bin).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = fs_err::metadata(&dest_bin).unwrap().permissions();
-            perms.set_mode(0o755);
-            fs_err::set_permissions(&dest_bin, perms).unwrap();
-        }
+        write_cat_replacement(&dest_bin).unwrap();
 
         let cfg = DelegateApplicationDescription::<CapturingObserver>::builder()
             .download_fn_url("unused - is_cached() is true so this never runs")

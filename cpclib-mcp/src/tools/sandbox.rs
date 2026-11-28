@@ -211,7 +211,21 @@ pub(crate) fn clone_project(input: CloneProjectInput) -> ToolResult {
             .map_err(|e| ToolError::io(e.to_string()))?
             .join(&destination)
     };
-    if dest_abs.starts_with(&source) {
+    // The destination may not exist yet (an output), so resolve its deepest
+    // existing ancestor and re-append the tail - mirroring `Sandbox::map`.
+    // Canonicalize before comparing: `source` is already canonicalized above,
+    // and without this the "inside the source" check misses paths that reach an
+    // existing directory through a symlink (e.g. /var -> /private/var on macOS).
+    let dest_norm = fs_err::canonicalize(&dest_abs).or_else(|_| {
+        let name = dest_abs
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("no file name"))?;
+        let dir = dest_abs
+            .parent()
+            .ok_or_else(|| std::io::Error::other("no directory"))?;
+        fs_err::canonicalize(dir).map(|d| d.join(name))
+    });
+    if dest_norm.unwrap_or_else(|_| dest_abs.clone()).starts_with(&source) {
         return Err(ToolError::invalid_input(
             "the destination must not be inside the source"
         ));

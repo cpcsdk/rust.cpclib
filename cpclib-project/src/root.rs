@@ -90,14 +90,12 @@ pub fn project_root_or_own_dir(file: &Path) -> Option<PathBuf> {
 /// base, stopping at the project root.
 pub fn resolve_include_path(filename: &str, from_file: &Path) -> Option<PathBuf> {
     let dirs = ancestor_directories(from_file);
+    // basm ignores the case of file names, so the editor must as well; resolving
+    // through the directory listings means results carry on-disk casing even on
+    // case-insensitive filesystems (macOS), where a plain `exists` check would
+    // fold different-cased names together.
     dirs.iter()
-        .map(|dir| dir.join(filename))
-        .find(|candidate| candidate.exists())
-        // basm ignores the case of file names, so the editor must as well
-        .or_else(|| {
-            dirs.iter()
-                .find_map(|dir| find_ignoring_case(dir, Path::new(filename)))
-        })
+        .find_map(|dir| find_ignoring_case(dir, Path::new(filename)))
 }
 
 /// Look for `relative` below `base`, ignoring the case of each component.
@@ -112,11 +110,11 @@ fn find_ignoring_case(base: &Path, relative: &Path) -> Option<PathBuf> {
             Component::CurDir => continue,
             _ => return None
         };
-        let exact = current.join(name);
-        if exact.exists() {
-            current = exact;
-            continue;
-        }
+        // Resolve the component through the directory listing rather than
+        // `current.join(name)`: on a case-insensitive filesystem (macOS) the
+        // exact path can exist for a differently-cased entry, and keeping the
+        // directive's casing would make the result depend on the filesystem.
+        // The listing returns the on-disk name, so results are stable.
         let wanted = name.to_str()?;
         let mut found = std::fs::read_dir(&current)
             .ok()?
@@ -227,7 +225,8 @@ mod tests {
         assert!(is_project_root(root.as_std_path()));
         assert_eq!(
             project_root(file.as_std_path()).unwrap(),
-            std::fs::canonicalize(root.as_std_path()).unwrap_or(root.as_std_path().to_path_buf())
+            root.as_std_path(),
+            "the walk returns the ancestor directory it stopped at, as given"
         );
 
         let dirs = ancestor_directories(file.as_std_path());
