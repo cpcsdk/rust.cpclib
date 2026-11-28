@@ -232,8 +232,8 @@ async fn test_bndbuild_target_dependency_resolves_across_an_include() {
         .await
         .unwrap();
 
-    let scene_uri = Url::from_file_path(tmp.path().join("scene/build.bnd")).unwrap();
-    let common_uri = Url::from_file_path(tmp.path().join("common.build")).unwrap();
+    let scene_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("scene/build.bnd")).unwrap()).unwrap();
+    let common_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("common.build")).unwrap()).unwrap();
     backend
         .did_open(open_params(
             scene_uri.clone(),
@@ -362,8 +362,8 @@ async fn test_bndbuild_macro_call_resolves_across_an_include() {
         .await
         .unwrap();
 
-    let scene_uri = Url::from_file_path(tmp.path().join("polar_dots/build.bnd")).unwrap();
-    let common_uri = Url::from_file_path(tmp.path().join("common.build")).unwrap();
+    let scene_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("polar_dots/build.bnd")).unwrap()).unwrap();
+    let common_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("common.build")).unwrap()).unwrap();
     backend
         .did_open(open_params(scene_uri.clone(), "bndbuild", scene_text))
         .await;
