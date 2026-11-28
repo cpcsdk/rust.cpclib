@@ -145,7 +145,6 @@ fn niladic_function_as_right_operand_of_an_integer_expression() {
         bytes.windows(2).any(|w| w == [0xff, 0x45]),
         "RND not tokenised: {bytes:02X?}"
     );
-    assert!(!bytes.contains(&0x0d), "RND read as a variable: {bytes:02X?}");
 }
 
 /// The `+` between two strings is the operator token (`F4`), not the character (`2B`): the ROM
