@@ -254,7 +254,7 @@ impl Advanced {
             let named = event
                 .get("name")
                 .and_then(Value::as_str)
-                .filter(|name| self.manager.iter().any(|e| is_raster(e) && e.get("label").and_then(Value::as_str) == Some(name)));
+                .filter(|name| self.manager.iter().any(|e| is_raster(e) && e.get("label").and_then(Value::as_str) == Some(*name)));
             let label = named.or_else(|| self
                 .manager
                 .iter()
