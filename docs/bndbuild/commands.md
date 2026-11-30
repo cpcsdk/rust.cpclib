@@ -328,6 +328,8 @@ Z80 assembler by CNGSoft, the author of CPCEC and CHIPNSFX (not Jorge Giner's `u
 
 <http://sun.hasenbraten.de/vasm/release/vasm_6.html>
 
+Only available when bndbuild is built with the `vasm` feature, which is off by default: vasm may no longer be downloadable. The same goes for `vlink` (feature `vlink`), the linker that comes with it, which its author no longer distributes. Without the feature, a rule using either command fails with a message naming the feature to enable, and `asm -a vasm` is refused.
+
 ## Disassemblers
 
 ### Disassembler: BDASM (bdasm,dz80)

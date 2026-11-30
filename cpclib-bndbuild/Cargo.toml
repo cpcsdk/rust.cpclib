@@ -114,6 +114,10 @@ colored_errors = ["cpclib-basm/colored_errors"]
 tape = ["dep:rtzx"]
 archive-7z = ["cpclib-runner/archive-7z"]
 fap = ["cpclib-runner/fap"]
+# Off by default: vlink is no longer distributed (its author withdrew it for
+# political reasons) and vasm may follow, so they may not be downloadable
+vasm = ["cpclib-runner/vasm"]
+vlink = ["cpclib-runner/vlink"]
 screenshot = ["cpclib-runner/screenshot"]
 hfe = ["dep:hxcfe_cli", "cpclib-asm/hfe", "cpclib-disc/hfe", "cpclib-basm/hfe", "cpclib-bdasm/hfe", "cpclib-runner/hfe"]
 indicatif = ["cpclib-basm/indicatif"]

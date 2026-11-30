@@ -23,3 +23,9 @@ cpclib-sna = { workspace = true, features = ["cmdline", "interactive"] }
 # For clap Command validation
 clap = { workspace = true }
 regex = { workspace = true }
+
+[features]
+# vasm and vlink may no longer be downloadable, so they are opt-in in
+# cpclib-bndbuild and here
+vasm = ["cpclib-bndbuild/vasm"]
+vlink = ["cpclib-bndbuild/vlink"]

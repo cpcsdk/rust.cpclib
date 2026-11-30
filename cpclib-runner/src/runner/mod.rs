@@ -15,5 +15,6 @@ pub mod tracker;
 
 pub mod extra;
 pub mod twocdt;
+#[cfg(feature = "vlink")]
 pub mod vlink;
 pub use exec::{ExternRunner, Runner, RunnerWithClap, TaskStdin, TaskStdout};

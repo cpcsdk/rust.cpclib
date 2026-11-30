@@ -95,12 +95,14 @@ pub const TASK_TYPES: &[TaskType] = &[
         synopsis: "sjasmplus [options] sourcefile(s)",
         example: ""
     },
+    #[cfg(feature = "vasm")]
     TaskType {
         names: VASM_CMDS,
         description: "Assemble using vasm assembler",
         synopsis: "vasm [options] filesm",
         example: ""
     },
+    #[cfg(feature = "vlink")]
     TaskType {
         names: VLINK_CMDS,
         description: "Link object files using vlink linker",

@@ -47,7 +47,11 @@ impl AsmChoice {
             Self::Rasm => Some(ExternAssembler::Rasm(Default::default())),
             Self::Sjasmplus => Some(ExternAssembler::Sjasmplus(Default::default())),
             Self::Uz80 => Some(ExternAssembler::Uz80(Default::default())),
-            Self::Vasm => Some(ExternAssembler::Vasm(Default::default()))
+            #[cfg(feature = "vasm")]
+            Self::Vasm => Some(ExternAssembler::Vasm(Default::default())),
+            // assembler_arguments refuses it first
+            #[cfg(not(feature = "vasm"))]
+            Self::Vasm => unreachable!("vasm is not compiled in")
         }
     }
 }
@@ -204,6 +208,9 @@ impl AsmCli {
             },
 
             // vasmz80_oldstyle: its default output module is not a binary
+            #[cfg(not(feature = "vasm"))]
+            AsmChoice::Vasm => return Err(crate::task::not_compiled_in("vasm", "vasm")),
+            #[cfg(feature = "vasm")]
             AsmChoice::Vasm => {
                 if self.sym.is_some() {
                     return Err(self.unsupported("--sym"));
@@ -443,6 +450,7 @@ mod test {
     }
 
     #[test]
+    #[cfg(feature = "vasm")]
     fn vasm() {
         assert_eq!(
             translate(&format!("-a vasm {COMMON} --lst out.lst")).unwrap(),

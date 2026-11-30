@@ -69,3 +69,8 @@ strip = true # Ensures debug symbols are removed.
 [features]
 default = ["rayon"]
 rayon = ["cpclib-bndbuild/rayon"] # in fact i don't wont to accept it, it is jsut a workaround to avoid linter to force rayon specific arguments...
+# vasm and vlink may no longer be downloadable, so they are opt-in in
+# cpclib-bndbuild and here
+vasm = ["cpclib-bndbuild/vasm"]
+vlink = ["cpclib-bndbuild/vlink"]
+
