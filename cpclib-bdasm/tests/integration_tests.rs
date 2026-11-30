@@ -1,26 +1,17 @@
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
 
-use escargot::CargoBuild;
 use fs_err as fs;
 #[cfg(unix)]
 use rexpect::session::spawn_command;
 use tempfile::TempDir;
 
-// Build the binary only once: concurrent cargo builds in parallel tests contend on the cargo lock
+// Cargo builds the package's binaries before its integration tests, with the
+// same profile and features, and tells them where. Building it from the test
+// instead (with a nested `cargo build`) rebuilt it with other features and
+// could wait forever on the build lock of the `cargo test` running it.
 fn get_bdasm_bin() -> PathBuf {
-    static BIN: OnceLock<PathBuf> = OnceLock::new();
-    BIN.get_or_init(|| {
-        CargoBuild::new()
-            .bin("bdasm")
-            .current_release()
-            .run()
-            .unwrap()
-            .path()
-            .to_path_buf()
-    })
-    .clone()
+    PathBuf::from(env!("CARGO_BIN_EXE_bdasm"))
 }
 
 #[test]
