@@ -4,6 +4,7 @@ use crate::delegated::{
     ArchiveFormat, DownloadableInformation, ExecutableInformation, GithubCompiledApplication,
     GithubInformation
 };
+#[cfg(unix)]
 use crate::event::EventObserver;
 use crate::runner::exec::RunInDir;
 
