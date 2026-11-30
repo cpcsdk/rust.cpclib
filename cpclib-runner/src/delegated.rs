@@ -716,6 +716,7 @@ impl<E: EventObserver> Runner for DelegatedRunner<E> {
 /// one to stderr with a nonzero exit — the exact shape this test asserts on,
 /// so the test does not depend on a system `cat` that differs across platforms
 /// (macOS keeps it at `/bin/cat` and refuses to run it from arbitrary paths).
+#[cfg(all(test, unix))]
 fn write_cat_replacement(dest: &Utf8Path) -> std::io::Result<()> {
     let script = r#"#!/bin/sh
 while [ "$#" -gt 0 ]; do

@@ -102,6 +102,14 @@ class MatchFinder {
 	void extend_left() {
 		int iter = 0;
 		while (left_length >= min_length) {
+			// Matching from the end of the data (LZParser does, for its last
+			// position) starts on the sentinel suffix, at index 0: the former
+			// code then read index -1 of longest_common_prefix and suffix_array.
+			// Nothing lies to the left of it.
+			if (left_index == 0) {
+				left_length = 0;
+				break;
+			}
 			left_length = std::min(left_length, longest_common_prefix[--left_index]);
 			int pos = suffix_array[left_index];
 			if (pos < current_pos && pos >= min_pos) break;
@@ -113,6 +121,11 @@ class MatchFinder {
 		int iter = 0;
 		while (right_length >= min_length) {
 			right_length = std::min(right_length, longest_common_prefix[right_index++]);
+			// The last LCP entry is 0, so reaching it ends the loop, but the
+			// former code read suffix_array[length + 1] first, one past its end
+			// (an abort once libstdc++ checks bounds, as GCC 15 does at -O0).
+			// Leaving here is what the loop condition does next anyway.
+			if (right_length < min_length) break;
 			int pos = suffix_array[right_index];
 			if (pos < current_pos && pos >= min_pos) break;
 			if (++iter > match_patience) right_length = 0;
