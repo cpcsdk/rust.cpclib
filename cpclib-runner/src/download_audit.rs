@@ -17,8 +17,10 @@ use crate::delegated::{
     GithubCompilableApplication, GithubCompiledApplication, InternetDynamicCompiledApplication,
     InternetStaticCompiledApplication
 };
+#[cfg(feature = "vasm")]
+use crate::runner::assembler::VasmVersion;
 use crate::runner::assembler::uz80::Uz80Version;
-use crate::runner::assembler::{FantamsVersion, RasmVersion, SjasmplusVersion, VasmVersion};
+use crate::runner::assembler::{FantamsVersion, RasmVersion, SjasmplusVersion};
 use crate::runner::ay::ayt::AytVersion;
 use crate::runner::ay::fap::FAPVersion;
 use crate::runner::ay::minimiser::MinimiserVersion;
@@ -45,6 +47,7 @@ use crate::runner::martine::MartineVersion;
 use crate::runner::tracker::at3::At3Version;
 use crate::runner::tracker::chipnsfx::ChipnsfxVersion;
 use crate::runner::twocdt::TwoCdtVersion;
+#[cfg(feature = "vlink")]
 use crate::runner::vlink::Vlink;
 
 /// Tools that are not published for Linux, on purpose.
@@ -84,8 +87,6 @@ fn resolved_downloads() -> Vec<(&'static str, Result<String, String>)> {
         "fantams" => FantamsVersion::default();
         "rasm" => RasmVersion::default();
         "sjasmplus" => SjasmplusVersion::default();
-        "vasm" => VasmVersion::default();
-        "vlink" => Vlink;
         "uz80" => Uz80Version::default();
         "disark" => DisarkVersion::default();
         "at3" => At3Version::default();
@@ -99,6 +100,14 @@ fn resolved_downloads() -> Vec<(&'static str, Result<String, String>)> {
         "impdsk" => ImpDskVersion::default();
         "2cdt" => TwoCdtVersion::default();
         "convgeneric" => ConvGenericVersion::default();
+    }
+    #[cfg(feature = "vasm")]
+    audit! {
+        "vasm" => VasmVersion::default();
+    }
+    #[cfg(feature = "vlink")]
+    audit! {
+        "vlink" => Vlink;
     }
     all
 }

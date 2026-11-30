@@ -8,9 +8,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use cpclib_common::clap::ArgMatches;
 use cpclib_runner::emucontrol::EMUCTRL_CMD;
 use cpclib_runner::runner::assembler::uz80::UZ80_CMD;
-use cpclib_runner::runner::assembler::{
-    FANTAMS_CMD, RASM_CMD, RasmVersion, SJASMPLUS_CMD, VASM_CMD
-};
+use cpclib_runner::runner::assembler::{FANTAMS_CMD, RASM_CMD, RasmVersion, SJASMPLUS_CMD};
 #[cfg(feature = "fap")]
 use cpclib_runner::runner::ay::fap::FAP_CMD;
 use cpclib_runner::runner::convgeneric::CONVGENERIC_CMD;
@@ -107,6 +105,7 @@ pub enum InnerTask {
     YmCruncher(YmCruncher, StandardTaskArguments),
     AsmFmt(StandardTaskArguments),
     BasmOpt(StandardTaskArguments),
+    #[cfg(feature = "vlink")]
     Vlink(StandardTaskArguments),
     /// A shell-style `|` pipeline and/or `<`/`>`/`>>` redirection around one
     /// or more stages. A single redirected task with no `|` is represented
@@ -247,7 +246,9 @@ pub const ORGAMS_CMDS: &[&str] = &["orgams"];
 pub const RASM_CMDS: &[&str] = &[RASM_CMD];
 pub const SJASMPLUS_CMDS: &[&str] = &[SJASMPLUS_CMD];
 pub const UZ80_CMDS: &[&str] = &[UZ80_CMD];
-pub const VASM_CMDS: &[&str] = &[VASM_CMD];
+// Known whether or not vasm/vlink are compiled in, so that a rule using one
+// is told how to get it rather than that the command does not exist.
+pub const VASM_CMDS: &[&str] = &["vasm"];
 
 pub const BASMDOC_CMDS: &[&str] = &[BASMDOC_CMD, "doc"];
 pub const BDASM_CMDS: &[&str] = &["bdasm", "dz80"];
@@ -310,6 +311,16 @@ pub const Z80PROFILER_CMDS: &[&str] = &[Z80Profiler::CMD];
 
 pub const VLINK_CMDS: &[&str] = &["vlink"];
 
+/// The error for a command whose tool this bndbuild was built without:
+/// vasm and vlink are opt-in features, as they may no longer be downloadable.
+#[cfg(any(not(feature = "vasm"), not(feature = "vlink")))]
+pub(crate) fn not_compiled_in(code: &str, feature: &str) -> String {
+    format!(
+        "{code} is not available in this build of bndbuild: rebuild it with the `{feature}` \
+         feature (it is off by default, as {feature} may no longer be downloadable)"
+    )
+}
+
 impl Display for InnerTask {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Self::Pipe(p) = self {
@@ -352,6 +363,7 @@ impl Display for InnerTask {
             Self::Snapshot(s) => (SNA_CMDS[0], s),
             Self::SongConverter(t, s) => (t.get_command(), s),
             Self::Tracker(t, s) => (t.get_command(), s),
+            #[cfg(feature = "vlink")]
             Self::Vlink(s) => (VLINK_CMDS[0], s),
             Self::AsmFmt(s) => (ASMFMT_CMDS[0], s),
             Self::BasmOpt(s) => (BASMOPT_CMDS[0], s),
@@ -669,6 +681,7 @@ impl InnerTask {
         Self::Xfer(std)
     }
 
+    #[cfg(feature = "vlink")]
     pub fn with_vlink(std: StandardTaskArguments) -> Self {
         Self::Vlink(std)
     }
@@ -943,12 +956,16 @@ impl InnerTask {
             ))
         }
         else if is_vasm_cmd(code) {
-            Ok(Self::with_assembler(
+            #[cfg(feature = "vasm")]
+            let res = Ok(Self::with_assembler(
                 Assembler::Extern(cpclib_runner::runner::assembler::ExternAssembler::Vasm(
                     Default::default()
                 )),
                 std
-            ))
+            ));
+            #[cfg(not(feature = "vasm"))]
+            let res = Err(not_compiled_in(code, "vasm"));
+            res
         }
         else if is_sna_cmd(code) {
             Ok(Self::with_snapshot(std))
@@ -1040,7 +1057,11 @@ impl InnerTask {
             }
         }
         else if is_vlink_cmd(code) {
-            Ok(Self::with_vlink(std))
+            #[cfg(feature = "vlink")]
+            let res = Ok(Self::with_vlink(std));
+            #[cfg(not(feature = "vlink"))]
+            let res = Err(not_compiled_in(code, "vlink"));
+            res
         }
         else {
             Err(format!("{code} is an invalid command"))
@@ -1106,8 +1127,9 @@ impl InnerTask {
             | InnerTask::BasmOpt(t)
             | InnerTask::Snapshot(t)
             | InnerTask::SongConverter(_, t)
-            | InnerTask::Tracker(_, t)
-            | InnerTask::Vlink(t) => t,
+            | InnerTask::Tracker(_, t) => t,
+            #[cfg(feature = "vlink")]
+            InnerTask::Vlink(t) => t,
 
             #[cfg(feature = "tape")]
             InnerTask::Cdt(_, t) => t,
@@ -1154,11 +1176,12 @@ impl InnerTask {
             | InnerTask::Tracker(_, t)
             | InnerTask::AsmFmt(t)
             | InnerTask::BasmOpt(t)
-            | InnerTask::Vlink(t)
             | InnerTask::Xfer(t)
             | InnerTask::Cpr(t)
             | InnerTask::Csl(t)
             | InnerTask::Zik2Cpc(t) => t,
+            #[cfg(feature = "vlink")]
+            InnerTask::Vlink(t) => t,
 
             #[cfg(feature = "tape")]
             InnerTask::Cdt(_, t) => t,
@@ -1230,6 +1253,7 @@ impl InnerTask {
             InnerTask::Snapshot(_) => false,
             InnerTask::SongConverter(_, _t) => false,
             InnerTask::Tracker(_, _t) => true, // XXX think if false is better
+            #[cfg(feature = "vlink")]
             InnerTask::Vlink(_) => false,
             InnerTask::Xfer(_) => true,
             InnerTask::Cpr(_) => false,
@@ -1285,6 +1309,7 @@ impl InnerTask {
             InnerTask::Martine(_) => TaskKind::Delegated,
             InnerTask::SongConverter(..) => TaskKind::Delegated,
             InnerTask::Tracker(..) => TaskKind::Delegated,
+            #[cfg(feature = "vlink")]
             InnerTask::Vlink(_) => TaskKind::Delegated,
             InnerTask::YmCruncher(..) => TaskKind::Delegated,
 
@@ -1382,9 +1407,10 @@ impl InnerTask {
             Self::AsmFmt(empty_args.clone()),
             Self::BasmOpt(empty_args.clone()),
             Self::Snapshot(empty_args.clone()),
-            Self::Vlink(empty_args.clone()),
             Self::Xfer(empty_args.clone()),
         ]);
+        #[cfg(feature = "vlink")]
+        tasks.push(Self::Vlink(empty_args.clone()));
 
         tasks.into_iter()
     }
@@ -1584,6 +1610,29 @@ mod test {
 
     use super::InnerTask;
     use crate::task::StandardTaskArguments;
+
+    /// Built without them, a rule using vasm or vlink says which feature
+    /// brings it back, rather than that the command does not exist.
+    #[test]
+    #[cfg(not(feature = "vasm"))]
+    fn vasm_without_its_feature_names_the_feature() {
+        let err = "vasm main.asm".parse::<InnerTask>().unwrap_err();
+        assert!(err.contains("`vasm` feature"), "{err}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "vlink"))]
+    fn vlink_without_its_feature_names_the_feature() {
+        let err = "vlink main.o".parse::<InnerTask>().unwrap_err();
+        assert!(err.contains("`vlink` feature"), "{err}");
+    }
+
+    #[test]
+    #[cfg(all(feature = "vasm", feature = "vlink"))]
+    fn vasm_and_vlink_with_their_features_are_tasks() {
+        assert!("vasm main.asm".parse::<InnerTask>().is_ok());
+        assert!("vlink main.o".parse::<InnerTask>().is_ok());
+    }
 
     #[test]
     fn test_automatic_arguments() {

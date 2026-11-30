@@ -14,6 +14,10 @@ use cpclib_common::itertools::Itertools;
 use lazy_regex::regex_captures;
 #[cfg(feature = "fap")]
 use task::FAP_CMDS;
+#[cfg(feature = "vasm")]
+use task::VASM_CMDS;
+#[cfg(feature = "vlink")]
+use task::VLINK_CMDS;
 use task::{
     ACE_CMDS, AMSPIRIT_CMDS, AMSPIRITLITE_CMDS, ARCHIVE_CMDS, ASM_CMDS, ASMFMT_CMDS, AT_CMDS,
     AYT_CMDS, BASM_CMDS, BASMOPT_CMDS, BDASM_CMDS, BEMU_CMDS, BNDBUILD_CMDS, CADENCE_CMDS,
@@ -24,8 +28,7 @@ use task::{
     MV_CMDS, ORGAMS_CMDS, RASM_CMDS, RETROVM_CMDS, RM_CMDS, SJASMPLUS_CMDS, SNA_CMDS,
     SONG2AKG_CMDS, SONG2AKM_CMDS, SONG2AKY_CMDS, SONG2EVENTS_CMDS, SONG2RAW_CMDS,
     SONG2SOUNDEFFECTS_CMDS, SONG2VGM_CMDS, SONG2WAV_CMDS, SONG2YM_CMDS, SUGARBOX_CMDS, TUXAPE_CMDS,
-    UZ80_CMDS,
-    VASM_CMDS, VLINK_CMDS, WINAPE_CMDS, XFER_CMDS, Z80PROFILER_CMDS, ZIK2CPC_CMDS
+    UZ80_CMDS, WINAPE_CMDS, XFER_CMDS, Z80PROFILER_CMDS, ZIK2CPC_CMDS
 };
 use thiserror::Error;
 
@@ -167,9 +170,11 @@ pub const ALL_APPLICATIONS: &[(&[&str], bool)] = &[
     (SUGARBOX_CMDS, true),
     (FANTAMS_CMDS, true),
     (UZ80_CMDS, true),
+    #[cfg(feature = "vasm")]
     (VASM_CMDS, true),
     (WINAPE_CMDS, true),
     (XFER_CMDS, false),
+    #[cfg(feature = "vlink")]
     (VLINK_CMDS, true)
 ];
 

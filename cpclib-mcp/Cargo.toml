@@ -71,3 +71,8 @@ camino-tempfile.workspace = true
 
 [features]
 default = []
+# vasm and vlink may no longer be downloadable, so they are opt-in in
+# cpclib-bndbuild and here
+vasm = ["cpclib-bndbuild/vasm"]
+vlink = ["cpclib-bndbuild/vlink"]
+

@@ -54,5 +54,9 @@ default = ["fap", "screenshot", "archive-7z", "hfe"]
 transparent-x11 = ["dep:transparent"]
 screenshot = ["dep:xcap", "dep:base64"]
 fap = []
+# vasm and vlink may no longer be downloadable (vlink's author withdrew it
+# for political reasons), so they are opt-in
+vasm = []
+vlink = []
 archive-7z = ["dep:sevenz-rust2"]
 hfe = ["dep:cpclib-disc", "cpclib-disc/hfe"]

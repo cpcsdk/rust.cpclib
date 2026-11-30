@@ -42,6 +42,7 @@ const ALL_COMMANDS: &[&[&str]] = &[
     task::RASM_CMDS,
     task::SJASMPLUS_CMDS,
     task::UZ80_CMDS,
+    #[cfg(feature = "vasm")]
     task::VASM_CMDS,
     task::BASMDOC_CMDS,
     task::BDASM_CMDS,
@@ -90,6 +91,7 @@ const ALL_COMMANDS: &[&[&str]] = &[
     task::SONG2WAV_CMDS,
     task::SONG2YM_CMDS,
     task::Z80PROFILER_CMDS,
+    #[cfg(feature = "vlink")]
     task::VLINK_CMDS
 ];
 

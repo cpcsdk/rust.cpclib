@@ -37,6 +37,10 @@ static_vcruntime.workspace = true
 default = ["rayon", "hfe"]
 rayon = ["cpclib-bndbuild/rayon"]
 hfe = ["cpclib-bndbuild/hfe"]
+# vasm and vlink may no longer be downloadable, so they are opt-in in
+# cpclib-bndbuild and here
+vasm = ["cpclib-bndbuild/vasm"]
+vlink = ["cpclib-bndbuild/vlink"]
 
 [[bin]]
 name = "bndbuild-gui"

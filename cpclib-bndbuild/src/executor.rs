@@ -15,6 +15,7 @@ use cpclib_runner::runner::hspcompiler::HspCompilerVersion;
 use cpclib_runner::runner::impdisc::ImpDskVersion;
 use cpclib_runner::runner::martine::MartineVersion;
 use cpclib_runner::runner::twocdt::TwoCdtVersion;
+#[cfg(feature = "vlink")]
 use cpclib_runner::runner::vlink::Vlink;
 use cpclib_runner::runner::{ExternRunner, Runner};
 
@@ -32,7 +33,6 @@ use crate::runners::cpc2img::CpcToImgRunner;
 use crate::runners::cprcli::CprCliRunner;
 use crate::runners::crunch::CrunchRunner;
 use crate::runners::csl::CslRunner;
-use crate::runners::zik2cpc::Zik2CpcRunner;
 use crate::runners::disassembler::{BdasmRunner, Disassembler};
 use crate::runners::disc::DiscManagerRunner;
 use crate::runners::echo::EchoRunner;
@@ -47,6 +47,7 @@ use crate::runners::hxcfe::HxcfeRunner;
 use crate::runners::img2cpc::ImgToCpcRunner;
 use crate::runners::snapshot::SnapshotRunner;
 use crate::runners::xfer::XferRunner;
+use crate::runners::zik2cpc::Zik2CpcRunner;
 use crate::task::InnerTask;
 
 impl InnerTask {
@@ -90,6 +91,7 @@ impl InnerTask {
             },
             InnerTask::Martine(_) => Some(MartineVersion::default().configuration()),
             InnerTask::Tracker(t, _) => Some(t.configuration()),
+            #[cfg(feature = "vlink")]
             InnerTask::Vlink(_) => Some(Vlink.configuration()),
 
             _ => None
@@ -363,6 +365,7 @@ pub(crate) fn execute_redirected<E: BndBuilderObserver + 'static>(
         InnerTask::Zik2Cpc(_) => {
             Zik2CpcRunner::default().run_redirected(task.args(), observer, stdin, stdout)
         },
+        #[cfg(feature = "vlink")]
         InnerTask::Vlink(_) => {
             DelegatedRunner::<E>::new(
                 task.configuration().unwrap(),

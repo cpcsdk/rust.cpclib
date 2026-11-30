@@ -67,14 +67,14 @@ def vasm(
     on_output: OutputCallback | None = None,
     capture: bool = False,
 ) -> dict[str, str] | None:
-    """Assemble using vasm assembler."""
+    """Assemble using vasm assembler (only in builds with the `vasm` feature)."""
 
 def vlink(
     *args: str,
     on_output: OutputCallback | None = None,
     capture: bool = False,
 ) -> dict[str, str] | None:
-    """Link object files using vlink linker."""
+    """Link object files using vlink linker (only in builds with the `vlink` feature)."""
 
 def bdasm(
     *args: str,

@@ -2,6 +2,7 @@ pub mod fantams;
 pub mod rasm;
 pub mod sjasmplus;
 pub mod uz80;
+#[cfg(feature = "vasm")]
 pub mod vasm;
 
 use cpclib_common::event::EventObserver;
@@ -9,6 +10,7 @@ pub use fantams::{FANTAMS_CMD, FantamsVersion};
 pub use rasm::{RASM_CMD, RasmVersion};
 pub use sjasmplus::{SJASMPLUS_CMD, SjasmplusVersion};
 use uz80::{UZ80_CMD, Uz80Version};
+#[cfg(feature = "vasm")]
 pub use vasm::{VASM_CMD, VasmVersion};
 
 use crate::delegated::{
@@ -21,6 +23,7 @@ pub enum ExternAssembler {
     Rasm(RasmVersion),
     Sjasmplus(SjasmplusVersion),
     Uz80(Uz80Version),
+    #[cfg(feature = "vasm")]
     Vasm(VasmVersion)
 }
 
@@ -29,6 +32,7 @@ impl ExternAssembler {
         match self {
             ExternAssembler::Fantams(_) => FANTAMS_CMD,
             ExternAssembler::Rasm(_) => RASM_CMD,
+            #[cfg(feature = "vasm")]
             ExternAssembler::Vasm(_) => VASM_CMD,
             ExternAssembler::Uz80(_) => UZ80_CMD,
             ExternAssembler::Sjasmplus(_) => SJASMPLUS_CMD
@@ -41,20 +45,23 @@ impl ExternAssembler {
             ExternAssembler::Rasm(r) => r.configuration(),
             ExternAssembler::Sjasmplus(r) => r.configuration(),
             ExternAssembler::Uz80(u) => u.configuration(),
+            #[cfg(feature = "vasm")]
             ExternAssembler::Vasm(r) => r.configuration()
         }
     }
 
     /// Returns all ExternAssembler variants for testing
     pub fn all() -> impl Iterator<Item = Self> {
-        [
+        #[allow(unused_mut)]
+        let mut all = vec![
             Self::Fantams(Default::default()),
             Self::Rasm(Default::default()),
             Self::Sjasmplus(Default::default()),
             Self::Uz80(Default::default()),
-            Self::Vasm(Default::default())
-        ]
-        .into_iter()
+        ];
+        #[cfg(feature = "vasm")]
+        all.push(Self::Vasm(Default::default()));
+        all.into_iter()
     }
 }
 #[cfg(test)]
@@ -62,8 +69,12 @@ mod test {
     use cpclib_common::network;
 
     use super::RasmVersion;
-    use crate::delegated::{GithubInformation, StaticInformation};
-    use crate::runner::assembler::{SjasmplusVersion, VasmVersion};
+    use crate::delegated::GithubInformation;
+    #[cfg(feature = "vasm")]
+    use crate::delegated::StaticInformation;
+    use crate::runner::assembler::SjasmplusVersion;
+    #[cfg(feature = "vasm")]
+    use crate::runner::assembler::VasmVersion;
 
     #[test]
     fn test_download_rasm() {
@@ -80,6 +91,7 @@ mod test {
     }
 
     #[test]
+    #[cfg(feature = "vasm")]
     fn test_download_vasm() {
         let urls = VasmVersion::default().static_download_urls();
         assert!(network::download(dbg!(urls.linux.as_ref().unwrap())).is_ok());

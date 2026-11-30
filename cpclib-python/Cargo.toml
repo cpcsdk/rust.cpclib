@@ -13,6 +13,10 @@ test = false
 [features]
 default = ["extension-module"]
 extension-module = ["pyo3/extension-module"]
+# vasm and vlink may no longer be downloadable, so they are opt-in in
+# cpclib-bndbuild and here
+vasm = ["cpclib-bndbuild/vasm"]
+vlink = ["cpclib-bndbuild/vlink"]
 
 [dependencies]
 pyo3 = { workspace = true, features = ["extension-module"] }
