@@ -25,7 +25,9 @@
 //! exposes none of it and the chip panes have to round-trip a whole snapshot.
 //! The cost is that it runs in its own window rather than in an editor tab.
 
-use cpclib_runner::runner::emulator::amspiritlite_api::{Call, bytes_from_hex, host_of, perform, perform_answer};
+use cpclib_runner::runner::emulator::amspiritlite_api::{
+    Call, bytes_from_hex, host_of, perform, perform_answer
+};
 #[cfg(test)]
 use cpclib_runner::runner::emulator::amspiritlite_api::{DEFAULT_ENDPOINT, Method, body_of};
 use serde_json::{Value, json};
@@ -128,8 +130,12 @@ pub fn call_for(request: &Value) -> Option<Call> {
         // AMSpiriT Lite has nothing of the kind, which is why `supports` only
         // claims this for bemu.
         "cpclib/setRegister" => {
-            let name = arguments.and_then(|a| a.get("name")).and_then(Value::as_str)?;
-            let value = arguments.and_then(|a| a.get("value")).and_then(Value::as_u64)?;
+            let name = arguments
+                .and_then(|a| a.get("name"))
+                .and_then(Value::as_str)?;
+            let value = arguments
+                .and_then(|a| a.get("value"))
+                .and_then(Value::as_u64)?;
             let name = bemu_register_name(name)?;
             let mut set = cpclib_bemu_api::SetZ80::default();
             // A pair by its halves: every bemu takes those (the pairs
@@ -841,7 +847,11 @@ pub fn response_for(request: &Value, state: &Value, seq: i64) -> Value {
         // timers: exact between any two stops, not only across a step.
         "variables" => {
             let mut body = json!({ "variables": registers_of(state) });
-            if let Some(ticks) = state.get("emu").and_then(|emu| emu.get("ticks")).and_then(Value::as_u64) {
+            if let Some(ticks) = state
+                .get("emu")
+                .and_then(|emu| emu.get("ticks"))
+                .and_then(Value::as_u64)
+            {
                 body["cpclib/ticks"] = json!(ticks);
             }
             body
@@ -935,10 +945,30 @@ fn register(state: &Value, name: &str) -> Option<u32> {
 /// `POST /api/z80` names it; `None` for anything it cannot set.
 pub(crate) fn bemu_register_name(name: &str) -> Option<&'static str> {
     const NAMES: &[(&str, &str)] = &[
-        ("AF", "AF"), ("BC", "BC"), ("DE", "DE"), ("HL", "HL"), ("IX", "IX"), ("IY", "IY"),
-        ("SP", "SP"), ("PC", "PC"), ("AF'", "AF2"), ("BC'", "BC2"), ("DE'", "DE2"),
-        ("HL'", "HL2"), ("A", "A"), ("F", "F"), ("B", "B"), ("C", "C"), ("D", "D"), ("E", "E"),
-        ("H", "H"), ("L", "L"), ("I", "I"), ("R", "R"), ("IM", "IM"), ("IFF1", "IFF1"),
+        ("AF", "AF"),
+        ("BC", "BC"),
+        ("DE", "DE"),
+        ("HL", "HL"),
+        ("IX", "IX"),
+        ("IY", "IY"),
+        ("SP", "SP"),
+        ("PC", "PC"),
+        ("AF'", "AF2"),
+        ("BC'", "BC2"),
+        ("DE'", "DE2"),
+        ("HL'", "HL2"),
+        ("A", "A"),
+        ("F", "F"),
+        ("B", "B"),
+        ("C", "C"),
+        ("D", "D"),
+        ("E", "E"),
+        ("H", "H"),
+        ("L", "L"),
+        ("I", "I"),
+        ("R", "R"),
+        ("IM", "IM"),
+        ("IFF1", "IFF1"),
         ("IFF2", "IFF2")
     ];
     let name = name.trim();
@@ -963,7 +993,10 @@ fn locate_memory_reference(message: &mut Value) {
     else {
         return;
     };
-    arguments.insert("memoryReference".into(), json!(crate::protocol::address_reference(address)));
+    arguments.insert(
+        "memoryReference".into(),
+        json!(crate::protocol::address_reference(address))
+    );
     arguments.insert("paging".into(), json!(paging.to_string()));
     if let Some((config, page)) = crate::protocol::ram_view(&paging) {
         arguments.insert("config".into(), json!(config));
@@ -1008,7 +1041,9 @@ pub(crate) fn banked_writes(
         let bank = bank_of(region)?;
         let offset = u64::from(at % 0x4000);
         match writes.last_mut() {
-            Some((last_bank, last_offset, run)) if *last_bank == bank && *last_offset + run.len() as u64 == offset => {
+            Some((last_bank, last_offset, run))
+                if *last_bank == bank && *last_offset + run.len() as u64 == offset =>
+            {
                 run.push(byte)
             },
             _ => writes.push((bank, offset, vec![byte]))
@@ -1508,23 +1543,36 @@ impl Breakpoints {
 /// over the previous frame. Answers the PNG in base64, its size, where it
 /// sits in the raster and the beam in it (bemu says both in its headers).
 pub(crate) fn frame(endpoint: &str, arguments: &Value) -> Result<Value, String> {
-    let flag = |name: &str| arguments.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let flag = |name: &str| {
+        arguments
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
     let call = Call::get("/api/screenshot")
         .query("crop", if flag("whole") { 0 } else { 1 })
         .query("live", if flag("live") { 1 } else { 0 })
         .query("full", if flag("over") { 0 } else { 1 });
-    let answer = perform_answer(endpoint, &call).map_err(|e| format!("no frame from the emulator: {e}"))?;
+    let answer =
+        perform_answer(endpoint, &call).map_err(|e| format!("no frame from the emulator: {e}"))?;
     if answer.status != 200 || !answer.body.starts_with(b"\x89PNG") {
         let text = String::from_utf8_lossy(&answer.body).to_string();
         let error = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_owned))
             .unwrap_or(text);
-        return Err(format!("no frame from the emulator ({}): {error}", answer.status));
+        return Err(format!(
+            "no frame from the emulator ({}): {error}",
+            answer.status
+        ));
     }
     // The PNG's own IHDR: width and height, big-endian, at 16 and 20.
     let be32 = |at: usize| {
-        answer.body.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap())).unwrap_or(0)
+        answer
+            .body
+            .get(at..at + 4)
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+            .unwrap_or(0)
     };
     let number = |name: &str| answer.header(name).and_then(|v| v.parse::<i64>().ok());
     let mut body = json!({
@@ -1532,9 +1580,12 @@ pub(crate) fn frame(endpoint: &str, arguments: &Value) -> Result<Value, String> 
         "width": be32(16),
         "height": be32(20)
     });
-    if let (Some(x), Some(y), Some(w), Some(h)) =
-        (number("X-Crop-X"), number("X-Crop-Y"), number("X-Crop-W"), number("X-Crop-H"))
-    {
+    if let (Some(x), Some(y), Some(w), Some(h)) = (
+        number("X-Crop-X"),
+        number("X-Crop-Y"),
+        number("X-Crop-W"),
+        number("X-Crop-H")
+    ) {
         body["crop"] = json!({ "x": x, "y": y, "w": w, "h": h });
     }
     if let (Some(x), Some(y)) = (number("X-Beam-X"), number("X-Beam-Y")) {
@@ -1608,7 +1659,9 @@ impl AmspiritLitePeer {
         let stepping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stepping_over = std::sync::Arc::new(std::sync::Mutex::new(None));
         let breakpoints = std::sync::Arc::new(std::sync::Mutex::new(Breakpoints::default()));
-        let advanced = std::sync::Arc::new(std::sync::Mutex::new(crate::advanced_breakpoints::Advanced::default()));
+        let advanced = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::advanced_breakpoints::Advanced::default()
+        ));
         let seq = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
         // bemu says so in its ping; its extensions are used then, and the
         // features it lists.
@@ -1695,9 +1748,15 @@ impl AmspiritLitePeer {
 
     /// Change the advanced breakpoints armed here and write them to bemu,
     /// telling the Debug Console about any it refused.
-    fn with_advanced(&self, change: impl FnOnce(&mut crate::advanced_breakpoints::Advanced)) -> std::io::Result<()> {
+    fn with_advanced(
+        &self,
+        change: impl FnOnce(&mut crate::advanced_breakpoints::Advanced)
+    ) -> std::io::Result<()> {
         let refused = {
-            let mut set = self.advanced.lock().unwrap_or_else(|held| held.into_inner());
+            let mut set = self
+                .advanced
+                .lock()
+                .unwrap_or_else(|held| held.into_inner());
             change(&mut set);
             set.push(&self.endpoint)?
         };
@@ -1757,7 +1816,12 @@ impl AmspiritLitePeer {
         // stack back above where it is) itself: exact, and nothing armed here.
         // A `defs` run is still this side's: only the source says it is one.
         if self.has_feature("step_modes") && !matches!(line, crate::peer::LineAtPc::Defs(_)) {
-            let mode = if out_of_this_one { cpclib_bemu_api::StepMode::Out } else { cpclib_bemu_api::StepMode::Over };
+            let mode = if out_of_this_one {
+                cpclib_bemu_api::StepMode::Out
+            }
+            else {
+                cpclib_bemu_api::StepMode::Over
+            };
             return self.native_step(message, mode);
         }
         let target = if out_of_this_one {
@@ -1834,7 +1898,11 @@ impl AmspiritLitePeer {
     }
 
     /// A step over or out, run by bemu (`POST /api/step?mode=`).
-    fn native_step(&mut self, message: &Value, mode: cpclib_bemu_api::StepMode) -> std::io::Result<()> {
+    fn native_step(
+        &mut self,
+        message: &Value,
+        mode: cpclib_bemu_api::StepMode
+    ) -> std::io::Result<()> {
         let mode = mode.as_str();
         use std::sync::atomic::Ordering::SeqCst;
         // A step: its stop is told as one, unless bemu says a breakpoint
@@ -2077,7 +2145,11 @@ impl AmspiritLitePeer {
     /// extra page: naming a configuration by mode alone can never reach a
     /// page other than whatever happens to be live.
     /// A `readMemory` through `paging` (bemu: `GET /api/ram?at=&paging=`).
-    fn read_memory_through(&mut self, message: &Value, paging: &cpclib_bemu_api::Paging) -> std::io::Result<()> {
+    fn read_memory_through(
+        &mut self,
+        message: &Value,
+        paging: &cpclib_bemu_api::Paging
+    ) -> std::io::Result<()> {
         let arguments = message.get("arguments");
         let address = arguments
             .and_then(|a| a.get("memoryReference"))
@@ -2097,16 +2169,28 @@ impl AmspiritLitePeer {
         let answer = perform(&self.endpoint, &call);
         let seq = self.next_seq();
         let response = match answer {
-            Ok(body) => match serde_json::from_str::<cpclib_bemu_api::Ram>(&body) {
-                Ok(read) => response_for(message, &json!({ "hex": read.hex }), seq),
-                Err(_) => {
-                    let refusal = serde_json::from_str::<cpclib_bemu_api::ErrorReply>(&body)
-                        .map(|refusal| refusal.error)
-                        .unwrap_or(body);
-                    crate::protocol::failure(message, &format!("the emulator refused the read: {refusal}"), seq)
-                },
+            Ok(body) => {
+                match serde_json::from_str::<cpclib_bemu_api::Ram>(&body) {
+                    Ok(read) => response_for(message, &json!({ "hex": read.hex }), seq),
+                    Err(_) => {
+                        let refusal = serde_json::from_str::<cpclib_bemu_api::ErrorReply>(&body)
+                            .map(|refusal| refusal.error)
+                            .unwrap_or(body);
+                        crate::protocol::failure(
+                            message,
+                            &format!("the emulator refused the read: {refusal}"),
+                            seq
+                        )
+                    }
+                }
             },
-            Err(e) => crate::protocol::failure(message, &format!("the emulator did not answer the read: {e}"), seq)
+            Err(e) => {
+                crate::protocol::failure(
+                    message,
+                    &format!("the emulator did not answer the read: {e}"),
+                    seq
+                )
+            },
         };
         let _ = self.outgoing.send(response);
         Ok(())
@@ -2115,7 +2199,11 @@ impl AmspiritLitePeer {
     /// A `writeMemory` bemu places itself (`POST /api/ram` with `at`): a CPU address (the RAM a
     /// write there reaches, through `paging`, the CPU's by default) or a RAM bank by its name;
     /// bemu refuses a ROM.
-    fn write_memory_at(&mut self, message: &Value, paging: Option<&cpclib_bemu_api::Paging>) -> std::io::Result<()> {
+    fn write_memory_at(
+        &mut self,
+        message: &Value,
+        paging: Option<&cpclib_bemu_api::Paging>
+    ) -> std::io::Result<()> {
         let arguments = message.get("arguments");
         let reference = arguments
             .and_then(|a| a.get("memoryReference"))
@@ -2146,9 +2234,11 @@ impl AmspiritLitePeer {
             &self.endpoint,
             &Call::post("/api/ram").body(serde_json::to_string(&write).unwrap_or_default())
         ) {
-            Ok(body) => serde_json::from_str::<cpclib_bemu_api::ErrorReply>(&body)
-                .ok()
-                .map(|refusal| format!("the emulator refused the write: {}", refusal.error)),
+            Ok(body) => {
+                serde_json::from_str::<cpclib_bemu_api::ErrorReply>(&body)
+                    .ok()
+                    .map(|refusal| format!("the emulator refused the write: {}", refusal.error))
+            },
             Err(e) => Some(format!("the emulator did not answer the write: {e}"))
         };
         let response = match refusal {
@@ -2202,13 +2292,17 @@ impl AmspiritLitePeer {
                 &self.endpoint,
                 &Call::post("/api/ram").body(serde_json::to_string(&write).unwrap_or_default())
             ) {
-                Ok(body) => serde_json::from_str::<cpclib_bemu_api::ErrorReply>(&body)
-                    .ok()
-                    .map(|refusal| format!("the emulator refused the write: {}", refusal.error)),
+                Ok(body) => {
+                    serde_json::from_str::<cpclib_bemu_api::ErrorReply>(&body)
+                        .ok()
+                        .map(|refusal| format!("the emulator refused the write: {}", refusal.error))
+                },
                 Err(e) => Some(format!("the emulator did not answer the write: {e}"))
             };
             if let Some(refusal) = refusal {
-                let _ = self.outgoing.send(crate::protocol::failure(message, &refusal, seq));
+                let _ = self
+                    .outgoing
+                    .send(crate::protocol::failure(message, &refusal, seq));
                 return Ok(());
             }
         }
@@ -2368,8 +2462,10 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
                 }),
                 seq
             ));
-            self.told
-                .store(self.generation.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+            self.told.store(
+                self.generation.load(std::sync::atomic::Ordering::SeqCst),
+                std::sync::atomic::Ordering::SeqCst
+            );
             return Ok(());
         }
         self.begin_run(false);
@@ -2449,9 +2545,10 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
                 .unwrap_or_default();
             // On bemu, one with a condition, hit count or log message is an
             // advanced breakpoint: on `/api/z80_bp` it would stop every time.
-            let (advanced, plain): (Vec<Value>, Vec<Value>) = entries
-                .into_iter()
-                .partition(|entry| self.extensions && crate::advanced_breakpoints::is_advanced(entry));
+            let (advanced, plain): (Vec<Value>, Vec<Value>) =
+                entries.into_iter().partition(|entry| {
+                    self.extensions && crate::advanced_breakpoints::is_advanced(entry)
+                });
             let editors: Vec<u16> = Some(&plain)
                 .map(|list| {
                     list.iter()
@@ -2484,11 +2581,21 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
         }
 
         if self.extensions && command == "cpclib/emulatorBreakpoints" {
-            let listed = self.advanced.lock().unwrap_or_else(|held| held.into_inner()).emulator_list(&self.endpoint);
+            let listed = self
+                .advanced
+                .lock()
+                .unwrap_or_else(|held| held.into_inner())
+                .emulator_list(&self.endpoint);
             let seq = self.next_seq();
             let response = match listed {
                 Ok(body) => crate::protocol::response(&message, body, seq),
-                Err(problem) => crate::protocol::failure(&message, &format!("bemu did not list its breakpoints: {problem}"), seq)
+                Err(problem) => {
+                    crate::protocol::failure(
+                        &message,
+                        &format!("bemu did not list its breakpoints: {problem}"),
+                        seq
+                    )
+                },
             };
             let _ = self.outgoing.send(response);
             return Ok(());
@@ -2514,13 +2621,18 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
             };
             let body = if command == "cpclib/setWatches" {
                 let watches = list("watches");
-                let labels: Vec<Value> = watches.iter().filter_map(|w| w.get("label").cloned()).collect();
+                let labels: Vec<Value> = watches
+                    .iter()
+                    .filter_map(|w| w.get("label").cloned())
+                    .collect();
                 self.with_advanced(|set| set.watches = watches)?;
                 json!({ "applied": labels, "rejected": [] })
             }
             else if command == "cpclib/setManagerBreakpoints" {
                 let manager = list("breakpoints");
-                let rasters = manager.iter().any(|e| e.get("kind").and_then(Value::as_str) == Some("raster"));
+                let rasters = manager
+                    .iter()
+                    .any(|e| e.get("kind").and_then(Value::as_str) == Some("raster"));
                 self.with_advanced(|set| {
                     set.manager = manager;
                     set.raster_armed |= rasters;
@@ -2538,7 +2650,9 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
                 json!({})
             };
             let seq = self.next_seq();
-            let _ = self.outgoing.send(crate::protocol::response(&message, body, seq));
+            let _ = self
+                .outgoing
+                .send(crate::protocol::response(&message, body, seq));
             return Ok(());
         }
 
@@ -2550,7 +2664,10 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
         }
 
         if command == "cpclib/frame" {
-            let answer = frame(&self.endpoint, message.get("arguments").unwrap_or(&Value::Null));
+            let answer = frame(
+                &self.endpoint,
+                message.get("arguments").unwrap_or(&Value::Null)
+            );
             let seq = self.next_seq();
             let response = match answer {
                 Ok(body) => crate::protocol::response(&message, body, seq),
@@ -2979,11 +3096,20 @@ impl Stops {
                 return false;
             }
         }
-        let told_by_the_stream = self.stop_reason.lock().ok().and_then(|mut reason| reason.take());
+        let told_by_the_stream = self
+            .stop_reason
+            .lock()
+            .ok()
+            .and_then(|mut reason| reason.take());
         let (reason, description) = match (notice, told_by_the_stream) {
             (Some(notice), _) => (notice.reason, "Execution stopped".to_owned()),
             (None, Some((reason, description))) if !single_step => (reason, description),
-            (None, _) => (if single_step { "step" } else { "breakpoint" }, "Execution stopped".to_owned())
+            (None, _) => {
+                (
+                    if single_step { "step" } else { "breakpoint" },
+                    "Execution stopped".to_owned()
+                )
+            },
         };
         *seq += 1;
         let stopped = crate::protocol::event(
@@ -3188,21 +3314,37 @@ fn read_events(host: &str, stops: &Stops) {
                     // named events directly. Treat the event itself as
                     // authoritative rather than depending on `paused` agreeing.
                     "watch" => {
-                        let line = stops.advanced.lock().ok().and_then(|set| set.report(&payload));
+                        let line = stops
+                            .advanced
+                            .lock()
+                            .ok()
+                            .and_then(|set| set.report(&payload));
                         line.map(|line| {
-                            crate::protocol::event("output", json!({ "category": "console", "output": line }), seq)
+                            crate::protocol::event(
+                                "output",
+                                json!({ "category": "console", "output": line }),
+                                seq
+                            )
                         })
                     },
                     "basic_bp" | "z80_bp" if running => {
                         running = false;
                         // A breakpoint stopped bemu's step over or out before
                         // it ended: told as a breakpoint.
-                        if stops.native_step.swap(false, std::sync::atomic::Ordering::SeqCst)
+                        if stops
+                            .native_step
+                            .swap(false, std::sync::atomic::Ordering::SeqCst)
                             && payload.get("reason").and_then(Value::as_str) == Some("breakpoint")
                         {
-                            stops.stepping.store(false, std::sync::atomic::Ordering::SeqCst);
+                            stops
+                                .stepping
+                                .store(false, std::sync::atomic::Ordering::SeqCst);
                         }
-                        if let Some(stop) = stops.advanced.lock().ok().and_then(|set| set.stop(&payload))
+                        if let Some(stop) = stops
+                            .advanced
+                            .lock()
+                            .ok()
+                            .and_then(|set| set.stop(&payload))
                             && let Ok(mut reason) = stops.stop_reason.lock()
                         {
                             seq += 1;
@@ -3621,20 +3763,38 @@ mod tests {
 
     #[test]
     fn a_register_is_set_by_bemus_own_name_for_it() {
-        let call = call_for(&request("cpclib/setRegister", json!({ "name": "hl'", "value": 0x1234 }))).unwrap();
+        let call = call_for(&request(
+            "cpclib/setRegister",
+            json!({ "name": "hl'", "value": 0x1234 })
+        ))
+        .unwrap();
         assert_eq!(call.method, Method::Post);
         assert_eq!(call.path, "/api/z80");
         // bemu takes the pairs by their halves.
         assert_eq!(call.body.as_deref(), Some(r#"{"H2":18,"L2":52}"#));
 
-        let call = call_for(&request("cpclib/setRegister", json!({ "name": "IX", "value": 0x4000 }))).unwrap();
+        let call = call_for(&request(
+            "cpclib/setRegister",
+            json!({ "name": "IX", "value": 0x4000 })
+        ))
+        .unwrap();
         assert_eq!(call.body.as_deref(), Some(r#"{"IX":16384}"#));
 
-        let call = call_for(&request("cpclib/setRegister", json!({ "name": "A", "value": 7 }))).unwrap();
+        let call = call_for(&request(
+            "cpclib/setRegister",
+            json!({ "name": "A", "value": 7 })
+        ))
+        .unwrap();
         assert_eq!(call.body.as_deref(), Some(r#"{"A":7}"#));
 
         // Nothing is sent for a name bemu does not know.
-        assert!(call_for(&request("cpclib/setRegister", json!({ "name": "Q", "value": 1 }))).is_none());
+        assert!(
+            call_for(&request(
+                "cpclib/setRegister",
+                json!({ "name": "Q", "value": 1 })
+            ))
+            .is_none()
+        );
     }
 
     #[test]
@@ -3648,14 +3808,20 @@ mod tests {
             { "base": 49152, "name": "C000", "rom": false, "ram_bank": 3, "ext": false, "write_bank": 3 }
         ], "rmr": 137, "ram_mode": 4, "ram_page": 0, "mmr": 196, "ram_banks": 8 }))
         .unwrap();
-        assert_eq!(banked_writes(&memmap, 0x4000, &[0xAA, 0xBB]).unwrap(), vec![(4, 0, vec![0xAA, 0xBB])]);
+        assert_eq!(
+            banked_writes(&memmap, 0x4000, &[0xAA, 0xBB]).unwrap(),
+            vec![(4, 0, vec![0xAA, 0xBB])]
+        );
         // Across a region boundary: the end of bank 4, then the start of bank 2.
         assert_eq!(
             banked_writes(&memmap, 0x7FFF, &[1, 2]).unwrap(),
             vec![(4, 0x3FFF, vec![1]), (2, 0, vec![2])]
         );
         // Under the ROM: its RAM.
-        assert_eq!(banked_writes(&memmap, 0x0010, &[9]).unwrap(), vec![(0, 0x10, vec![9])]);
+        assert_eq!(
+            banked_writes(&memmap, 0x0010, &[9]).unwrap(),
+            vec![(0, 0x10, vec![9])]
+        );
         // And from #FFFF on to #0000, as the CPU wraps.
         assert_eq!(
             banked_writes(&memmap, 0xFFFF, &[5, 6]).unwrap(),
@@ -3665,7 +3831,10 @@ mod tests {
 
     #[test]
     fn a_location_read_is_the_read_of_its_view() {
-        let mut message = request("readMemory", json!({ "memoryReference": "B05:0010", "count": 4 }));
+        let mut message = request(
+            "readMemory",
+            json!({ "memoryReference": "B05:0010", "count": 4 })
+        );
         locate_memory_reference(&mut message);
         let arguments = &message["arguments"];
         assert_eq!(arguments["memoryReference"], "0x4010");
@@ -3674,14 +3843,23 @@ mod tests {
         assert_eq!(arguments["config"], 5);
         assert_eq!(arguments["page"], 0);
 
-        let mut rom = request("readMemory", json!({ "memoryReference": "UPPER07:0000", "count": 4 }));
+        let mut rom = request(
+            "readMemory",
+            json!({ "memoryReference": "UPPER07:0000", "count": 4 })
+        );
         locate_memory_reference(&mut rom);
         assert_eq!(rom["arguments"]["paging"], "U7");
         assert!(rom["arguments"].get("config").is_none(), "not a RAM view");
 
-        let mut plain = request("readMemory", json!({ "memoryReference": "0x4000", "count": 4 }));
+        let mut plain = request(
+            "readMemory",
+            json!({ "memoryReference": "0x4000", "count": 4 })
+        );
         locate_memory_reference(&mut plain);
-        assert_eq!(plain["arguments"], json!({ "memoryReference": "0x4000", "count": 4 }));
+        assert_eq!(
+            plain["arguments"],
+            json!({ "memoryReference": "0x4000", "count": 4 })
+        );
     }
 
     #[test]
@@ -5167,16 +5345,17 @@ mod tests {
                 .any(|message| message["command"] == json!("next")),
             "the editor is answered: {drained:?}"
         );
-        let note = drained
-            .iter()
-            .find(|message| message["event"] == json!("output"))
-            .expect("and told why");
+        // Not necessarily the first output: where refusing a connection is
+        // slow (Windows retries for about two seconds), "still waiting for the
+        // emulator" comes first.
         assert!(
-            note["body"]["output"]
-                .as_str()
-                .unwrap()
-                .contains("could not finish"),
-            "{note:?}"
+            drained.iter().any(|message| {
+                message["event"] == json!("output")
+                    && message["body"]["output"]
+                        .as_str()
+                        .is_some_and(|output| output.contains("could not finish"))
+            }),
+            "and told why: {drained:?}"
         );
     }
 
@@ -5240,7 +5419,13 @@ mod tests {
             }))
             .is_some()
         );
-        for absent in ["disassemble", "evaluate", "setDataBreakpoints", "stepBack", "cpclib/setRegister"] {
+        for absent in [
+            "disassemble",
+            "evaluate",
+            "setDataBreakpoints",
+            "stepBack",
+            "cpclib/setRegister"
+        ] {
             assert!(!peer.supports(absent), "{absent}");
         }
 

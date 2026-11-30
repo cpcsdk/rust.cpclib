@@ -207,33 +207,76 @@ fn cache_folder() -> Utf8PathBuf {
         .join(format!("1984js_{short}_dapbridge_p{PATCH_REVISION}"))
 }
 
-/// Whether the patched distribution is already installed.
-fn is_installed() -> bool {
-    let root = cache_folder();
-    root.join("index.html").exists() && root.join(BRIDGE_FILENAME).exists()
-}
-
 /// Download the pinned distribution and apply the bridge patch.
 ///
 /// A no-op when it is already there, so callers can call it unconditionally.
+///
+/// Callers do run it concurrently: a launch starts it early on a thread of
+/// its own and then needs it itself, and two sessions (or tests) can launch
+/// at once. Installing in place let one install overwrite the files another
+/// was patching, and the one whose patch then failed deleted the folder the
+/// other was still writing to ("cannot write index.html: ... No such file or
+/// directory"). So installs in this process take turns, and each one builds
+/// the distribution in a folder of its own and renames it into place whole:
+/// another process never sees, nor deletes, a half-made one.
 pub fn install() -> Result<Utf8PathBuf, String> {
+    static INSTALLING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = INSTALLING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
     let root = cache_folder();
-    if is_installed() {
-        return Ok(root);
+    install_into(&root, cpclib_runner::web::js1984::download_dist)?;
+    Ok(root)
+}
+
+/// [`install`]'s work, in `root`, with `fetch` downloading the distribution
+/// into the folder it is given.
+fn install_into(
+    root: &Utf8Path,
+    fetch: impl Fn(&Utf8Path) -> Result<(), String>
+) -> Result<(), String> {
+    let installed =
+        |root: &Utf8Path| root.join("index.html").exists() && root.join(BRIDGE_FILENAME).exists();
+    if installed(root) {
+        return Ok(());
     }
 
-    fs_err::create_dir_all(&root).map_err(|e| format!("cannot create {root}: {e}"))?;
-    cpclib_runner::web::js1984::download_dist(&root)?;
-
-    apply_bridge_patch(&root).map_err(|e| {
-        // Leave nothing half-patched behind: a partially installed emulator
-        // loads and then quietly does nothing, which is far harder to
-        // diagnose than a missing one.
-        let _ = fs_err::remove_dir_all(&root);
-        e.to_string()
-    })?;
-
-    Ok(root)
+    // Unique to this call, not only to this process
+    static STAGING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let staging = Utf8PathBuf::from(format!(
+        "{root}.installing-{}-{}",
+        std::process::id(),
+        STAGING.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = fs_err::remove_dir_all(&staging);
+    fs_err::create_dir_all(&staging).map_err(|e| format!("cannot create {staging}: {e}"))?;
+    let result = fetch(&staging)
+        .and_then(|()| apply_bridge_patch(&staging).map_err(|e| e.to_string()))
+        .and_then(|()| {
+            // Another process may have finished first: keep its install
+            if installed(root) {
+                return Ok(());
+            }
+            // A folder left by an install that did not finish
+            if root.exists() {
+                let _ = fs_err::remove_dir_all(root);
+            }
+            fs_err::rename(&staging, root).or_else(|e| {
+                // Another process put a complete one there first
+                if installed(root) {
+                    Ok(())
+                }
+                else {
+                    Err(format!("cannot install {root}: {e}"))
+                }
+            })
+        });
+    // Leave nothing half-made behind: a partially installed emulator loads
+    // and then quietly does nothing, which is far harder to diagnose than a
+    // missing one.
+    let _ = fs_err::remove_dir_all(&staging);
+    result
 }
 
 #[cfg(test)]
@@ -256,6 +299,54 @@ mod tests {
         )
         .unwrap();
         tmp
+    }
+
+    /// Several installs at once (a launch's early install and its own, other
+    /// sessions, other processes - stood in for here by bypassing
+    /// `install`'s lock) all succeed and leave one complete, patched copy.
+    /// Installing in place, one of them deleted the folder another was
+    /// still writing to.
+    #[test]
+    fn concurrent_installs_all_succeed_and_leave_one_patched_copy() {
+        let tmp = camino_tempfile::tempdir().unwrap();
+        let root = tmp.path().join("1984js");
+        let fetch = |dir: &Utf8Path| -> Result<(), String> {
+            let dist = fake_dist();
+            for name in ["index.html", "app.js"] {
+                // slowly, so the installs overlap
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                fs_err::copy(dist.path().join(name), dir.join(name)).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        };
+
+        let results = std::thread::scope(|scope| {
+            let handles = (0..8)
+                .map(|_| scope.spawn(|| install_into(&root, fetch)))
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+        assert!(root.join(BRIDGE_FILENAME).exists());
+        let reference = fake_dist();
+        apply_bridge_patch(reference.path()).unwrap();
+        for name in ["index.html", "app.js"] {
+            assert_eq!(
+                fs_err::read_to_string(root.join(name)).unwrap(),
+                fs_err::read_to_string(reference.path().join(name)).unwrap(),
+                "{name} is patched exactly once"
+            );
+        }
+        let leftovers = fs_err::read_dir(tmp.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name() != "1984js")
+            .count();
+        assert_eq!(leftovers, 0, "no staging folder is left behind");
     }
 
     #[test]
