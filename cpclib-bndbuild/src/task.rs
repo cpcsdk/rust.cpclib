@@ -1264,7 +1264,10 @@ impl InnerTask {
             InnerTask::Snapshot(_) => TaskKind::Embedded,
             InnerTask::Xfer(_) => TaskKind::Embedded,
             #[cfg(feature = "tape")]
-            InnerTask::Cdt(..) => TaskKind::Embedded,
+            InnerTask::Cdt(CdtManager::Rtzx, _) => TaskKind::Embedded,
+            // 2cdt is downloaded (and built), like the other external tools
+            #[cfg(feature = "tape")]
+            InnerTask::Cdt(CdtManager::TwoCdt, _) => TaskKind::Delegated,
 
             // Emulated tasks - run through an emulator
             InnerTask::Assembler(Assembler::Orgams, _) => TaskKind::Emulated,

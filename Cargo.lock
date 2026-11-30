@@ -12990,6 +12990,7 @@ dependencies = [
  "serde_json",
  "socks",
  "ureq-proto",
+ "url",
  "utf8-zero",
  "webpki-roots",
 ]

@@ -234,7 +234,8 @@ regex = "1.13.1"
 remain = "=0.2.15"
 rand = "0.9"
 rtzx = "0.5.0"
-ureq = "3.4.0"
+# cookies: some download sites set one on a redirect and expect it back
+ureq = { version = "3.4.0", features = ["cookies"] }
 urlencoding = "2.1"
 resolve-path = "0.1.0"
 rmcp = { version = "3.4.0", features = ["transport-io"] }
