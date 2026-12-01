@@ -1042,7 +1042,7 @@ mod tests {
     use crate::basm::AssemblyAnalyzer;
 
     fn diagnostics_for(text: &str) -> Vec<Diagnostic> {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let document = Document::new(uri, text.to_string(), 1);
         AssemblyAnalyzer::new().analyze(&document)
     }
@@ -1059,7 +1059,7 @@ mod tests {
         text: &str,
         config: crate::common::config::AsmConfig
     ) -> Vec<Diagnostic> {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let document = Document::new(uri, text.to_string(), 1);
         let analyzer = AssemblyAnalyzer::new();
         analyzer.set_config(config);
@@ -1097,7 +1097,7 @@ mod tests {
                      \tret\n\
                      message\n\
                      \tdefm \"Hello, world!\"\n";
-        let uri = Url::parse("file:///exactly_once.asm").unwrap();
+        let uri = crate::test_support::file_uri("exactly_once.asm");
         let document = Document::new(uri, text.to_string(), 1);
         let analyzer = AssemblyAnalyzer::new();
 
@@ -1172,7 +1172,7 @@ mod tests {
     /// above.
     #[test]
     fn already_rendered_warning_with_location_column_is_utf16_aware() {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let text = "org 0x4000\n xcaf\u{e9}xx: nop\n ret\n";
         let document = Document::new(uri, text.to_string(), 1);
         let error = cpclib_asm::AssemblerError::AlreadyRenderedWarningWithLocation {
@@ -1208,7 +1208,7 @@ mod tests {
     #[test]
     fn relocated_warning_from_a_different_file_is_not_shown_in_this_documents_diagnostics() {
         use cpclib_asm::MayHaveSpan;
-        let other_uri = Url::parse("file:///other.asm").unwrap();
+        let other_uri = crate::test_support::file_uri("other.asm");
         let other_listing =
             AssemblyAnalyzer::parse_source("nop\n", Some(&other_uri), Default::default())
                 .expect("should parse cleanly");
@@ -1222,7 +1222,7 @@ mod tests {
             .clone();
 
         let document = Document::new(
-            Url::parse("file:///t.asm").unwrap(),
+            crate::test_support::file_uri("t.asm"),
             "org 0x4000\n ret\n".to_string(),
             1
         );
@@ -1246,7 +1246,7 @@ mod tests {
     #[test]
     fn relocated_warning_from_this_file_is_still_shown() {
         use cpclib_asm::MayHaveSpan;
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let text = "org 0x4000\n nop\n ret\n";
         let listing = AssemblyAnalyzer::parse_source(text, Some(&uri), Default::default())
             .expect("should parse cleanly");
@@ -1280,7 +1280,7 @@ mod tests {
     /// via `Document::byte_column` first.
     #[test]
     fn enrich_fake_instruction_diagnostics_reads_the_correct_byte_slice_via_utf16_range() {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let text = "org 0x4000\n xcaf\u{e9}xx: ld hl, de\n ret\n";
         let document = Document::new(uri, text.to_string(), 1);
         // UTF-16 range of "ld hl, de" on line 1: "xcaféxx: " is 10 chars
@@ -1511,7 +1511,7 @@ mod tests {
             "{diags:?}"
         );
 
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let document = Document::new(uri, text.to_string(), 1);
         let analyzer = AssemblyAnalyzer::new();
         analyzer.set_config(config);
@@ -1536,7 +1536,7 @@ mod tests {
     #[test]
     fn analyze_finds_an_address_aware_match_even_when_something_else_primed_the_env_cache_first() {
         let text = "start:\n    jp target\ntarget:\n    ret\n";
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let document = Document::new(uri, text.to_string(), 1);
         let analyzer = AssemblyAnalyzer::new();
         // This test is about the diagnostic, so the pass has to be on.
@@ -1643,7 +1643,7 @@ mod tests {
     /// document by hand the way `cpclib.analyzePeephole` does.
     #[test]
     fn an_explicit_request_reports_peephole_matches_with_the_class_still_off() {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let document = Document::new(uri.clone(), "org 0x4000\n ld b, b\n ret\n".into(), 1);
         let analyzer = AssemblyAnalyzer::new();
 
@@ -1664,7 +1664,7 @@ mod tests {
         );
 
         // Only this document: the request is per-URI, not global.
-        let other_uri = Url::parse("file:///other.asm").unwrap();
+        let other_uri = crate::test_support::file_uri("other.asm");
         let other = Document::new(other_uri, "org 0x4000\n ld b, b\n ret\n".into(), 1);
         assert_eq!(peephole(analyzer.analyze(&other)), 0);
 
@@ -1679,7 +1679,7 @@ mod tests {
     /// when the scope is widened, not something different.
     #[test]
     fn a_scoped_request_reports_only_matches_inside_the_selection() {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let text = "org 0x4000\n ld b, b\n nop\n ld c, c\n ret\n";
         let document = Document::new(uri.clone(), text.into(), 1);
         let analyzer = AssemblyAnalyzer::new();
@@ -2087,7 +2087,7 @@ mod tests {
 #[test]
 fn every_firmware_literal_in_the_file_is_warned_about() {
     let diagnostics = AssemblyAnalyzer::new().analyze(&Document::new(
-        Url::parse("file:///t.asm").unwrap(),
+        crate::test_support::file_uri("t.asm"),
         "\torg 0x4000\n\
              \tcall 0xBB5A\n\
              \tld a, 1\n\
@@ -2137,7 +2137,7 @@ fn every_firmware_literal_in_the_file_is_warned_about() {
 #[test]
 fn the_firmware_warning_ignores_ordinary_numbers_and_comments() {
     let diagnostics = AssemblyAnalyzer::new().analyze(&Document::new(
-        Url::parse("file:///t.asm").unwrap(),
+        crate::test_support::file_uri("t.asm"),
         "\torg 0x4000\n\tld a, 0x12\n\t; see 0xBB5A for text output\n".to_string(),
         1
     ));
@@ -2154,7 +2154,11 @@ mod firmware_literal_warning_tests {
     use super::*;
 
     fn doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///main.asm").unwrap(), text.to_string(), 1)
+        Document::new(
+            crate::test_support::file_uri("main.asm"),
+            text.to_string(),
+            1
+        )
     }
 
     fn warnings(text: &str) -> Vec<Diagnostic> {
@@ -2263,7 +2267,7 @@ mod inactive_region_hint_tests {
     use crate::basm::AssemblyAnalyzer;
 
     fn doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///t.asm").unwrap(), text.to_string(), 1)
+        Document::new(crate::test_support::file_uri("t.asm"), text.to_string(), 1)
     }
 
     fn faded_lines(text: &str) -> Vec<(u32, u32)> {
@@ -2370,7 +2374,7 @@ mod analyze_for_activity_tests {
     use super::*;
 
     fn doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///t.asm").unwrap(), text.to_string(), 1)
+        Document::new(crate::test_support::file_uri("t.asm"), text.to_string(), 1)
     }
 
     /// Regression coverage for the active-document gate
@@ -2408,7 +2412,7 @@ mod analyze_for_activity_tests {
     #[test]
     fn an_explicit_peephole_request_overrides_the_inactive_skip() {
         let text = "org 0x4000\n ld hl, de\n ret\n";
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let document = Document::new(uri.clone(), text.to_string(), 1);
         let analyzer = AssemblyAnalyzer::new();
         analyzer.request_peephole(&uri, None);

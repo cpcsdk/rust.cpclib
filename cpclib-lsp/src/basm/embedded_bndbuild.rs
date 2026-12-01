@@ -271,12 +271,10 @@ impl AssemblyAnalyzer {
 
 #[cfg(test)]
 mod tests {
-    use tower_lsp::lsp_types::Url;
-
     use super::*;
 
     fn doc(code: &str) -> Document {
-        Document::new(Url::parse("file:///t.asm").unwrap(), code.to_string(), 1)
+        Document::new(crate::test_support::file_uri("t.asm"), code.to_string(), 1)
     }
 
     fn blocks_for(code: &str) -> Vec<EmbeddedBndbuildBlock> {
@@ -501,7 +499,7 @@ ORG 0x8000\n";
         let shifted = location_out_of_block(block, &d.uri, same_uri_loc);
         assert_eq!(shifted.range.start.line, block.yaml_start_line as u32);
 
-        let other_uri = Url::parse("file:///elsewhere.asm").unwrap();
+        let other_uri = crate::test_support::file_uri("elsewhere.asm");
         let other_loc = Location {
             uri: other_uri.clone(),
             range: Range::default()
@@ -570,7 +568,7 @@ mod run_lens_tests {
 
     fn doc(text: &str) -> Document {
         Document::new(
-            Url::parse("file:///demo/main.asm").unwrap(),
+            crate::test_support::file_uri("demo/main.asm"),
             text.to_string(),
             1
         )
@@ -592,7 +590,7 @@ mod run_lens_tests {
         assert_eq!(run[0].range.start.line, 0, "at the top of the file");
         assert_eq!(
             run[0].command.as_ref().unwrap().arguments.as_ref().unwrap()[0],
-            serde_json::json!("/demo/main.asm")
+            serde_json::json!(crate::test_support::abs("demo/main.asm").to_str().unwrap())
         );
     }
 
@@ -642,7 +640,7 @@ mod run_lens_tests {
                 .arguments
                 .as_ref()
                 .unwrap()[0],
-            serde_json::json!("/demo/main.asm")
+            serde_json::json!(crate::test_support::abs("demo/main.asm").to_str().unwrap())
         );
     }
 

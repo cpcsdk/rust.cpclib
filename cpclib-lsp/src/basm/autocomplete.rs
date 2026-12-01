@@ -2126,7 +2126,9 @@ mod include_tests {
         // `disk_file_version_tests` do.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::write(&helper_path, "NEW_LABEL:\n    ret\n").unwrap();
-        std::fs::File::open(&helper_path)
+        std::fs::File::options()
+            .write(true)
+            .open(&helper_path)
             .unwrap()
             .set_modified(later)
             .unwrap();

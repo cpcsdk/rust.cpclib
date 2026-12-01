@@ -3972,13 +3972,17 @@ impl LanguageServer for CpcLspBackend {
             };
             let Some(document) = self.load_document(&uri)
             else {
-                return Ok(Some(serde_json::json!({ "reason": "the document isn't open" })));
+                return Ok(Some(
+                    serde_json::json!({ "reason": "the document isn't open" })
+                ));
             };
             let line_count = document.text().lines().count();
             let Some((start_line, end_line)) =
                 crate::basm::command::line_range_from_selection(range, line_count)
             else {
-                return Ok(Some(serde_json::json!({ "reason": "the selection is empty" })));
+                return Ok(Some(
+                    serde_json::json!({ "reason": "the selection is empty" })
+                ));
             };
             let asm_analyzer = Arc::clone(&self.asm_analyzer);
             let result = tokio::task::spawn_blocking(move || {
@@ -4967,7 +4971,7 @@ mod peephole_command_tests {
         let backend = service.inner();
         backend.initialize(init_params()).await.unwrap();
 
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         backend
             .did_open(DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
@@ -5024,7 +5028,7 @@ mod peephole_command_tests {
         // An unresolvable `include` means the assemble never completes, so no
         // address is trustworthy: `jp2jr` must stay quiet and the notice is
         // all that is left.
-        let uri = Url::parse("file:///nowhere/t.asm").unwrap();
+        let uri = crate::test_support::file_uri("nowhere/t.asm");
         backend
             .did_open(DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
@@ -5079,7 +5083,7 @@ mod did_change_debounce_tests {
         let backend = service.inner();
         backend.initialize(init_params()).await.unwrap();
 
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         backend
             .did_open(DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
@@ -5132,7 +5136,7 @@ mod did_change_debounce_tests {
         let backend = service.inner();
         backend.initialize(init_params()).await.unwrap();
 
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         backend
             .did_open(DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
@@ -5178,7 +5182,7 @@ mod load_document_tests {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
 
-        let uri = Url::parse("file:///open.asm").unwrap();
+        let uri = crate::test_support::file_uri("open.asm");
         backend
             .did_open(DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
@@ -5220,7 +5224,7 @@ mod load_document_tests {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
 
-        let uri = Url::parse("file:///does/not/exist.asm").unwrap();
+        let uri = crate::test_support::file_uri("does/not/exist.asm");
         assert!(backend.load_document(&uri).is_none());
     }
 }
@@ -5262,7 +5266,7 @@ mod warnings_as_errors_tests {
     use crate::common::document::Document;
 
     fn assembly_doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///t.asm").unwrap(), text.to_string(), 1)
+        Document::new(crate::test_support::file_uri("t.asm"), text.to_string(), 1)
     }
 
     /// A WARNING-severity diagnostic (the redundant-accumulator-prefix
@@ -5333,7 +5337,7 @@ mod warnings_as_errors_tests {
         let build_error_diagnostics = DashMap::new();
 
         let mut bnd_doc = Document::new(
-            Url::parse("file:///t.bnd").unwrap(),
+            crate::test_support::file_uri("t.bnd"),
             "- dep: missing.asm\n  cmd: basm missing.asm\n".to_string(),
             1
         );
@@ -5517,15 +5521,26 @@ mod relativize_diagnostic_messages_tests {
         }
     }
 
+    // basm names files with the system's own separator, so the roots and
+    // paths are built as paths, not written with `/`.
+    fn path(rel: &str) -> PathBuf {
+        crate::test_support::abs(rel)
+    }
+
+    fn sep() -> char {
+        std::path::MAIN_SEPARATOR
+    }
+
     #[test]
     fn strips_a_configured_root_s_absolute_prefix() {
-        let mut diagnostics = vec![diag(
-            "error: Syntax error\n  --> /home/x/project/src/sna.asm:24:5"
-        )];
-        relativize_diagnostic_messages(&mut diagnostics, &[PathBuf::from("/home/x/project")]);
+        let mut diagnostics = vec![diag(&format!(
+            "error: Syntax error\n  --> {}:24:5",
+            path("home/x/project/src/sna.asm").display()
+        ))];
+        relativize_diagnostic_messages(&mut diagnostics, &[path("home/x/project")]);
         assert_eq!(
             diagnostics[0].message,
-            "error: Syntax error\n  --> src/sna.asm:24:5"
+            format!("error: Syntax error\n  --> src{}sna.asm:24:5", sep())
         );
     }
 
@@ -5551,19 +5566,21 @@ mod relativize_diagnostic_messages_tests {
 
     #[test]
     fn strips_every_occurrence_across_multiple_configured_roots() {
-        let mut diagnostics = vec![diag(
-            "In included file: /home/x/lib/util.asm:3:1\n  --> /home/x/project/src/sna.asm:24:5"
-        )];
+        let mut diagnostics = vec![diag(&format!(
+            "In included file: {}:3:1\n  --> {}:24:5",
+            path("home/x/lib/util.asm").display(),
+            path("home/x/project/src/sna.asm").display()
+        ))];
         relativize_diagnostic_messages(
             &mut diagnostics,
-            &[
-                PathBuf::from("/home/x/project"),
-                PathBuf::from("/home/x/lib")
-            ]
+            &[path("home/x/project"), path("home/x/lib")]
         );
         assert_eq!(
             diagnostics[0].message,
-            "In included file: util.asm:3:1\n  --> src/sna.asm:24:5"
+            format!(
+                "In included file: util.asm:3:1\n  --> src{}sna.asm:24:5",
+                sep()
+            )
         );
     }
 }
@@ -5608,7 +5625,7 @@ mod build_error_diagnostics_tests {
         let csl_analyzer = CslAnalyzer::new();
         let build_error_diagnostics: DashMap<Url, Vec<Diagnostic>> = DashMap::new();
 
-        let uri = Url::parse("file:///sna.asm").unwrap();
+        let uri = crate::test_support::file_uri("sna.asm");
         let stored = build_error_diag("Build error (from rule 'x'): boom");
         build_error_diagnostics.insert(uri.clone(), vec![stored.clone()]);
 
@@ -5637,12 +5654,12 @@ mod build_error_diagnostics_tests {
         let build_error_diagnostics: DashMap<Url, Vec<Diagnostic>> = DashMap::new();
 
         build_error_diagnostics.insert(
-            Url::parse("file:///other.asm").unwrap(),
+            crate::test_support::file_uri("other.asm"),
             vec![build_error_diag("Build error (from rule 'x'): boom")]
         );
 
         let document = Document::new(
-            Url::parse("file:///sna.asm").unwrap(),
+            crate::test_support::file_uri("sna.asm"),
             "org 0x8000\n    ret\n".to_string(),
             1
         );
@@ -5679,7 +5696,7 @@ mod build_error_diagnostics_tests {
         tokio::spawn(socket.for_each(|_| async {}));
 
         // Seed a stale entry, as if an earlier failing build had stored one.
-        let target_uri = Url::parse("file:///sna.asm").unwrap();
+        let target_uri = crate::test_support::file_uri("sna.asm");
         backend.build_error_diagnostics.insert(
             target_uri,
             vec![build_error_diag("Build error (from rule 'x'): stale")]
@@ -5738,8 +5755,8 @@ mod outgoing_calls_tests {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
 
-        let caller_uri = Url::parse("file:///caller.asm").unwrap();
-        let callee_uri = Url::parse("file:///callee.asm").unwrap();
+        let caller_uri = crate::test_support::file_uri("caller.asm");
+        let callee_uri = crate::test_support::file_uri("callee.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -5837,7 +5854,7 @@ mod dispatch_by_doc_type_tests {
     async fn hover_still_dispatches_to_the_assembly_analyzer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         open_asm_doc(backend, &uri).await;
 
         let hover = backend
@@ -5861,7 +5878,7 @@ mod dispatch_by_doc_type_tests {
     async fn prepare_rename_still_dispatches_to_the_assembly_analyzer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         open_asm_doc(backend, &uri).await;
 
         let response = backend
@@ -5882,7 +5899,7 @@ mod dispatch_by_doc_type_tests {
     async fn document_symbol_still_dispatches_to_the_assembly_analyzer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         open_asm_doc(backend, &uri).await;
 
         let response = backend
@@ -5917,7 +5934,7 @@ mod dispatch_by_doc_type_tests {
     async fn semantic_tokens_full_still_dispatches_to_the_assembly_analyzer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         open_asm_doc(backend, &uri).await;
 
         let response = backend
@@ -5941,7 +5958,7 @@ mod dispatch_by_doc_type_tests {
     async fn hover_still_dispatches_to_the_basic_analyzer_for_catart_documents() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asc").unwrap();
+        let uri = crate::test_support::file_uri("t.asc");
         open_catart_doc(backend, &uri).await;
 
         let hover = backend
@@ -5965,7 +5982,7 @@ mod dispatch_by_doc_type_tests {
     async fn semantic_tokens_full_still_dispatches_to_the_basic_analyzer_for_catart_documents() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asc").unwrap();
+        let uri = crate::test_support::file_uri("t.asc");
         open_catart_doc(backend, &uri).await;
 
         let response = backend
@@ -5995,7 +6012,7 @@ mod dispatch_by_doc_type_tests {
     async fn code_lens_still_dispatches_to_the_basic_analyzer_for_catart_documents() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asc").unwrap();
+        let uri = crate::test_support::file_uri("t.asc");
         open_catart_doc(backend, &uri).await;
 
         let lenses = backend
@@ -6037,7 +6054,7 @@ mod semantic_tokens_supersede_tests {
     async fn a_settled_edit_with_no_pending_request_still_gets_a_fresh_answer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6110,7 +6127,7 @@ mod semantic_tokens_supersede_tests {
     async fn a_superseded_request_is_served_from_the_cached_fallback() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6170,7 +6187,7 @@ mod semantic_tokens_supersede_tests {
     async fn did_close_evicts_the_cached_semantic_tokens() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6215,7 +6232,7 @@ mod document_symbol_supersede_tests {
     async fn a_settled_edit_with_no_pending_request_still_gets_a_fresh_answer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6282,7 +6299,7 @@ mod document_symbol_supersede_tests {
     async fn a_superseded_request_is_served_from_the_cached_fallback() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6334,7 +6351,7 @@ mod document_symbol_supersede_tests {
     async fn did_close_evicts_the_cached_document_symbols() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6378,7 +6395,7 @@ mod code_lens_supersede_tests {
     async fn a_settled_edit_with_no_pending_request_still_gets_a_fresh_answer() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6435,7 +6452,7 @@ mod code_lens_supersede_tests {
     async fn a_superseded_request_is_served_from_the_cached_fallback() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6479,7 +6496,7 @@ mod code_lens_supersede_tests {
     async fn did_close_evicts_the_cached_code_lens() {
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
 
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -6561,7 +6578,9 @@ mod disk_file_version_tests {
         let v1 = disk_file_version(path.as_std_path());
 
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-        std::fs::File::open(&path)
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
             .unwrap()
             .set_modified(later)
             .unwrap();
@@ -6602,7 +6621,9 @@ mod disk_file_version_tests {
 
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::write(&target_path, "bar:\n  ret\n").unwrap();
-        std::fs::File::open(&target_path)
+        std::fs::File::options()
+            .write(true)
+            .open(&target_path)
             .unwrap()
             .set_modified(later)
             .unwrap();
@@ -6852,7 +6873,7 @@ ORG 0x8000\n";
         let build_analyzer = BuildFileAnalyzer::new();
         let index: DashMap<Url, Vec<String>> = DashMap::new();
 
-        let uri = Url::parse("file:///shadebobs.asm").unwrap();
+        let uri = crate::test_support::file_uri("shadebobs.asm");
         let document = Document::new(uri.clone(), SHADEBOBS_EXAMPLE.to_string(), 1);
         update_embedded_bndbuild_index(&asm_analyzer, &build_analyzer, &document, &index);
 
@@ -6866,7 +6887,7 @@ ORG 0x8000\n";
         let build_analyzer = BuildFileAnalyzer::new();
         let index: DashMap<Url, Vec<String>> = DashMap::new();
 
-        let uri = Url::parse("file:///plain.asm").unwrap();
+        let uri = crate::test_support::file_uri("plain.asm");
         let document = Document::new(uri.clone(), "org 0x8000\n    ret\n".to_string(), 1);
         update_embedded_bndbuild_index(&asm_analyzer, &build_analyzer, &document, &index);
 
@@ -6880,7 +6901,7 @@ ORG 0x8000\n";
         let asm_analyzer = AssemblyAnalyzer::new();
         let build_analyzer = BuildFileAnalyzer::new();
         let index: DashMap<Url, Vec<String>> = DashMap::new();
-        let uri = Url::parse("file:///shadebobs.asm").unwrap();
+        let uri = crate::test_support::file_uri("shadebobs.asm");
 
         let with_block = Document::new(uri.clone(), SHADEBOBS_EXAMPLE.to_string(), 1);
         update_embedded_bndbuild_index(&asm_analyzer, &build_analyzer, &with_block, &index);
@@ -6902,7 +6923,7 @@ ORG 0x8000\n";
         let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
         let backend = service.inner();
 
-        let uri = Url::parse("file:///shadebobs.asm").unwrap();
+        let uri = crate::test_support::file_uri("shadebobs.asm");
         backend
             .did_open(DidOpenTextDocumentParams {
                 text_document: TextDocumentItem {
@@ -7001,7 +7022,7 @@ mod spawn_deferred_analysis_tests {
         let _ = service.ready().await.unwrap().call(init_request).await;
 
         let backend = service.inner();
-        let uri = Url::parse("file:///broken.asm").unwrap();
+        let uri = crate::test_support::file_uri("broken.asm");
         let text = "org 0x4000\n@#$ garbage @#$\n ld a, 1\n ret\n";
         backend
             .did_open(DidOpenTextDocumentParams {
@@ -7069,8 +7090,8 @@ mod active_document_tests {
 
         let backend = service.inner();
         let text = "org 0x4000\n ld hl, de\n ret\n"; // a real fake-instruction warning
-        let uri_a = Url::parse("file:///a.asm").unwrap();
-        let uri_b = Url::parse("file:///b.asm").unwrap();
+        let uri_a = crate::test_support::file_uri("a.asm");
+        let uri_b = crate::test_support::file_uri("b.asm");
 
         async fn next_diagnostics_for(
             rx: &mut tokio::sync::mpsc::UnboundedReceiver<PublishDiagnosticsParams>,

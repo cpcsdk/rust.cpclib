@@ -197,7 +197,9 @@ mod tests {
         // `FINGERPRINT_CACHE_TTL`), or this test would still observe the
         // pre-change fingerprint regardless of `graph_for`'s own logic.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-        std::fs::File::open(tmp.path().join("main.asm"))
+        std::fs::File::options()
+            .write(true)
+            .open(tmp.path().join("main.asm"))
             .unwrap()
             .set_modified(later)
             .unwrap();
