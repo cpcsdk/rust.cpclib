@@ -927,7 +927,9 @@ mod build_include_graph_cache_tests {
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::write(&build_path, "{% include \"common.build\" %}\n").unwrap();
         std::fs::write(tmp.path().join("common.build"), "{% set X = 1 %}\n").unwrap();
-        std::fs::File::open(&build_path)
+        std::fs::File::options()
+            .write(true)
+            .open(&build_path)
             .unwrap()
             .set_modified(later)
             .unwrap();

@@ -552,7 +552,9 @@ mod tests {
         // `did_open`s for a workspace-restore burst would.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         let changed = write(root, "second.asm", "nop\n");
-        std::fs::File::open(&changed)
+        std::fs::File::options()
+            .write(true)
+            .open(&changed)
             .unwrap()
             .set_modified(later)
             .unwrap();

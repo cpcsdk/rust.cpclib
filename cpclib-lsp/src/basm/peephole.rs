@@ -721,7 +721,11 @@ mod quickfix_tests {
     use super::*;
 
     fn doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///main.asm").unwrap(), text.to_string(), 1)
+        Document::new(
+            crate::test_support::file_uri("main.asm"),
+            text.to_string(),
+            1
+        )
     }
 
     fn cursor(line: u32, character: u32) -> Range {
@@ -1106,7 +1110,11 @@ mod code_lens_and_fix_all_tests {
     use super::*;
 
     fn doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///main.asm").unwrap(), text.to_string(), 1)
+        Document::new(
+            crate::test_support::file_uri("main.asm"),
+            text.to_string(),
+            1
+        )
     }
 
     #[test]
@@ -1220,7 +1228,11 @@ mod skipped_notice_tests {
     use super::*;
 
     fn doc(text: &str) -> Document {
-        Document::new(Url::parse("file:///main.asm").unwrap(), text.to_string(), 1)
+        Document::new(
+            crate::test_support::file_uri("main.asm"),
+            text.to_string(),
+            1
+        )
     }
 
     /// Going quiet is indistinguishable from "nothing to suggest", so when the

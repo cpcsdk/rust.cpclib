@@ -626,7 +626,7 @@ mod tests {
     use crate::common::document::Document;
 
     fn hover_md_at(text: &str, line: u32, character: u32) -> Option<String> {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let doc = Document::new(uri, text.to_string(), 1);
         AssemblyAnalyzer::new().macro_or_struct_call_hover(&doc, Position { line, character })
     }
@@ -691,7 +691,7 @@ mod tests {
     }
 
     fn function_hover_at(text: &str, line: &str, character: usize) -> Option<String> {
-        let uri = Url::parse("file:///t.asm").unwrap();
+        let uri = crate::test_support::file_uri("t.asm");
         let doc = Document::new(uri, text.to_string(), 1);
         AssemblyAnalyzer::new().function_call_hover(&doc, line, character)
     }
@@ -745,7 +745,9 @@ mod tests {
              ORG 0\n\
              SAVE \"{}\", 0, 1\n\n\
              greet \"hello\"\n",
-            target
+            // `/`, which Windows accepts too: in a basm string a `\` starts
+            // an escape sequence
+            target.as_str().replace('\\', "/")
         );
         let doc = Document::new(uri, text, 1);
 
@@ -839,7 +841,7 @@ mod dry_run_env_cache_tests {
 
     fn doc(text: &str, version: i32) -> Document {
         Document::new(
-            Url::parse("file:///t.asm").unwrap(),
+            crate::test_support::file_uri("t.asm"),
             text.to_string(),
             version
         )
@@ -926,7 +928,9 @@ mod dry_run_env_cache_tests {
         // otherwise leave it unchanged.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::write(&helper_path, "val equ 2\n").unwrap();
-        std::fs::File::open(&helper_path)
+        std::fs::File::options()
+            .write(true)
+            .open(&helper_path)
             .unwrap()
             .set_modified(later)
             .unwrap();

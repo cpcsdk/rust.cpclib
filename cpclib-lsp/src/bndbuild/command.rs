@@ -901,16 +901,15 @@ pub(crate) struct AssembleOutcome {
     pub success: bool
 }
 
-/// Wrap in double quotes when the path contains something a shell-style
-/// tokenizer would split on. `Task::from_str` parses its argument string, so
-/// a path with a space would otherwise arrive as two arguments.
+/// Quote a path for the argument string `Task::from_str` parses, which it
+/// splits like a POSIX shell: a space would otherwise split the path in two,
+/// and an unquoted `\` escapes the next character, so a Windows path
+/// (`C:\Users\...`) would lose its backslashes.
 fn quote_if_needed(raw: &str) -> String {
-    if raw.contains(' ') || raw.contains('\t') {
-        format!("\"{raw}\"")
-    }
-    else {
-        raw.to_owned()
-    }
+    // A path cannot hold a NUL byte, the only thing shlex refuses to quote
+    shlex::try_quote(raw)
+        .map(|quoted| quoted.into_owned())
+        .unwrap_or_else(|_| raw.to_owned())
 }
 
 /// One error a failing tool reported, with where it happened.
@@ -2258,9 +2257,15 @@ mod tests {
         let host_document = doc_asm(
             tmp.path().as_std_path(),
             "foo.asm",
-            &format!("; #!bndbuild\n; - tgt: broken\n;   cmd: extern sh {script_path}\n")
+            &format!(
+                "; #!bndbuild\n; - tgt: broken\n;   cmd: extern sh {}\n",
+                quote_if_needed(script_path.as_str())
+            )
         );
-        let yaml_text = format!("- tgt: broken\n  cmd: extern sh {script_path}");
+        let yaml_text = format!(
+            "- tgt: broken\n  cmd: extern sh {}",
+            quote_if_needed(script_path.as_str())
+        );
 
         let outcome = BuildFileAnalyzer::new().run_embedded_rule(
             &host_document,
