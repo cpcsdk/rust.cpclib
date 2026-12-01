@@ -1180,7 +1180,8 @@ mod tests {
             line: 2,
             column: 12,
             len: 3,
-            filename: "/t.asm".to_string()
+            // the document's own path, as basm names it on this system
+            filename: crate::test_support::abs("t.asm").display().to_string()
         };
         let mut out = Vec::new();
         collect_asm_diagnostics(&error, None, &document, &mut out);
