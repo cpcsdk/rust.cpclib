@@ -6,6 +6,8 @@
 //! `prepare` -> `incoming`/`outgoing` hop, and cross-document resolution
 //! that only `backend.rs` can do since it alone sees every open document).
 
+mod support;
+
 use cpclib_lsp::CpcLspBackend;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{LanguageServer, LspService};
@@ -50,8 +52,8 @@ async fn test_cross_document_incoming_and_outgoing_calls() {
     let backend = service.inner();
     backend.initialize(init_params()).await.unwrap();
 
-    let caller_uri = Url::parse("file:///caller.asm").unwrap();
-    let callee_uri = Url::parse("file:///callee.asm").unwrap();
+    let caller_uri = support::file_uri("caller.asm");
+    let callee_uri = support::file_uri("callee.asm");
 
     backend
         .did_open(open_params(
@@ -143,7 +145,7 @@ async fn test_locomotive_embedded_call_hierarchy_round_trips_through_data() {
     let backend = service.inner();
     backend.initialize(init_params()).await.unwrap();
 
-    let uri = Url::parse("file:///with_basic.asm").unwrap();
+    let uri = support::file_uri("with_basic.asm");
     // BASIC content occupies document lines 3-5 (basic_range is exclusive of
     // the LOCOMOTIVE/ENDLOCOMOTIVE lines themselves).
     let text =
@@ -232,8 +234,12 @@ async fn test_bndbuild_target_dependency_resolves_across_an_include() {
         .await
         .unwrap();
 
-    let scene_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("scene/build.bnd")).unwrap()).unwrap();
-    let common_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("common.build")).unwrap()).unwrap();
+    let scene_uri =
+        Url::from_file_path(std::fs::canonicalize(tmp.path().join("scene/build.bnd")).unwrap())
+            .unwrap();
+    let common_uri =
+        Url::from_file_path(std::fs::canonicalize(tmp.path().join("common.build")).unwrap())
+            .unwrap();
     backend
         .did_open(open_params(
             scene_uri.clone(),
@@ -362,8 +368,13 @@ async fn test_bndbuild_macro_call_resolves_across_an_include() {
         .await
         .unwrap();
 
-    let scene_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("polar_dots/build.bnd")).unwrap()).unwrap();
-    let common_uri = Url::from_file_path(std::fs::canonicalize(tmp.path().join("common.build")).unwrap()).unwrap();
+    let scene_uri = Url::from_file_path(
+        std::fs::canonicalize(tmp.path().join("polar_dots/build.bnd")).unwrap()
+    )
+    .unwrap();
+    let common_uri =
+        Url::from_file_path(std::fs::canonicalize(tmp.path().join("common.build")).unwrap())
+            .unwrap();
     backend
         .did_open(open_params(scene_uri.clone(), "bndbuild", scene_text))
         .await;

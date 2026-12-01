@@ -2,6 +2,8 @@
 
 //! Integration tests that actually launch the LSP server and query it
 
+mod support;
+
 use cpclib_lsp::CpcLspBackend;
 use futures_util::StreamExt;
 use tower_lsp::lsp_types::*;
@@ -145,7 +147,7 @@ async fn test_assembly_completion_after_document_open() {
     backend.initialize(params).await.unwrap();
 
     // Open an assembly document
-    let uri = Url::parse("file:///test.asm").unwrap();
+    let uri = support::file_uri("test.asm");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -224,7 +226,7 @@ async fn test_build_file_completion() {
     backend.initialize(params).await.unwrap();
 
     // Open a build file
-    let uri = Url::parse("file:///build.build").unwrap();
+    let uri = support::file_uri("build.build");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -295,7 +297,7 @@ async fn test_internal_command_argument_completion() {
 
     backend.initialize(params).await.unwrap();
 
-    let uri = Url::parse("file:///build2.build").unwrap();
+    let uri = support::file_uri("build2.build");
     let text = "targets:\n  main:\n    tasks:\n      - basm --sn";
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
@@ -435,7 +437,7 @@ async fn test_assembly_hover() {
     backend.initialize(params).await.unwrap();
 
     // Open assembly file with an instruction
-    let uri = Url::parse("file:///test.asm").unwrap();
+    let uri = support::file_uri("test.asm");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -512,7 +514,7 @@ async fn test_hover_expands_a_macro_call() {
         .await
         .unwrap();
 
-    let uri = Url::parse("file:///macro_hover.asm").unwrap();
+    let uri = support::file_uri("macro_hover.asm");
     let text = "MACRO greet name\n  db \"{name}\"\nENDM\n\ngreet \"hello\"\n".to_string();
     backend
         .did_open(DidOpenTextDocumentParams {
@@ -574,7 +576,7 @@ async fn test_code_action_offers_a_peephole_quickfix() {
         .await
         .unwrap();
 
-    let uri = Url::parse("file:///peephole.asm").unwrap();
+    let uri = support::file_uri("peephole.asm");
     let text = "start:\n    ld b, b\n    ret\n".to_string();
     backend
         .did_open(DidOpenTextDocumentParams {
@@ -641,7 +643,7 @@ async fn test_document_change() {
     backend.initialize(params).await.unwrap();
 
     // Open a document
-    let uri = Url::parse("file:///test.asm").unwrap();
+    let uri = support::file_uri("test.asm");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -713,7 +715,7 @@ async fn test_build_file_keyword_completion() {
     backend.initialize(params).await.unwrap();
 
     // Open empty build file
-    let uri = Url::parse("file:///build.build").unwrap();
+    let uri = support::file_uri("build.build");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -783,8 +785,8 @@ async fn test_multiple_documents() {
     backend.initialize(params).await.unwrap();
 
     // Open multiple documents
-    let uri1 = Url::parse("file:///test1.asm").unwrap();
-    let uri2 = Url::parse("file:///build.build").unwrap();
+    let uri1 = support::file_uri("test1.asm");
+    let uri2 = support::file_uri("build.build");
 
     // Open first document
     let open_params1 = DidOpenTextDocumentParams {
@@ -871,7 +873,7 @@ async fn test_document_close() {
     backend.initialize(params).await.unwrap();
 
     // Open a document
-    let uri = Url::parse("file:///test.asm").unwrap();
+    let uri = support::file_uri("test.asm");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -933,7 +935,7 @@ async fn test_directive_completion() {
     backend.initialize(params).await.unwrap();
 
     // Open assembly file
-    let uri = Url::parse("file:///test.asm").unwrap();
+    let uri = support::file_uri("test.asm");
     let open_params = DidOpenTextDocumentParams {
         text_document: TextDocumentItem {
             uri: uri.clone(),
@@ -1726,7 +1728,7 @@ async fn test_reference_count_code_lens_is_workspace_wide_across_unrelated_files
     let (service, _socket) = initialized_backend().await;
     let backend = service.inner();
 
-    let a_uri = Url::parse("file:///a.asm").unwrap();
+    let a_uri = support::file_uri("a.asm");
     backend
         .did_open(DidOpenTextDocumentParams {
             text_document: TextDocumentItem {
@@ -1738,7 +1740,7 @@ async fn test_reference_count_code_lens_is_workspace_wide_across_unrelated_files
         })
         .await;
 
-    let b_uri = Url::parse("file:///b.asm").unwrap();
+    let b_uri = support::file_uri("b.asm");
     backend
         .did_open(DidOpenTextDocumentParams {
             text_document: TextDocumentItem {
@@ -1832,7 +1834,7 @@ async fn test_cycle_count_for_selection_command() {
         .await
         .unwrap();
 
-    let uri = Url::parse("file:///cycle_count.asm").unwrap();
+    let uri = support::file_uri("cycle_count.asm");
     // A conditional jump (djnz) mixed with a plain instruction - exercises
     // both the min/max range and the plain-sum paths in one selection.
     let text = "loop: djnz loop\n    nop\n";
@@ -1908,7 +1910,7 @@ async fn test_cycle_count_for_selection_command_with_no_selection_reports_the_cu
         .await
         .unwrap();
 
-    let uri = Url::parse("file:///cycle_count_none.asm").unwrap();
+    let uri = support::file_uri("cycle_count_none.asm");
     backend
         .did_open(DidOpenTextDocumentParams {
             text_document: TextDocumentItem {
@@ -1957,7 +1959,7 @@ async fn test_code_lens_appears_for_an_asm_file_with_an_embedded_bndbuild_block(
     let (service, _socket) = initialized_backend().await;
     let backend = service.inner();
 
-    let uri = Url::parse("file:///shadebobs.asm").unwrap();
+    let uri = support::file_uri("shadebobs.asm");
     let text = "; #!bndbuild\n; - tgt: test\n;   phony: true\n;   cmd:\n;    - basm --snapshot shadebobs.asm -o shadebobs.sna --lst shadebobs.lst\n;    - -ace shadebobs.sna\nORG 0x8000\n";
     backend
         .did_open(DidOpenTextDocumentParams {
@@ -2122,7 +2124,7 @@ async fn test_asm_file_without_an_embedded_block_has_no_code_lens_and_bnd_file_c
     let (service, _socket) = initialized_backend().await;
     let backend = service.inner();
 
-    let asm_uri = Url::parse("file:///plain.asm").unwrap();
+    let asm_uri = support::file_uri("plain.asm");
     backend
         .did_open(DidOpenTextDocumentParams {
             text_document: TextDocumentItem {
@@ -2134,7 +2136,7 @@ async fn test_asm_file_without_an_embedded_block_has_no_code_lens_and_bnd_file_c
         })
         .await;
 
-    let bnd_uri = Url::parse("file:///bndbuild.yml").unwrap();
+    let bnd_uri = support::file_uri("bndbuild.yml");
     backend
         .did_open(DidOpenTextDocumentParams {
             text_document: TextDocumentItem {
@@ -2210,7 +2212,7 @@ async fn test_catart_document_gets_error_and_warning_diagnostics() {
     let (service, mut notifications) = initialized_backend_with_drained_notifications().await;
     let backend = service.inner();
 
-    let uri = Url::parse("file:///t.asc").unwrap();
+    let uri = support::file_uri("t.asc");
     let text = "10 GOTO 20\n20 CURSOR 1\n30 PRINT \"X\"\n";
     backend
         .did_open(DidOpenTextDocumentParams {
