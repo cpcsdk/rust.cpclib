@@ -6,6 +6,7 @@ use std::ops::Deref;
 use cpclib_common::camino::Utf8Path;
 use cpclib_common::itertools::Itertools;
 use cpclib_common::riff::{RiffChunk, RiffCode, RiffLen};
+use cpclib_sna::RemuChunk;
 use fs_err::File;
 
 const CODE_BANKS: [&str; 32] = [
@@ -77,7 +78,8 @@ impl CartridgeBank {
 
 #[derive(PartialEq, Debug, Clone)]
 pub struct Cpr {
-    banks: Vec<CartridgeBank>
+    banks: Vec<CartridgeBank>,
+    extra: Vec<RiffChunk>
 }
 
 impl Default for Cpr {
@@ -88,14 +90,18 @@ impl Default for Cpr {
 
 impl From<Vec<CartridgeBank>> for Cpr {
     fn from(banks: Vec<CartridgeBank>) -> Self {
-        Self { banks }
+        Self {
+            banks,
+            extra: Vec::default()
+        }
     }
 }
 
 impl Cpr {
     pub fn empty() -> Self {
         Cpr {
-            banks: Vec::default()
+            banks: Vec::default(),
+            extra: Vec::default()
         }
     }
 
@@ -120,6 +126,10 @@ impl Cpr {
             .map(|idx| &self.banks[idx])
     }
 
+    pub fn extra(&self) -> &[RiffChunk] {
+        &self.extra
+    }
+
     /// The len of a CPR is the len of each bloc + BAMS size
     pub fn len(&self) -> RiffLen {
         let size: u32 = self
@@ -127,8 +137,13 @@ impl Cpr {
             .iter()
             .map(|b| b.code().len() as u32 + b.len().len() as u32 + b.len().value())
             .sum::<u32>()
-            + 4;
-        size.into()
+            + self
+                .extra
+                .iter()
+                .map(|c| c.code().len() as u32 + c.len().len() as u32 + c.len().value())
+                .sum::<u32>();
+
+        (size + 4).into()
     }
 
     pub fn add_bank(&mut self, bloc: CartridgeBank) {
@@ -171,6 +186,10 @@ impl Cpr {
             bank.write_all(buffer)?;
         }
 
+        for chunk in &self.extra {
+            chunk.write_all(buffer)?;
+        }
+
         Ok(())
     }
 
@@ -211,15 +230,24 @@ impl Cpr {
         }
 
         let mut banks = Vec::new();
+        let mut extra = Vec::new();
         while !file_content.is_empty() {
             let chunk = RiffChunk::from_buffer(&mut file_content);
-            if chunk.code().to_string().as_bytes() != b"fmt " {
-                let cb: CartridgeBank = chunk.try_into()?;
-                banks.push(cb);
+            let code = chunk.code().to_string();
+            if code.as_bytes() == b"fmt " {
+                continue;
+            }
+            if !code.starts_with("cb") {
+                extra.push(chunk);
+                continue;
+            }
+            match CartridgeBank::try_from(chunk) {
+                Ok(cb) => banks.push(cb),
+                Err(e) => return Err(e),
             }
         }
 
-        let cpr = Cpr { banks };
+        let cpr = Cpr { banks, extra };
 
         assert!(file_content.is_empty());
         if length.value() != cpr.len().value() {
@@ -279,6 +307,7 @@ impl Deref for CartridgeBankInfo<'_> {
 
 pub struct CprInfo<'c> {
     banks: Vec<CartridgeBankInfo<'c>>,
+    extra: Vec<&'c RiffChunk>,
     cpr: &'c Cpr
 }
 
@@ -288,6 +317,21 @@ impl Display for CprInfo<'_> {
         for (idx, bank) in self.banks.iter().enumerate() {
             writeln!(f, "# Bank {idx}\n{bank}")?;
         }
+        for (idx, chunk) in self.extra.iter().enumerate() {
+            let chunk: &RiffChunk = *chunk;
+            if chunk.code().as_str() == "REMU" {
+                let remu: RemuChunk = chunk.clone().into();
+                writeln!(
+                    f,
+                    "# Extra chunk {idx}\nCode: {}\n{}",
+                    remu.code(),
+                    String::from_utf8_lossy(remu.data())
+                )?;
+            }
+            else {
+                writeln!(f, "# Extra chunk {idx}\nCode: {}", chunk.code())?;
+            }
+        }
         Ok(())
     }
 }
@@ -295,7 +339,8 @@ impl Display for CprInfo<'_> {
 impl<'c> From<&'c Cpr> for CprInfo<'c> {
     fn from(cpr: &'c Cpr) -> Self {
         let banks: Vec<CartridgeBankInfo<'c>> = cpr.banks().iter().map(|b| b.into()).collect_vec();
-        Self { banks, cpr }
+        let extra: Vec<&'c RiffChunk> = cpr.extra().iter().map(|c| c as &RiffChunk).collect_vec();
+        Self { banks, extra, cpr }
     }
 }
 

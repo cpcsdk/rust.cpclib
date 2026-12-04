@@ -206,6 +206,12 @@ impl Deref for RemuChunk {
     }
 }
 
+impl From<RiffChunk> for RemuChunk {
+    fn from(value: RiffChunk) -> Self {
+        Self { riff: value }
+    }
+}
+
 impl RemuChunk {
     const CODE: RiffCode = RiffCode::new(*b"REMU");
 
