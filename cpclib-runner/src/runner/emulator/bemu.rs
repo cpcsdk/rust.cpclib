@@ -1,4 +1,4 @@
-//! bemu (`amsrust`): a pin-level CPC emulator written by the author of this workspace.
+//! bemu: a pin-level CPC emulator written by the author of this workspace.
 //!
 //! It serves an AMSpiriT-Lite compatible HTTP API (`--debug-server`, see
 //! [`super::amspiritlite_api`]) that the `Robot` automation reuses: memory, screenshot, keyboard,
@@ -81,10 +81,10 @@ impl ExecutableInformation for BemuVersion {
     // The archives hold the executable at their root
     fn target_os_exec_fname(&self) -> &'static str {
         if cfg!(target_os = "windows") {
-            "amsrust.exe"
+            "bemu.exe"
         }
         else {
-            "amsrust"
+            "bemu"
         }
     }
 }
@@ -128,7 +128,7 @@ mod test {
         let version = BemuVersion::default();
         let conf = version.configuration::<()>();
         assert!(conf.custom_install.is_none());
-        assert_eq!(conf.exec_fname.trim_end_matches(".exe"), "amsrust");
+        assert_eq!(conf.exec_fname.trim_end_matches(".exe"), "bemu");
 
         let urls = version.static_download_urls();
         for url in [&urls.linux, &urls.windows, &urls.macos] {
