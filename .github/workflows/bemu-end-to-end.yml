@@ -1,0 +1,79 @@
+name: bemu end-to-end
+
+# The debug adapter driving a real bemu: its own window (the native build) and
+# its web build in a browser tab, from launch to the emulator closing with the
+# session. Without bemu these tests only say they were skipped, which is what
+# every other job sees; here bemu comes from the "latest" release of
+# github.com/rgiot/bemu, as bndbuild installs it, and a headless Chrome opens
+# the web build's page as VS Code would. A weekly run also catches a bemu
+# release that changed under the adapter.
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - "cpclib-dap/**"
+      - "cpclib-runner/**"
+      - "cpclib-bemu-api/**"
+      - "cpclib-asm/**"
+      - "cpclib-basm/**"
+      - ".github/workflows/bemu-end-to-end.yml"
+  pull_request:
+    paths:
+      - "cpclib-dap/**"
+      - "cpclib-runner/**"
+      - "cpclib-bemu-api/**"
+      - "cpclib-asm/**"
+      - "cpclib-basm/**"
+      - ".github/workflows/bemu-end-to-end.yml"
+  schedule:
+    - cron: "41 5 * * 3"   # Wednesdays
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # the Linux runner is small: a job limit here, not in the shared .cargo/config.toml
+  CARGO_BUILD_JOBS: 2
+
+jobs:
+  bemu:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - name: Dependencies
+      # what cpclib-dap builds against, and what bemu runs against
+      run: >
+        sudo apt update && sudo apt install -y
+        libwayland-dev libegl1-mesa-dev libgbm-dev libdrm-dev libxkbcommon-dev
+        libxkbcommon-x11-dev libdbus-1-dev libpipewire-0.3-dev libssl-dev
+        libxdo-dev libasound2-dev libxrandr-dev libxcursor-dev libxinerama-dev
+        libfontconfig-dev wayland-protocols pkg-config
+        libasound2t64 libwebp7 libwebpmux3 libudev1 unzip
+    - uses: actions-rs/toolchain@v1
+      with:
+        toolchain: nightly
+        profile: minimal
+    - uses: Swatinem/rust-cache@v2
+    - name: bemu, from its latest release
+      run: |
+        mkdir -p "$RUNNER_TEMP/bemu"
+        cd "$RUNNER_TEMP/bemu"
+        curl -fsSL -o bemu.tar.gz https://github.com/rgiot/bemu/releases/download/latest/bemu-linux-x86_64.tar.gz
+        tar xzf bemu.tar.gz
+        curl -fsSL -o bemu-web.zip https://github.com/rgiot/bemu/releases/download/latest/bemu-web.zip
+        unzip -q bemu-web.zip -d web
+        # a library missing would make every test fail with a launch error
+        if ldd ./amsrust | grep "not found"; then exit 1; fi
+        test -f web/pkg/bemu.js
+        browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+        test -n "$browser"
+        echo "CPCLIB_BEMU=$PWD/amsrust" >> "$GITHUB_ENV"
+        echo "CPCLIB_BEMU_WEB=$PWD/web/pkg" >> "$GITHUB_ENV"
+        echo "CPCLIB_TEST_BROWSER=$browser" >> "$GITHUB_ENV"
+    - name: The adapter against bemu
+      # each test says "skipped:" when what it needs is missing: a failure here
+      run: |
+        cargo test -p cpclib-dap --test bemu_end_to_end -- --nocapture 2>&1 | tee "$RUNNER_TEMP/bemu-tests.log"
+        status=${PIPESTATUS[0]}
+        if grep "skipped:" "$RUNNER_TEMP/bemu-tests.log"; then exit 1; fi
+        exit "$status"

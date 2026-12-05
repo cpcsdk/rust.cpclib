@@ -3,6 +3,7 @@ src/**
 tsconfig.json
 **/*.ts
 **/*.map
+out/test/**
 
 # vsce automatically includes production dependencies from node_modules/
 # and excludes devDependencies, so we don't list node_modules here.
