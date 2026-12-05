@@ -301,6 +301,7 @@ pub fn assemble(
         AssemblingOptionFlags::BreakpointAsOpcode,
         matches.get_flag("BREAKPOINT_AS_OPCODES")
     );
+    assemble_options.set_flag(AssemblingOptionFlags::BrkLabels, !matches.get_flag("NO_BRK_LABELS"));
 
     // TODO add symbols if any
     if let Some(files) = matches.get_many::<String>("LOAD_SYMBOLS") {
@@ -1036,6 +1037,11 @@ If a placeholder appears multiple times in the template, only the first occurren
                     .arg(Arg::new("BREAKPOINT_AS_OPCODES")
                         .help("Breakpoints are stored as opcodes (mainly interesting for winape emulation)")
                         .long("breakpoint-as-opcode")
+                        .action(ArgAction::SetTrue)
+                    )
+                    .arg(Arg::new("NO_BRK_LABELS")
+                        .help("Labels named BRK... (or @BRK..., or a local .BRK...) are not breakpoints (by default they are, as in rasm)")
+                        .long("no-brk-labels")
                         .action(ArgAction::SetTrue)
                     )
                     .arg(Arg::new("SYMBOLS_OUTPUT")

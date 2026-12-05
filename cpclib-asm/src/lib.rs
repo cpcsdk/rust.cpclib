@@ -40,7 +40,7 @@ pub use preamble::*;
 use self::listing_output::{ListingOutput, ListingOutputFormat};
 
 #[bitflags]
-#[repr(u8)]
+#[repr(u16)]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum AssemblingOptionFlags {
     /// Set to consider that the assembler pay attention to the case of the labels
@@ -58,7 +58,11 @@ pub enum AssemblingOptionFlags {
     // Save wabp chunck in a file
     WabpInFile,
     // generate breakpoint as code
-    BreakpointAsOpcode
+    BreakpointAsOpcode,
+    /// A label named `BRK...` (or `@BRK...`, or a local `.BRK...`) is a
+    /// breakpoint on its address, as in rasm (on by default; see
+    /// `delayed_command::is_brk_label`)
+    BrkLabels
 }
 
 impl AssemblingOptionFlags {
@@ -120,7 +124,8 @@ impl Default for AssemblingOptions {
                 | AssemblingOptionFlags::SnaBrkc
                 | AssemblingOptionFlags::SnaBrks
                 | AssemblingOptionFlags::SnaSymb
-                | AssemblingOptionFlags::SnaRemu,
+                | AssemblingOptionFlags::SnaRemu
+                | AssemblingOptionFlags::BrkLabels,
             symbols: cpclib_tokens::symbols::SymbolsTable::default(),
             output_builder: None,
             snapshot_model: None,
