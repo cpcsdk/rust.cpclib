@@ -37,6 +37,11 @@ pub const FEATURES: &[&str] = &[
     // `/api/ram`'s `at` (RAM banks, ROMs, the cartridge, the ASIC's registers) and `paging`,
     // `/api/memmap`'s `paging`
     "memory_spaces",
+    // `POST /api/autorun`: the disc or tape inserted starts by itself
+    "autorun",
+    // a memory or I/O breakpoint's event names the instruction that made the access
+    // (`access.by`)
+    "access_by",
 ];
 
 // ------------------------------------------------------------------ values
@@ -664,6 +669,18 @@ pub struct KeyType {
     /// The characters (required); `\r` or `\n` is RETURN.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+}
+
+/// `POST /api/autorun`'s answer: the machine is powered off and on, and this
+/// is typed once BASIC waits for a key - the disc's program (its menu or
+/// loader, else its biggest file), or the tape's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AutorunStarted {
+    /// Always true.
+    pub ok: bool,
+    pub cmd_seq: u64,
+    /// What is typed (CSL's `key_output` escapes: `\(RET)`...).
+    pub typed: String,
 }
 
 /// `POST /api/run_to`: `addr`, or `line` (and `nop`).

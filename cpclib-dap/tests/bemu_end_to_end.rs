@@ -710,6 +710,51 @@ fn a_breakpoint_made_in_the_manager_stops_the_program() {
     adapter.finish();
 }
 
+/// A disc holding GAME.BIN, `ld a,#42` at #4000 then `jr $` at #4002.
+fn game_disc() -> PathBuf {
+    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    let mut disc = cpclib_disc::builder::single_head_data_dsk();
+    let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
+    let file = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &[0x3e, 0x42, 0x18, 0xfe]).unwrap();
+    AmsdosManagerMut::new_from_disc(&mut disc, cpclib_disc::edsk::Head::A)
+        .add_file(&file, None, false, false, AmsdosAddBehavior::FailIfPresent)
+        .unwrap();
+    let mut bytes = Vec::new();
+    disc.to_buffer(&mut bytes);
+    let image = program("main.asm", "").with_file_name("game.dsk");
+    std::fs::write(&image, bytes).unwrap();
+    image
+}
+
+/// `game_disc` launched: its program stops on its loop with nothing typed.
+fn the_disc_program_stops(adapter: &mut Adapter) {
+    adapter.request("setInstructionBreakpoints", json!({ "breakpoints": [{ "instructionReference": "0x4002" }] }));
+    adapter.request("configurationDone", json!({}));
+    let stop = adapter.stopped();
+    assert_eq!(stop["body"]["reason"], "breakpoint", "{stop}");
+    assert_eq!(hex_value(&adapter.register("A")), 0x42, "the program ran: {stop}");
+}
+
+/// A disc debugged runs its program, as a user would start it (RUN" of its
+/// file): a breakpoint in the program stops it with nothing typed. Needs a
+/// bemu with `--autorun`; an older one leaves the disc at the BASIC prompt.
+#[test]
+fn a_disc_runs_its_program() {
+    let Some(bemu) = bemu()
+    else {
+        return;
+    };
+    let help = Command::new(&bemu).arg("--help").output().unwrap();
+    if !String::from_utf8_lossy(&help.stdout).contains("--autorun") {
+        eprintln!("this bemu cannot start a disc by itself (no --autorun): not checked");
+        return;
+    }
+    let mut adapter = Adapter::start();
+    adapter.launch(&game_disc(), &bemu, json!({}));
+    the_disc_program_stops(&mut adapter);
+    adapter.finish();
+}
+
 /// A raster breakpoint made in the manager stops when the beam reaches it.
 #[test]
 fn a_raster_breakpoint_stops_at_its_line_and_nop() {
@@ -797,9 +842,19 @@ fn a_red_dot_on_a_directive_is_the_directive() {
     eprintln!("data breakpoint stop: {description}");
     assert!(description.contains("third write: write of #03"), "{stop}");
     // the program stopped after the access, as ACE's do: a bemu that says which
-    // instruction made it gets it placed in the source - `ld (hl),a`, line 8
-    if description.contains("by the instruction at") {
+    // instruction made it (`access_by` in its features, which the adapter tells
+    // the Debug Console) gets it placed in the source - `ld (hl),a`, line 8
+    let names_the_instruction = adapter.seen.iter().any(|m| {
+        m["event"] == "output"
+            && m["body"]["output"].as_str().is_some_and(|text| {
+                text.starts_with("bemu ") && text.contains("features:") && text.split([' ', ',', ')', '\n']).any(|word| word == "access_by")
+            })
+    });
+    if names_the_instruction {
         assert!(description.contains("by the instruction at #4005 (main.asm:8)"), "{stop}");
+    }
+    else {
+        eprintln!("this bemu does not name the accessing instruction: not checked");
     }
     adapter.request("continue", json!({ "threadId": 1 }));
     let stop = adapter.stopped();
@@ -1130,6 +1185,31 @@ fn in_a_tab_the_page_is_debugged() {
     adapter.stopped();
     assert_eq!(adapter.line(), LINE_LD_C000);
     assert_eq!(hex_value(&adapter.register("A")), 2);
+    adapter.finish();
+}
+
+/// A disc in a tab runs its program too, when the web build can start it
+/// (`autorun` in its features: the page asks for it after inserting the disc).
+#[test]
+fn a_disc_runs_its_program_in_a_tab() {
+    let Some(browser) = tab_tools()
+    else {
+        return;
+    };
+    let mut adapter = Adapter::start();
+    let _page = launch_in_a_tab(&mut adapter, &browser, &game_disc(), json!({}));
+    let can = adapter.seen.iter().any(|m| {
+        m["event"] == "output"
+            && m["body"]["output"].as_str().is_some_and(|text| {
+                text.starts_with("bemu ") && text.split([' ', ',', ')', '\n']).any(|word| word == "autorun")
+            })
+    });
+    if !can {
+        eprintln!("this web build cannot start a disc by itself: not checked");
+        adapter.finish();
+        return;
+    }
+    the_disc_program_stops(&mut adapter);
     adapter.finish();
 }
 

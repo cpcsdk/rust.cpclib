@@ -1671,6 +1671,14 @@ impl AmspiritLitePeer {
             .and_then(|body| serde_json::from_str::<cpclib_bemu_api::Ping>(&body).ok())
             .filter(|ping| ping.frontend == "bemu");
         let extensions = ping.is_some();
+        // said in the Debug Console: which bemu, and what it can
+        let introduction = ping.as_ref().map(|ping| {
+            format!("bemu {} ({})\n", ping.version, if ping.features.is_empty() {
+                "no features listed".to_string()
+            } else {
+                format!("features: {}", ping.features.join(", "))
+            })
+        });
         let features = ping.map(|ping| ping.features).unwrap_or_default();
         let native_step = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let watching = Stops {
@@ -1697,7 +1705,7 @@ impl AmspiritLitePeer {
             .name("amspiritlite-runstate".into())
             .spawn(move || watch_run_state(&watching))?;
 
-        Ok(Self {
+        let connected = Self {
             endpoint: endpoint.trim_end_matches('/').to_string(),
             expecting_stop,
             generation,
@@ -1717,7 +1725,11 @@ impl AmspiritLitePeer {
             pending,
             outgoing,
             seq
-        })
+        };
+        if let Some(introduction) = introduction {
+            connected.say(&introduction);
+        }
+        Ok(connected)
     }
 
     /// Clear the advanced breakpoints the emulator holds (bemu's, from the

@@ -43,24 +43,27 @@ pub fn in_tab(arguments: &Value) -> bool {
 /// meanwhile ends the wait at once.
 pub const PAGE_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Whether this bemu takes `--console`: a run without its window. The window
-/// became bemu's default, `--console` the way out of it; an older bemu, whose
-/// default run was the windowless one, refuses the option. Asked of its
-/// `--help` once per executable.
-fn has_console_option(program: &std::path::Path) -> bool {
-    static ASKED: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
-    let mut asked = ASKED.lock().unwrap_or_else(|held| held.into_inner());
-    if let Some((_, known)) = asked.iter().find(|(path, _)| path == program) {
-        return *known;
+/// Whether this bemu takes `option`, as its `--help` says (asked once per
+/// executable): an older bemu refuses an option it does not know. Used for
+/// `--console` (a run without its window: the window became bemu's default)
+/// and `--autorun` (a disc's program started by itself).
+fn has_option(program: &std::path::Path, option: &str) -> bool {
+    static HELP: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+    let mut known = HELP.lock().unwrap_or_else(|held| held.into_inner());
+    if !known.iter().any(|(path, _)| path == program) {
+        let help = std::process::Command::new(program)
+            .arg("--help")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        known.push((program.to_path_buf(), help));
     }
-    let answer = std::process::Command::new(program)
-        .arg("--help")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("--console"));
-    asked.push((program.to_path_buf(), answer));
-    answer
+    known
+        .iter()
+        .find(|(path, _)| path == program)
+        .is_some_and(|(_, help)| help.split(|c: char| c.is_whitespace() || c == ',').any(|word| word == option))
 }
 
 /// The executable named by the launch configuration or the environment.
@@ -155,6 +158,10 @@ pub fn launch(
         },
         Load::Disk(disk) => {
             command.arg("--dsk").arg(disk).arg("--debug-server");
+            // the disc's program started, as a user would (RUN" of its loader)
+            if has_option(&program, "--autorun") {
+                command.arg("--autorun");
+            }
         },
         Load::Boot => {
             command.arg("--debug-server");
@@ -164,7 +171,7 @@ pub fn launch(
     if arguments.get("headless").and_then(Value::as_bool) != Some(true) {
         command.arg("--window");
     }
-    else if has_console_option(&program) {
+    else if has_option(&program, "--console") {
         // bemu opens its window unless told `--console` (since it became the
         // default); without a display it would not even start
         command.arg("--console");

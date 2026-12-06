@@ -764,6 +764,17 @@ const PAGE: &str = r#"<!DOCTYPE html>
         await emu.insertDisc(0, bytes);
       }
     }
+    // a disc's program started as a user would (RUN" of its loader), when this
+    // bemu can: the same code as the desktop's --autorun
+    if (session.load === 'disc') {
+      const ping = JSON.parse(new TextDecoder().decode((await emu.api('GET', '/api/ping')).body));
+      if ((ping.features || []).includes('autorun')) {
+        await emu.api('POST', '/api/autorun');
+      }
+      else {
+        console.warn('this web build of bemu cannot start a disc by itself: type its RUN" command');
+      }
+    }
     await emu.debugEvents(); // subscribes: the debugger sees every instruction from now on
     emu.start();
   }
