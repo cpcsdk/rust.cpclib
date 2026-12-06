@@ -121,3 +121,17 @@ fn a_full_disc_says_so() {
         .unwrap_err();
     assert!(format!("{error:?}").contains("NoBlocAvailable"), "{error:?}");
 }
+
+#[test]
+fn a_file_of_two_entries_keeps_its_header() {
+    let mut dsk = disc(0xc1, 9);
+    let name = AmsdosFileName::new_correct_case(0, "SCREEN", "SCR").unwrap();
+    let file = AmsdosFile::binary_file_from_buffer(&name, 0xc000, 0, &[0; 16384]).unwrap();
+    AmsdosManagerMut::new_from_disc(&mut dsk, Head::A)
+        .add_file(&file, None, false, false, AmsdosAddBehavior::FailIfPresent)
+        .unwrap();
+    let manager = AmsdosManagerNonMut::new_from_disc(&dsk, Head::A);
+    let read = manager.get_file(name).unwrap().unwrap();
+    assert!(read.header().is_some());
+    assert_eq!(read.content().len(), 16384);
+}
