@@ -1795,6 +1795,32 @@ impl AmspiritLitePeer {
         }
     }
 
+    /// Wait, a while at most, for the machine to be paused again.
+    ///
+    /// bemu's BASIC step (`/api/basic_step`) answers as soon as it is asked:
+    /// the machine then runs to the next statement or line and pauses there.
+    /// Read before that, the program's state is wherever the run happens to
+    /// be - the statement before, or, on a loaded machine, one past the target
+    /// - and a continue made of steps decided on it stepped again past a
+    /// breakpoint's line: a pass of the loop went by unstopped.
+    fn wait_until_it_is_paused_again(&self) {
+        const STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + STEP_TIMEOUT;
+        while std::time::Instant::now() < deadline {
+            if let Ok(body) = perform(&self.endpoint, &Call::get("/api/ping"))
+                && let Ok(state) = serde_json::from_str::<Value>(&body)
+                && state
+                    .get("emu")
+                    .and_then(|emu| emu.get("paused"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// Step *over* the instruction at `PC`, or *out* of the routine we are in.
     ///
     /// The emulator has no request for either, but it does not need one: put a
@@ -2803,6 +2829,12 @@ impl crate::peer::DapPeer for AmspiritLitePeer {
         // really gone.
         if command == "continue" {
             self.wait_until_it_is_really_running();
+        }
+        // bemu's BASIC step answers before it is done (see
+        // `wait_until_it_is_paused_again`); AMSpiriT Lite's answers once the
+        // machine is paused on the next statement.
+        if command == "cpclib/basicStep" && self.extensions {
+            self.wait_until_it_is_paused_again();
         }
 
         // From here the editor is owed a stop: a continue leaves the machine

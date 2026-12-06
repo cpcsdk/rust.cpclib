@@ -2,6 +2,9 @@ import * as vscode from 'vscode';
 import { ExtensionContext } from 'vscode';
 import { client } from '../lsp/client';
 import { isDebugSessionActive } from '../debug/launch';
+import {
+    breakpointEditArguments, conditionToTell, DotCondition, DotConditions, normalizedCondition,
+} from './breakpointConditions';
 
 // ---------------------------------------------------------------------------
 // Breakpoints
@@ -32,19 +35,20 @@ import { isDebugSessionActive } from '../debug/launch';
  * with arguments; a dot set again on that line brings it back. A hit count or
  * a log message has no directive attribute: it lasts as long as the dot.
  */
-/** Each red dot's condition when last seen, by the dot's id. */
-const dotConditions = new Map<string, string | null>();
+/** Each red dot's condition when last seen (see `breakpointConditions.ts`). */
+const dotConditions = new DotConditions();
+
+/** The source dots of `breakpoints`, as `DotConditions` takes them. */
+function dotsOf(breakpoints: readonly vscode.Breakpoint[]): DotCondition[] {
+    return breakpoints
+        .filter((b): b is vscode.SourceBreakpoint => b instanceof vscode.SourceBreakpoint)
+        .map(b => ({ id: b.id, condition: normalizedCondition(b.condition) }));
+}
 
 async function syncBreakpointDirectives(event: vscode.BreakpointsChangeEvent): Promise<void> {
-    const before = new Map(dotConditions);
-    const remember = (breakpoint: vscode.Breakpoint) => {
-        if (breakpoint instanceof vscode.SourceBreakpoint) {
-            dotConditions.set(breakpoint.id, breakpoint.condition?.trim() || null);
-        }
-    };
-    event.added.forEach(remember);
-    event.changed.forEach(remember);
-    event.removed.forEach(breakpoint => dotConditions.delete(breakpoint.id));
+    const before = dotConditions.apply({
+        added: dotsOf(event.added), changed: dotsOf(event.changed), removed: dotsOf(event.removed),
+    });
     await syncWithConditions(event, before);
 }
 
@@ -80,15 +84,9 @@ async function syncWithConditions(
             if (!(breakpoint instanceof vscode.SourceBreakpoint)) { continue; }
             const uri = breakpoint.location.uri;
             if (!uri.fsPath.toLowerCase().endsWith('.asm')) { continue; }
-            const condition = breakpoint.condition?.trim() || null;
-            const known = dotConditionsBefore.get(breakpoint.id);
-            // Said only when it is the dot's own news: a new dot's condition, or
-            // one changed. Otherwise a condition typed in the source, or the
-            // one a commented directive brings back, would be wiped.
-            const told = !enable ? undefined
-                : known === undefined ? (condition ?? undefined)
-                : condition !== known ? condition
-                : undefined;
+            const told = conditionToTell(
+                enable, normalizedCondition(breakpoint.condition), dotConditionsBefore.get(breakpoint.id),
+            );
             wanted.push({ uri, line: breakpoint.location.range.start.line, enable, condition: told });
         }
     };
@@ -116,9 +114,7 @@ async function syncWithConditions(
                 'workspace/executeCommand',
                 {
                     command: 'cpclib.breakpointEdit',
-                    arguments: condition === undefined
-                        ? [uri.toString(), line, enable]
-                        : [uri.toString(), line, enable, condition],
+                    arguments: breakpointEditArguments(uri.toString(), line, enable, condition),
                 },
             );
             if (!textEdit) { continue; }
@@ -208,11 +204,7 @@ async function showExistingBreakpoints(document: vscode.TextDocument): Promise<v
 
 export function registerBreakpointSync(context: ExtensionContext): void {
     // the dots VS Code kept from the last time, as they are now
-    for (const breakpoint of vscode.debug.breakpoints) {
-        if (breakpoint instanceof vscode.SourceBreakpoint) {
-            dotConditions.set(breakpoint.id, breakpoint.condition?.trim() || null);
-        }
-    }
+    dotConditions.seed(dotsOf(vscode.debug.breakpoints));
     context.subscriptions.push(
         vscode.debug.onDidChangeBreakpoints(e => { void syncBreakpointDirectives(e); }),
         // The other direction: a file that already contains directives shows

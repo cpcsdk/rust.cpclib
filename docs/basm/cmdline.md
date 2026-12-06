@@ -20,6 +20,7 @@ Options:
       --remu <REMU_OUTPUT>             Filename to store the remu file used by Ace to import label and debug information
       --wabp <WABP_OUTPUT>             Filename to stare the WABP file use to provide Winape breakpoints
       --breakpoint-as-opcode           Breakpoints are stored as opcodes (mainly interesting for winape emulation)
+      --no-brk-labels                  Labels named BRK... (or @BRK..., or a local .BRK...) are not breakpoints (by default they are, as in rasm)
       --sym <SYMBOLS_OUTPUT>           Filename of the output symbols file.
       --sym_kind <SYMBOLS_KIND>        Format of the output symbols file [default: basm] [possible values: winape, basm]
   -o, --output <OUTPUT>                Filename of the output.

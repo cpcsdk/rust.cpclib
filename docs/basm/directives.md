@@ -704,7 +704,9 @@ defined further on.
 As in rasm, a label is a breakpoint too, a plain one on its address, when its
 name starts with `BRK` (`brk_loop`), a macro's local label `@BRK...`, or a
 local label `.BRK...` (`main.brkloop`) - letter case ignored, values (`EQU`)
-excepted. The debugger names it after the label.
+excepted. The debugger names it after the label. `--no-brk-labels` turns
+this off (`AssemblingOptionFlags::BrkLabels` for a program assembling with
+cpclib).
 
 Strings may be written between `"` or `'` (rasm's `NAME='...'`). Unlike rasm,
 whose ACE breakpoints default to memory ones, a `BREAKPOINT` with arguments

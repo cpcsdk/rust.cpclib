@@ -2189,9 +2189,17 @@ impl Env {
 
     /// The breakpoints the program's `BRK` labels stand for, by rasm's rule
     /// (see [`crate::assembler::delayed_command::is_brk_label`]), in address
-    /// order.
+    /// order; none when the rule is turned off
+    /// ([`crate::AssemblingOptionFlags::BrkLabels`], basm's `--no-brk-labels`).
     pub fn brk_label_breakpoints(&self) -> Vec<BreakpointCommand> {
         use crate::assembler::delayed_command::{BreakpointSource, is_brk_label};
+        if !self
+            .options()
+            .assemble_options()
+            .get_flag(crate::AssemblingOptionFlags::BrkLabels)
+        {
+            return Vec::new();
+        }
         let mut found: Vec<(u16, String, BreakpointCommand)> = self
             .symbols()
             .expression_symbol()
