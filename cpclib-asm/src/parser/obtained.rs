@@ -19,10 +19,8 @@ use cpclib_common::winnow::error::ErrMode;
 use cpclib_common::winnow::stream::{AsBStr, AsBytes, Offset, Stream, UpdateSlice};
 use cpclib_common::winnow::token::take;
 use cpclib_common::winnow::{BStr, ModalResult, Parser};
-use cpclib_sna::{
-    FlagValue, RemuBreakPointAccessMode, RemuBreakPointRunMode, RemuBreakPointType, SnapshotFlag,
-    SnapshotVersion
-};
+use cpclib_chunks::{RemuBreakPointAccessMode, RemuBreakPointRunMode, RemuBreakPointType};
+use cpclib_sna::{FlagValue, SnapshotFlag, SnapshotVersion};
 use cpclib_tokens::macro_segment::TokenizedMacroContent;
 use cpclib_tokens::ordered_float::OrderedFloat;
 use cpclib_tokens::{

@@ -1,16 +1,11 @@
-mod ace;
-mod remu;
-mod wabp;
-mod winape;
-
 use std::ops::Deref;
 
-pub use ace::*;
+// The debug chunks (breakpoints, symbols) live in cpclib-chunks: a cartridge
+// carries them too. Re-exported, so `cpclib_sna::RemuChunk` and the others
+// stay where they were.
+pub use cpclib_chunks::*;
 use cpclib_common::riff::{RiffChunk, RiffCode, RiffLen};
 use delegate::delegate;
-pub use remu::*;
-pub use wabp::*;
-pub use winape::*;
 
 #[derive(Clone, Debug)]
 /// Memory chunk that superseeds the snapshot memory if any.

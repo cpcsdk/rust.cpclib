@@ -2,7 +2,7 @@ use std::io::Write;
 use std::str::FromStr;
 
 use cpclib_common::itertools::Itertools;
-use cpclib_sna::{AceSymbol, AceSymbolChunk, AceSymbolType, RemuChunk, RemuEntry};
+use cpclib_chunks::{AceSymbol, AceSymbolChunk, AceSymbolType, RemuChunk, RemuEntry};
 use cpclib_tokens::ExprResult;
 use cpclib_tokens::symbols::{Symbol, SymbolsTableTrait, Value};
 
@@ -157,7 +157,7 @@ impl SymbolOutputGenerator {
                 let symb = AceSymbol::new(
                     k,
                     v,
-                    cpclib_sna::AceMemMapType::Undefined,
+                    cpclib_chunks::AceMemMapType::Undefined,
                     AceSymbolType::Absolute
                 );
                 symbols.push(symb);

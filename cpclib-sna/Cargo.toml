@@ -15,6 +15,7 @@ independent = true
 
 [dependencies]
 cpclib-common.workspace = true
+cpclib-chunks.workspace = true
 
 cfg-if.workspace = true
 comfy-table = { workspace = true, optional = true }
