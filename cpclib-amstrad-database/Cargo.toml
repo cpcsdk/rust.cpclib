@@ -1,0 +1,23 @@
+[package]
+name = "cpclib-amstrad-database"
+version.workspace = true
+description = "Catalogues of Amstrad CPC / Amstrad Plus productions: Demozoo.org (with a local cache), Pouet.net, CPC-Power and CPC-Rulez.fr"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+# ureq 2: its blocking API and its TLS (rustls) as the clients of the catalogues were written for
+ureq = { version = "2.12", default-features = false, features = ["tls", "cookies"] }
+url = "2"
+encoding_rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+scraper = "0.16"
+png = "0.17"

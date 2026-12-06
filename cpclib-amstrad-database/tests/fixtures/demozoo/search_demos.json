@@ -1,0 +1,118 @@
+{
+ "count": 369,
+ "next": "https://demozoo.org/api/v1/productions/?page=2&platform=36&production_type=1",
+ "previous": null,
+ "results": [
+  {
+   "url": "https://demozoo.org/api/v1/productions/392469/",
+   "demozoo_url": "https://demozoo.org/productions/392469/",
+   "id": 392469,
+   "title": "2nd Demo",
+   "author_nicks": [
+    {
+     "name": "Crystal",
+     "abbreviation": "",
+     "releaser": {
+      "url": "https://demozoo.org/api/v1/releasers/157125/",
+      "id": 157125,
+      "name": "Crystal",
+      "is_group": true
+     }
+    }
+   ],
+   "author_affiliation_nicks": [],
+   "release_date": "1990",
+   "supertype": "production",
+   "platforms": [
+    {
+     "url": "https://demozoo.org/api/v1/platforms/36/",
+     "id": 36,
+     "name": "Amstrad CPC"
+    }
+   ],
+   "types": [
+    {
+     "url": "https://demozoo.org/api/v1/production_types/1/",
+     "id": 1,
+     "name": "Demo",
+     "supertype": "production"
+    }
+   ],
+   "tags": []
+  },
+  {
+   "url": "https://demozoo.org/api/v1/productions/119618/",
+   "demozoo_url": "https://demozoo.org/productions/119618/",
+   "id": 119618,
+   "title": "3D Demo Preview",
+   "author_nicks": [
+    {
+     "name": "New Generation Crew",
+     "abbreviation": "NGC",
+     "releaser": {
+      "url": "https://demozoo.org/api/v1/releasers/8318/",
+      "id": 8318,
+      "name": "New Generation Crew",
+      "is_group": true
+     }
+    }
+   ],
+   "author_affiliation_nicks": [],
+   "release_date": null,
+   "supertype": "production",
+   "platforms": [
+    {
+     "url": "https://demozoo.org/api/v1/platforms/36/",
+     "id": 36,
+     "name": "Amstrad CPC"
+    }
+   ],
+   "types": [
+    {
+     "url": "https://demozoo.org/api/v1/production_types/1/",
+     "id": 1,
+     "name": "Demo",
+     "supertype": "production"
+    }
+   ],
+   "tags": []
+  },
+  {
+   "url": "https://demozoo.org/api/v1/productions/301955/",
+   "demozoo_url": "https://demozoo.org/productions/301955/",
+   "id": 301955,
+   "title": "3DManiaks",
+   "author_nicks": [
+    {
+     "name": "Impact",
+     "abbreviation": "",
+     "releaser": {
+      "url": "https://demozoo.org/api/v1/releasers/45420/",
+      "id": 45420,
+      "name": "Impact",
+      "is_group": true
+     }
+    }
+   ],
+   "author_affiliation_nicks": [],
+   "release_date": "2021-10-29",
+   "supertype": "production",
+   "platforms": [
+    {
+     "url": "https://demozoo.org/api/v1/platforms/36/",
+     "id": 36,
+     "name": "Amstrad CPC"
+    }
+   ],
+   "types": [
+    {
+     "url": "https://demozoo.org/api/v1/production_types/1/",
+     "id": 1,
+     "name": "Demo",
+     "supertype": "production"
+    }
+   ],
+   "tags": []
+  }
+ ]
+}

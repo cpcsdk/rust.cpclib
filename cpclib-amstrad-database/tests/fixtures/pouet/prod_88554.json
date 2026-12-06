@@ -1,0 +1,113 @@
+{
+ "success": true,
+ "prod": {
+  "id": "88554",
+  "name": "Can Robots Take Control?",
+  "type": "demo",
+  "addedDate": "2021-04-04 02:41:12",
+  "releaseDate": "2021-04-15",
+  "voteup": "72",
+  "votepig": "2",
+  "votedown": "0",
+  "voteavg": "0.9730",
+  "download": "https://files.scene.org/view/parties/2021/revision21/oldskool-demo/crtc_final.zip",
+  "party_compo": "92",
+  "party_place": "2",
+  "party_year": "2021",
+  "sceneorg": "0",
+  "demozoo": "292331",
+  "csdb": "0",
+  "zxdemo": "0",
+  "invitation": null,
+  "invitationyear": "0",
+  "boardID": null,
+  "rank": "1474",
+  "groups": [
+   {
+    "id": "253",
+    "name": "benediction",
+    "acronym": "",
+    "disambiguation": "",
+    "web": "http://benediction.cpcscene.net/",
+    "addedUser": "217",
+    "addedDate": "2000-09-29 19:39:48",
+    "csdb": null,
+    "zxdemo": null,
+    "demozoo": null
+   },
+   {
+    "id": "486",
+    "name": "Arkos",
+    "acronym": "",
+    "disambiguation": "",
+    "web": "http://www.julien-nevo.com/arkos/",
+    "addedUser": "402",
+    "addedDate": "2000-12-23 16:45:18",
+    "csdb": null,
+    "zxdemo": null,
+    "demozoo": null
+   }
+  ],
+  "types": [
+   "demo"
+  ],
+  "platforms": {
+   "78": {
+    "name": "Amstrad CPC",
+    "icon": "k_cpc.gif",
+    "slug": "amstradcpc"
+   }
+  },
+  "party": {
+   "id": "1550",
+   "name": "Revision",
+   "web": "http://www.revision-party.net",
+   "addedDate": null,
+   "addedUser": null
+  },
+  "cdc": 0,
+  "popularity": 71.99331717891452,
+  "screenshot": "https://content.pouet.net/files/screenshots/00088/00088554.gif",
+  "party_compo_name": "oldskool demo",
+  "downloadLinks": [
+   {
+    "type": "final version",
+    "link": "https://files.scene.org/view/parties/2021/revision21/oldskool-demo/crtc_final.zip"
+   },
+   {
+    "type": "youtube",
+    "link": "https://www.youtube.com/watch?v=rxhk56qqeec"
+   }
+  ],
+  "credits": [
+   {
+    "role": "Code",
+    "user": {
+     "id": "52233",
+     "nickname": "EliotBenediction"
+    }
+   },
+   {
+    "role": "Code",
+    "user": {
+     "id": "27998",
+     "nickname": "krusty"
+    }
+   },
+   {
+    "role": "Graphics",
+    "user": {
+     "id": "35153",
+     "nickname": "voxy"
+    }
+   },
+   {
+    "role": "Music, FDC routs",
+    "user": {
+     "id": "100210",
+     "nickname": "Targhan"
+    }
+   }
+  ]
+ }
+}
