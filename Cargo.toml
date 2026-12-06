@@ -358,7 +358,7 @@ wasm-bindgen-test = "0.3.77"
 web-sys = "0.3.104"
 webbrowser = "1.2.4"
 wmctrl = "0.1.8"
-xz2 = "0.1.7"
+liblzma = "0.4"
 zip = "8.6"
 zx0 = "1.0.0"
 
