@@ -142,7 +142,7 @@ impl Emulator {
             // bigger sibling above.
             Emulator::AmspiritLite(_) => window_name.starts_with("AMSpiriT Lite"),
             // minifb's window carries the name of the program
-            Emulator::Bemu(_) => window_name.to_lowercase().contains("bemu") || window_name.to_lowercase().contains("amsrust"),
+            Emulator::Bemu(_) => window_name.to_lowercase().contains("bemu"),
             Emulator::Cadence(_) => window_name.starts_with("Cadence"),
             Emulator::SugarBoxV2(_) => unimplemented!(),
             Emulator::CpcEmuPower(_) => window_name.starts_with("CPCEPower"),

@@ -272,13 +272,6 @@ def bemu(
 ) -> dict[str, str] | None:
     """Run in bemu emulator."""
 
-def amsrust(
-    *args: str,
-    on_output: OutputCallback | None = None,
-    capture: bool = False,
-) -> dict[str, str] | None:
-    """Run in bemu emulator (alias of `bemu`)."""
-
 def zik2cpc(
     *args: str,
     on_output: OutputCallback | None = None,

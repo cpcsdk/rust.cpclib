@@ -1837,7 +1837,7 @@
               },
               "emulatorPath": {
                 "type": "string",
-                "description": "bemu in its own window: the amsrust executable to start instead of the one bndbuild installs (or $CPCLIB_BEMU)."
+                "description": "bemu in its own window: the bemu executable to start instead of the one bndbuild installs (or $CPCLIB_BEMU)."
               },
               "watchLabels": {
                 "type": "array",

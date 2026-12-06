@@ -3733,7 +3733,7 @@ pub struct EmuCli {
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Emu {
     Ace,
-    /// bemu (`amsrust`), downloaded from the releases of github.com/rgiot/bemu
+    /// bemu, downloaded from the releases of github.com/rgiot/bemu
     Bemu,
     /// The portable AMSpiriT build - a different emulator from `Amspirit`,
     /// with its own releases and its own command line.
