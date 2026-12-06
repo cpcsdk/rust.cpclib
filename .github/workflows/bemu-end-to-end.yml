@@ -62,12 +62,14 @@ jobs:
         tar xzf bemu.tar.gz
         curl -fsSL -o bemu-web.zip https://github.com/rgiot/bemu/releases/download/latest/bemu-web.zip
         unzip -q bemu-web.zip -d web
+        # the program is bemu (amsrust in the releases before it was renamed)
+        exe=bemu; [ -x "$exe" ] || exe=amsrust
         # a library missing would make every test fail with a launch error
-        if ldd ./amsrust | grep "not found"; then exit 1; fi
+        if ldd "./$exe" | grep "not found"; then exit 1; fi
         test -f web/pkg/bemu.js
         browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
         test -n "$browser"
-        echo "CPCLIB_BEMU=$PWD/amsrust" >> "$GITHUB_ENV"
+        echo "CPCLIB_BEMU=$PWD/$exe" >> "$GITHUB_ENV"
         echo "CPCLIB_BEMU_WEB=$PWD/web/pkg" >> "$GITHUB_ENV"
         echo "CPCLIB_TEST_BROWSER=$browser" >> "$GITHUB_ENV"
     - name: The adapter against bemu

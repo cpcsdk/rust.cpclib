@@ -1,4 +1,4 @@
-//! bemu (`amsrust`), a pin-level CPC emulator serving an AMSpiriT-Lite
+//! bemu, a pin-level CPC emulator serving an AMSpiriT-Lite
 //! compatible debug API (`--debug-server`): debugged through the same
 //! [`crate::amspiritlite::AmspiritLitePeer`], started here with the program
 //! loaded and **paused** (`--debug-paused`), so every breakpoint is armed
@@ -14,7 +14,7 @@
 //! - **in its own window** (`"bemuWindow": true`): the native executable,
 //!   the launch configuration's `emulatorPath`, else `$CPCLIB_BEMU`, else the
 //!   one bndbuild installs (downloaded from the same releases if missing),
-//!   else `amsrust` from the `PATH`.
+//!   else `bemu` from the `PATH`.
 //!
 //! `"headless": true` starts the native one without a window (tests, CI).
 
@@ -73,7 +73,7 @@ fn named_executable(arguments: &Value) -> Option<PathBuf> {
 }
 
 /// The executable to start: the one named, else bndbuild's (installed if
-/// it is not yet), else `amsrust` from the `PATH` - with why bndbuild's
+/// it is not yet), else `bemu` from the `PATH` - with why bndbuild's
 /// could not be installed then, for the error if that one does not start
 /// either.
 pub fn executable(arguments: &Value) -> (PathBuf, Option<String>) {
@@ -92,7 +92,7 @@ pub fn executable(arguments: &Value) -> (PathBuf, Option<String>) {
     };
     match installed {
         Ok(()) => (configuration.exec_fname().into_std_path_buf(), None),
-        Err(e) => (PathBuf::from("amsrust"), Some(e))
+        Err(e) => (PathBuf::from("bemu"), Some(e))
     }
 }
 
@@ -180,7 +180,7 @@ pub fn launch(
             .unwrap_or_default();
         format!(
             "cannot start bemu ({}): {e}{download} - set \"emulatorPath\" in the launch \
-             configuration, or $CPCLIB_BEMU, to its amsrust executable",
+             configuration, or $CPCLIB_BEMU, to its bemu executable",
             program.display()
         )
     })?;
@@ -209,10 +209,10 @@ mod tests {
 
     #[test]
     fn the_executable_is_the_launch_configurations_first() {
-        let named = json!({ "emulatorPath": "/opt/bemu/amsrust" });
+        let named = json!({ "emulatorPath": "/opt/bemu/bemu" });
         assert_eq!(
             executable(&named),
-            (PathBuf::from("/opt/bemu/amsrust"), None)
+            (PathBuf::from("/opt/bemu/bemu"), None)
         );
     }
 
@@ -222,12 +222,12 @@ mod tests {
         assert!(in_tab(&json!({ "bemuWindow": false })));
         assert!(!in_tab(&json!({ "bemuWindow": true })));
         assert!(!in_tab(&json!({ "headless": true })));
-        assert!(!in_tab(&json!({ "emulatorPath": "/opt/bemu/amsrust" })));
+        assert!(!in_tab(&json!({ "emulatorPath": "/opt/bemu/bemu" })));
     }
 
     #[test]
     fn a_missing_executable_says_how_to_name_it() {
-        let arguments = json!({ "emulatorPath": "/nonexistent/amsrust", "headless": true });
+        let arguments = json!({ "emulatorPath": "/nonexistent/bemu", "headless": true });
         let error = launch(&arguments, Load::Boot, 0).unwrap_err();
         assert!(error.contains("emulatorPath"), "{error}");
     }
