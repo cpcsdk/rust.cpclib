@@ -2563,6 +2563,7 @@ dependencies = [
  "cpclib-bemu-api",
  "cpclib-bndbuild",
  "cpclib-common",
+ "cpclib-disc",
  "cpclib-image",
  "cpclib-project",
  "cpclib-runner",
