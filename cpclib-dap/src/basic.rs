@@ -403,7 +403,10 @@ fn walk_chain(mut offset: u16, variables_base: u16, buffer: &[u8], out: &mut Vec
                 let float = BasicFloat::from_bytes([b[0], b[1], b[2], b[3], b[4]]);
                 BasicVariableValue::Real(float.to_f64())
             },
-            0x05 => BasicVariableValue::DefFn,
+            // a DEF FN's entry has its result's type plus &40 (BASIC 1.1's
+            // `prob_alloc_space_for_a_DEF_FN`, `or $40`; see cpclib-basic's
+            // `memory` module, which decodes the variables and arrays too)
+            t if t & 0x40 != 0 => BasicVariableValue::DefFn,
             other => BasicVariableValue::Unknown(other)
         };
 

@@ -501,10 +501,12 @@ pub fn parse_assign<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
 pub fn parse_let<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
     // LET keyword is optional in Locomotive BASIC, but if present we parse it
     let _ = Caseless("LET").parse_next(input)?;
-    let space = parse_basic_space1.parse_next(input)?;
+    let mut space = parse_basic_space1.parse_next(input)?;
     let mut assign = parse_assign(input)?;
 
-    let mut res = space;
+    // the ROM keeps the keyword (`LET a%=1` is `A5 20 02 ..`, typed on a 6128)
+    let mut res = vec![BasicToken::SimpleToken(BasicTokenNoPrefix::Let)];
+    res.append(&mut space);
     res.append(&mut assign);
     Ok(res)
 }
@@ -736,10 +738,46 @@ pub fn parse_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'
     .parse_next(input)
 }
 
+/// `FN` before a name: a call of a `DEF FN` function. The ROM stores the `FN` token then the
+/// name as a variable (`FNf(3)` is `E4 0D 00 00 E6 28 11 29`); a name starting with `fn` is
+/// read so by the ROM too.
+fn parse_fn_prefix<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
+    Ok(
+        match opt((Caseless("FN"), parse_basic_space0)).parse_next(input)? {
+            Some((_, spaces)) => {
+                let mut tokens = vec![BasicToken::SimpleToken(BasicTokenNoPrefix::Fn)];
+                AppendToTokenList::append_to(spaces, &mut tokens);
+                tokens
+            },
+            None => Vec::new()
+        }
+    )
+}
+
+/// An index of an array, or an argument of a `FN` call (a number or a string).
+fn parse_variable_argument<'src>(
+    is_fn: bool
+) -> impl FnMut(&mut &'src str) -> BasicSeveralTokensResult<'src> {
+    move |input: &mut &'src str| {
+        if is_fn {
+            alt((
+                parse_string_expression,
+                parse_numeric_expression(NumericExpressionConstraint::None)
+            ))
+            .parse_next(input)
+        }
+        else {
+            parse_numeric_expression(NumericExpressionConstraint::None).parse_next(input)
+        }
+    }
+}
+
 pub fn parse_string_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
+    let mut tokens = parse_fn_prefix.parse_next(input)?;
+    let is_fn = !tokens.is_empty();
     let name = terminated(parse_base_variable_name, '$').parse_next(input)?;
 
-    let mut tokens = vec![variable_token(name, Some('$'))];
+    tokens.push(variable_token(name, Some('$')));
 
     // Optional array indices: (expr[,expr,...])
     if opt('(').parse_next(input)?.is_some() {
@@ -747,14 +785,13 @@ pub fn parse_string_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensR
             BasicTokenNoPrefix::CharOpenParenthesis
         ));
 
-        let mut first_index =
-            parse_numeric_expression(NumericExpressionConstraint::None).parse_next(input)?;
+        let mut first_index = parse_variable_argument(is_fn).parse_next(input)?;
         tokens.append(&mut first_index);
 
         // Additional indices
         while let Ok((mut comma, mut next_index)) = (
             parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::None)
+            parse_variable_argument(is_fn)
         )
             .parse_next(input)
         {
@@ -772,9 +809,11 @@ pub fn parse_string_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensR
 }
 
 pub fn parse_integer_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
+    let mut tokens = parse_fn_prefix.parse_next(input)?;
+    let is_fn = !tokens.is_empty();
     let name = terminated(parse_base_variable_name, '%').parse_next(input)?;
 
-    let mut tokens = vec![variable_token(name, Some('%'))];
+    tokens.push(variable_token(name, Some('%')));
 
     // Optional array indices: (expr[,expr,...])
     if opt('(').parse_next(input)?.is_some() {
@@ -782,14 +821,13 @@ pub fn parse_integer_variable<'src>(input: &mut &'src str) -> BasicSeveralTokens
             BasicTokenNoPrefix::CharOpenParenthesis
         ));
 
-        let mut first_index =
-            parse_numeric_expression(NumericExpressionConstraint::None).parse_next(input)?;
+        let mut first_index = parse_variable_argument(is_fn).parse_next(input)?;
         tokens.append(&mut first_index);
 
         // Additional indices
         while let Ok((mut comma, mut next_index)) = (
             parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::None)
+            parse_variable_argument(is_fn)
         )
             .parse_next(input)
         {
@@ -807,12 +845,13 @@ pub fn parse_integer_variable<'src>(input: &mut &'src str) -> BasicSeveralTokens
 }
 
 pub fn parse_float_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
-    // The explicit-real `!` sigil is consumed but not stored: it is not
-    // part of the wire format (see `BasicTokenNoPrefix::for_variable_sigil`
-    // - real is the default, sigil-less encoding).
-    let (name, _explicit_real) = (parse_base_variable_name, opt('!')).parse_next(input)?;
+    // An explicit `!` is a token of its own (&04, as typed on a CPC), real
+    // without it being &0D (see `BasicTokenNoPrefix::for_variable_sigil`).
+    let mut tokens = parse_fn_prefix.parse_next(input)?;
+    let is_fn = !tokens.is_empty();
+    let (name, explicit_real) = (parse_base_variable_name, opt('!')).parse_next(input)?;
 
-    let mut tokens = vec![variable_token(name, None)];
+    tokens.push(variable_token(name, explicit_real));
 
     // Optional array indices: (expr[,expr,...])
     if opt('(').parse_next(input)?.is_some() {
@@ -820,14 +859,13 @@ pub fn parse_float_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensRe
             BasicTokenNoPrefix::CharOpenParenthesis
         ));
 
-        let mut first_index =
-            parse_numeric_expression(NumericExpressionConstraint::None).parse_next(input)?;
+        let mut first_index = parse_variable_argument(is_fn).parse_next(input)?;
         tokens.append(&mut first_index);
 
         // Additional indices
         while let Ok((mut comma, mut next_index)) = (
             parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::None)
+            parse_variable_argument(is_fn)
         )
             .parse_next(input)
         {
@@ -2885,8 +2923,9 @@ pub fn parse_def_fn<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     )
         .parse_next(input)?;
 
-    // Parse function name (must start with valid identifier)
-    let fn_name = take_while(1.., ('a'..='z', 'A'..='Z', '0'..='9')).parse_next(input)?;
+    // Parse function name (must start with valid identifier), and its type mark
+    let fn_name = take_while(1.., ('a'..='z', 'A'..='Z', '0'..='9', '.')).parse_next(input)?;
+    let fn_sigil = opt(one_of(['%', '$', '!'])).parse_next(input)?;
 
     // Optional parameter list in parentheses
     let opt_params: OptParenthesizedParams = opt((
@@ -2923,10 +2962,8 @@ pub fn parse_def_fn<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     ))
     .parse_next(input)?;
 
-    let fn_name_tokens: Vec<BasicToken> = fn_name
-        .chars()
-        .map(|c| BasicToken::SimpleToken(c.into()))
-        .collect();
+    // The ROM stores the name as a variable (`FNf` is `E4 0D 00 00 E6`), as in `FNf(3)`.
+    let fn_name_tokens = vec![variable_token(fn_name.to_owned(), fn_sigil)];
 
     let mut res = construct_token_list!(
         BasicToken::SimpleToken(BasicTokenNoPrefix::Def),
@@ -6500,7 +6537,7 @@ mod test {
         match &line.tokens()[0] {
             BasicToken::Variable(kind, name, _offset) => {
                 assert_eq!(name, "i");
-                assert_eq!(*kind, BasicTokenNoPrefix::VariableDefinition1);
+                assert_eq!(*kind, BasicTokenNoPrefix::IntegerVariableDefinition);
             },
             other => panic!("expected a single Variable token, got {other:?}")
         }
