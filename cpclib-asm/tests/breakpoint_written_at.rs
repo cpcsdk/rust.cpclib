@@ -14,6 +14,15 @@ fn breakpoints(
     directory: &std::path::Path,
     entry: &std::path::Path
 ) -> Vec<cpclib_asm::assembler::delayed_command::AssembledBreakpoint> {
+    breakpoints_with(directory, entry, cpclib_asm::AssemblingOptions::default())
+}
+
+/// [`breakpoints`], assembled with `assemble`.
+fn breakpoints_with(
+    directory: &std::path::Path,
+    entry: &std::path::Path,
+    assemble: cpclib_asm::AssemblingOptions
+) -> Vec<cpclib_asm::assembler::delayed_command::AssembledBreakpoint> {
     let text = fs_err::read_to_string(entry).unwrap();
     let mut parse = cpclib_asm::parser::context::ParserOptions::default();
     parse.set_quiet(true);
@@ -25,7 +34,6 @@ fn breakpoints(
     let listing =
         cpclib_asm::parser::parse_z80_with_context_builder(&text, builder).expect("parses");
 
-    let assemble = cpclib_asm::AssemblingOptions::default();
     let (_, env) = cpclib_asm::assembler::visit_tokens_all_passes_with_options(
         &listing,
         cpclib_asm::EnvOptions::new(parse, assemble, Arc::new(DiscardObserver))
@@ -165,4 +173,19 @@ fn which_labels_are_breakpoints() {
     for name in ["breaking", "loop_brk", "brkmain.loop", "obrk"] {
         assert!(!is_brk_label(name), "{name}");
     }
+}
+
+/// The rule can be turned off (basm's `--no-brk-labels`): a `BRK` label is
+/// then a label only, a `BREAKPOINT` still a breakpoint.
+#[test]
+fn brk_labels_can_be_turned_off() {
+    let directory = std::env::temp_dir().join(format!("cpclib-brk-labels-off-{}", std::process::id()));
+    let _ = fs_err::create_dir_all(&directory);
+    let main = directory.join("main.asm");
+    fs_err::write(&main, "\torg 0x4000\nbrk_here\n\tinc a\n\tbreakpoint\n\tret\n").unwrap();
+    assert_eq!(breakpoints(&directory, &main).len(), 2, "on by default");
+    let mut options = cpclib_asm::AssemblingOptions::default();
+    options.set_flag(cpclib_asm::AssemblingOptionFlags::BrkLabels, false);
+    let found = breakpoints_with(&directory, &main, options);
+    assert_eq!(found.iter().map(|b| (b.address, b.name.clone())).collect::<Vec<_>>(), vec![(0x4001, None)], "{found:?}");
 }

@@ -43,6 +43,26 @@ pub fn in_tab(arguments: &Value) -> bool {
 /// meanwhile ends the wait at once.
 pub const PAGE_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Whether this bemu takes `--console`: a run without its window. The window
+/// became bemu's default, `--console` the way out of it; an older bemu, whose
+/// default run was the windowless one, refuses the option. Asked of its
+/// `--help` once per executable.
+fn has_console_option(program: &std::path::Path) -> bool {
+    static ASKED: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut asked = ASKED.lock().unwrap_or_else(|held| held.into_inner());
+    if let Some((_, known)) = asked.iter().find(|(path, _)| path == program) {
+        return *known;
+    }
+    let answer = std::process::Command::new(program)
+        .arg("--help")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("--console"));
+    asked.push((program.to_path_buf(), answer));
+    answer
+}
+
 /// The executable named by the launch configuration or the environment.
 fn named_executable(arguments: &Value) -> Option<PathBuf> {
     arguments
@@ -143,6 +163,11 @@ pub fn launch(
     command.arg("--debug-port").arg(port.to_string());
     if arguments.get("headless").and_then(Value::as_bool) != Some(true) {
         command.arg("--window");
+    }
+    else if has_console_option(&program) {
+        // bemu opens its window unless told `--console` (since it became the
+        // default); without a display it would not even start
+        command.arg("--console");
     }
     command
         .stdin(std::process::Stdio::null())

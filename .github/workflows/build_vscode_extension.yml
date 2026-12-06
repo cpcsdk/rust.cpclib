@@ -144,6 +144,10 @@ jobs:
         working-directory: cpclib-vscode
         run: npm run compile
 
+      - name: Extension tests
+        working-directory: cpclib-vscode
+        run: npm test
+
       - name: Package extension
         working-directory: cpclib-vscode
         run: vsce package --out ../cpclib-vscode.vsix

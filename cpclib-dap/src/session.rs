@@ -2105,7 +2105,27 @@ impl<P: DapPeer> Session<P> {
         if body.get("allThreadsStopped").is_none() {
             body["allThreadsStopped"] = json!(true);
         }
+        // A memory or I/O breakpoint names the instruction that made the
+        // access (the program stopped after it): where it is in the source.
+        if let Some(description) = body.get("description").and_then(Value::as_str)
+            && let Some(placed) = self.place_the_accessing_instruction(description)
+        {
+            body["description"] = json!(placed);
+        }
         stopped
+    }
+
+    /// `description` with the source line of the instruction it names, when
+    /// it names one the source map knows (see [`place_the_instruction`]).
+    fn place_the_accessing_instruction(&self, description: &str) -> Option<String> {
+        place_the_instruction(description, |address| {
+            let location = self.map.location_at(address)?;
+            Some(format!(
+                "{}:{}",
+                location.file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                location.line
+            ))
+        })
     }
 
     /// `setBreakpoints` is source-shaped, so it is answered here and turned
@@ -7663,6 +7683,38 @@ fn fingerprint_of(file: &Path) -> Option<u64> {
         hash = hash.wrapping_mul(0x1000_0000_01B3);
     }
     Some(hash ^ bytes.len() as u64)
+}
+
+/// A stop's description with the place of the instruction it names
+/// (`..., by the instruction at #4005` becomes `... at #4005 (main.asm:8)`),
+/// `place` saying where an address is in the source; `None` when it names none
+/// or `place` does not know it.
+fn place_the_instruction(description: &str, place: impl Fn(u32) -> Option<String>) -> Option<String> {
+    let marker = crate::advanced_breakpoints::BY_THE_INSTRUCTION_AT;
+    let at = description.find(marker)? + marker.len();
+    let rest = &description[at..];
+    let digits_at = usize::from(rest.starts_with('#'));
+    let digits: String = rest[digits_at..].chars().take_while(char::is_ascii_hexdigit).collect();
+    let address = u32::from_str_radix(&digits, 16).ok()?;
+    let end = at + digits_at + digits.len();
+    Some(format!("{} ({}){}", &description[..end], place(address)?, &description[end..]))
+}
+
+#[cfg(test)]
+mod place_the_instruction_tests {
+    use super::place_the_instruction;
+
+    #[test]
+    fn the_accessing_instruction_is_placed_in_the_source() {
+        let place = |address: u32| (address == 0x4005).then(|| "main.asm:8".to_owned());
+        assert_eq!(
+            place_the_instruction("third write: write of #03 at #4009, by the instruction at #4005", place).as_deref(),
+            Some("third write: write of #03 at #4009, by the instruction at #4005 (main.asm:8)")
+        );
+        // not in the source, or none named: as it was
+        assert_eq!(place_the_instruction("write of #03 at #4009, by the instruction at #0038", place), None);
+        assert_eq!(place_the_instruction("write of #03 at #4009", place), None);
+    }
 }
 
 /// Whether a directive is written in `file`: the same file, or - the

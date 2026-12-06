@@ -370,8 +370,19 @@ fn describe_access(event: &Value) -> Option<String> {
     let access = event.get("access")?;
     let kind = access.get("type").and_then(Value::as_str).unwrap_or("access");
     let value = access.get("value").and_then(Value::as_u64).unwrap_or(0);
-    Some(format!("{kind} of #{value:02X} at {}", hex16(access.get("addr"))))
+    // A memory or I/O breakpoint stops after the instruction that made the
+    // access (as ACE's): the program is already on the next one, and after a
+    // jump or a return somewhere else - which one it was, bemu says.
+    let by = access
+        .get("by")
+        .map(|by| format!("{BY_THE_INSTRUCTION_AT}{}", hex16(Some(by))))
+        .unwrap_or_default();
+    Some(format!("{kind} of #{value:02X} at {}{by}", hex16(access.get("addr"))))
 }
+
+/// How a stop names the instruction that made the access, followed by its
+/// address (`#4005`): the session places it in the source.
+pub(crate) const BY_THE_INSTRUCTION_AT: &str = ", by the instruction at ";
 
 /// A 16-bit value as bemu sends it (`"0x4002"`) or a number, as `#4002`.
 fn hex16(value: Option<&Value>) -> String {

@@ -2001,6 +2001,12 @@ pub struct EventAccess {
     /// `0xHHHH`.
     pub addr: String,
     pub value: u8,
+    /// The instruction that made the access, `0xHHHH`: a memory or I/O
+    /// breakpoint stops *after* it (as ACE's do), with `PC` already on the
+    /// next one - after a jump or a return, somewhere else. None from a bemu
+    /// that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 named! {

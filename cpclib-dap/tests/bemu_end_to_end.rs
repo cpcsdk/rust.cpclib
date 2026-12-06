@@ -793,7 +793,14 @@ fn a_red_dot_on_a_directive_is_the_directive() {
 
     let stop = adapter.stopped();
     assert_eq!(stop["body"]["reason"], "data breakpoint", "{stop}");
-    assert!(stop["body"]["description"].as_str().unwrap().contains("third write: write of #03"), "{stop}");
+    let description = stop["body"]["description"].as_str().unwrap();
+    eprintln!("data breakpoint stop: {description}");
+    assert!(description.contains("third write: write of #03"), "{stop}");
+    // the program stopped after the access, as ACE's do: a bemu that says which
+    // instruction made it gets it placed in the source - `ld (hl),a`, line 8
+    if description.contains("by the instruction at") {
+        assert!(description.contains("by the instruction at #4005 (main.asm:8)"), "{stop}");
+    }
     adapter.request("continue", json!({ "threadId": 1 }));
     let stop = adapter.stopped();
     assert_eq!(stop["body"]["reason"], "breakpoint", "{stop}");
