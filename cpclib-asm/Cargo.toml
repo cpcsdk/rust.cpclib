@@ -32,6 +32,7 @@ unexpected_cfgs = { level = "allow", check-cfg = [
 [dependencies]
 cpclib-basic.workspace = true
 cpclib-crunchers.workspace = true
+cpclib-chunks.workspace = true
 cpclib-sna.workspace = true
 cpclib-tokens.workspace = true
 cpclib-z80flow.workspace = true

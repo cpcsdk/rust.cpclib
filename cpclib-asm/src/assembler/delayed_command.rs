@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use codespan_reporting::diagnostic::Severity;
 use cpclib_common::itertools::Itertools;
-use cpclib_sna::{
+use cpclib_chunks::{
     AceBreakPoint, AceBrkRuntimeMode, AdvancedRemuBreakPoint, RemuBreakPoint,
     RemuBreakPointAccessMode, RemuBreakPointRunMode, RemuBreakPointType, WabpAnyBreakpoint, WinapeBreakPoint
 };
@@ -584,7 +584,7 @@ impl BreakpointCommand {
                 Some(AceBreakPoint::new_execution(
                     brk.address,
                     AceBrkRuntimeMode::Break,
-                    cpclib_sna::AceMemMapType::Undefined
+                    cpclib_chunks::AceMemMapType::Undefined
                 ))
             },
             _ => None

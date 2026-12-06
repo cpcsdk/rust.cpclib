@@ -21,6 +21,7 @@ members = [
   "cpclib-project",
   "cpclib-dap",
   "cpclib-bemu-api",
+  "cpclib-chunks",
   "cpclib-cpr",
   "cpclib-cprcli", 
    "cpclib-crunch",
@@ -71,6 +72,7 @@ default-members = [
   "cpclib-project",
   "cpclib-dap",
   "cpclib-bemu-api",
+  "cpclib-chunks",
   "cpclib-cpr",
   "cpclib-cprcli",
    "cpclib-crunch",
@@ -136,6 +138,7 @@ cpclib-common = { version = "0.11.0", path = "cpclib-common", default-features =
 cpclib-project = { version = "0.11.0", path = "cpclib-project", default-features = false }
 cpclib-dap = { version = "0.11.0", path = "cpclib-dap", default-features = false }
 cpclib-bemu-api = { version = "0.11.0", path = "cpclib-bemu-api" }
+cpclib-chunks = { version = "0.11.0", path = "cpclib-chunks", default-features = false }
 cpclib-cpr = { version = "0.11.0", path = "cpclib-cpr", default-features = false }
 cpclib-cprcli = { version = "0.11.0", path = "cpclib-cprcli", default-features = false }
 cpclib-crunch = { version = "0.11.0", path = "cpclib-crunch", default-features = false }

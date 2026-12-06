@@ -13,4 +13,4 @@ homepage.workspace = true
 
 cpclib-common.workspace = true
 fs-err.workspace = true
-cpclib-sna.workspace = true
+cpclib-chunks.workspace = true

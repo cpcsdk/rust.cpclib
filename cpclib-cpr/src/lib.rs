@@ -6,7 +6,7 @@ use std::ops::Deref;
 use cpclib_common::camino::Utf8Path;
 use cpclib_common::itertools::Itertools;
 use cpclib_common::riff::{RiffChunk, RiffCode, RiffLen};
-use cpclib_sna::RemuChunk;
+use cpclib_chunks::RemuChunk;
 use fs_err::File;
 
 const CODE_BANKS: [&str; 32] = [

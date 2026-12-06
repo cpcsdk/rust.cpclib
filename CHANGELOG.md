@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `cpclib-chunks` add this crate: the debug information emulators read - REMU, ACE (`BRKC`, `SYMB`) and WinAPE (`BRKS`) chunks, WABP breakpoints - moved out of `cpclib-sna` (which re-exports them). `cpclib-cpr` uses it for its REMU chunk instead of depending on `cpclib-sna`
 - `basm` add the `div` integer division operator, the `sizeof(structure)` function and the `FOR var = a TO|UNTIL b [STEP s]` syntax (ideas from the fantams assembler, see #107)
 - `basm` add the `RELOCATE_START`, `RELOCATE_END` and `RELOCATE_TABLE` directives (#73)
 - `basm` add the `countnops(label1, label2)` function (#74)

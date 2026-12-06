@@ -1,0 +1,20 @@
+[package]
+name = "cpclib-chunks"
+version.workspace = true
+description = "cpclib libraries related to the debug information emulators read: breakpoints (REMU, ACE, WinAPE) and symbols, in a snapshot, a cartridge or a file"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+cpclib-common.workspace = true
+
+delegate.workspace = true
+nutype.workspace = true
+strum.workspace = true
