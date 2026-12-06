@@ -20,9 +20,8 @@ use cpclib_common::winnow::stream::{
 use cpclib_common::winnow::token::{none_of, one_of, take, take_till, take_while};
 use cpclib_common::winnow::{BStr, ModalResult, Parser};
 use cpclib_sna::flags::SnapshotFlag;
-use cpclib_sna::{
-    RemuBreakPointAccessMode, RemuBreakPointRunMode, RemuBreakPointType, SnapshotVersion
-};
+use cpclib_chunks::{RemuBreakPointAccessMode, RemuBreakPointRunMode, RemuBreakPointType};
+use cpclib_sna::SnapshotVersion;
 use cpclib_tokens::macro_segment::tokenize_macro_body;
 use cpclib_tokens::{BinaryOperation, Expr, ExprFormat, FormattedExpr, RelocateEntrySize};
 
