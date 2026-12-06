@@ -1,7 +1,7 @@
 //! The adapter driving a real bemu: the whole chain an editor uses, from
 //! `launch` to the emulator exiting with the session.
 //!
-//! Needs bemu's `amsrust` executable, named by `$CPCLIB_BEMU`; without it
+//! Needs bemu's `bemu` executable, named by `$CPCLIB_BEMU`; without it
 //! each test says so and passes. bemu is built from its own repository
 //! (`cargo +nightly build --release` in rgiot/bemu).
 #![cfg(feature = "adapter")]
@@ -23,7 +23,7 @@ fn bemu() -> Option<String> {
     match std::env::var("CPCLIB_BEMU") {
         Ok(path) if Path::new(&path).is_file() => Some(path),
         _ => {
-            eprintln!("skipped: set $CPCLIB_BEMU to bemu's amsrust executable to run this test");
+            eprintln!("skipped: set $CPCLIB_BEMU to bemu's executable to run this test");
             None
         }
     }

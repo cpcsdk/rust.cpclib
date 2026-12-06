@@ -231,8 +231,7 @@ pub const CPCEMUPOWER_CMDS: &[&str] = &[CPCEMUPOWER_CMD];
 pub const CAPRICEFOREVER_CMDS: &[&str] = &[CAPRICEFOREVER_CMD];
 pub const CADENCE_CMDS: &[&str] = &[CADENCE_CMD];
 pub const CPCSYNTAXERROR_CMDS: &[&str] = &[CPCSYNTAXERROR_CMD, "cpcsyntaxerror"];
-// "amsrust": the name of bemu's program before it was renamed
-pub const BEMU_CMDS: &[&str] = &[BEMU_CMD, "amsrust"];
+pub const BEMU_CMDS: &[&str] = &[BEMU_CMD];
 pub const KONCEPCJA_CMDS: &[&str] = &[KONCEPCJA_CMD];
 pub const TUXAPE_CMDS: &[&str] = &[TUXAPE_CMD, "tux-ape"];
 pub const EMULATOR_1984_CMDS: &[&str] = &[EMULATOR_1984_CMD];
