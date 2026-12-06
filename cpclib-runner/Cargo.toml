@@ -42,7 +42,7 @@ tar.workspace = true
 rust-ini.workspace = true
 scraper.workspace = true
 transparent = { workspace = true, optional = true }
-xz2.workspace = true
+liblzma.workspace = true
 wmctrl.workspace = true
 zip.workspace = true
 

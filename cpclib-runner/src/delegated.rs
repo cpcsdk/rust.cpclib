@@ -12,7 +12,7 @@ use directories::ProjectDirs;
 use flate2::read::GzDecoder;
 use scraper::{Html, Selector};
 use tar::Archive;
-use xz2::read::XzDecoder;
+use liblzma::read::XzDecoder;
 
 use crate::event::EventObserver;
 use crate::runner::exec::{ExternRunner, RunInDir, Runner, TaskStdin, TaskStdout};
