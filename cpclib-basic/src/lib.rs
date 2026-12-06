@@ -1,6 +1,7 @@
 pub mod binary_parser;
 /// Located (position-aware) token types used by the LSP.
 pub mod located;
+pub mod memory;
 /// Renumbering of Locomotive BASIC programs.
 pub mod renum;
 /// Paring related functions for basic.

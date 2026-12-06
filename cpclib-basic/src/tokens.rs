@@ -721,39 +721,36 @@ impl BasicTokenNoPrefix {
     }
 
     /// The type sigil this token conveys when it introduces a variable
-    /// reference (any of the &02-&0D range - see `BasicToken::Variable`).
-    /// `None` for the default/real case, which carries no sigil.
+    /// reference (any of the &02-&0D range - see `BasicToken::Variable`):
+    /// `%`, `$` or `!` for &02, &03, &04 (a name written with its type mark);
+    /// `None` for &0B-&0D (a name without one, its type coming from
+    /// `DEFINT`/`DEFSTR`/`DEFREAL`).
     pub fn variable_sigil(self) -> Option<char> {
         match self {
+            Self::IntegerVariableDefinition => Some('%'),
             Self::StringVariableDefinition => Some('$'),
-            Self::VariableDefinition1 => Some('%'),
+            Self::FloatingPointVariableDefinition => Some('!'),
             _ => None
         }
     }
 
-    /// The variable-reference token to use for a given type sigil.
+    /// The variable-reference token to use for a given type sigil, as the
+    /// ROM's tokeniser writes it (checked by typing lines on a 6128 in bemu:
+    /// `a%=12:b!=1:c$=a$` is `02 .. 04 .. 03 .. 03`): `%` &02, `$` &03, `!`
+    /// &04, no sigil &0D (`VariableDefinition3`, real until the program runs,
+    /// the ROM's own `reset_variable_types_and_pointers` resets every
+    /// reference back to it).
     ///
-    /// `None` (no sigil) or `Some('!')` (the explicit-real sigil, which the
-    /// ROM does not store) both use the default, `VariableDefinition3` -
-    /// confirmed by both the CPCWiki tokenisation write-up and the BASIC
-    /// 1.1 ROM's own `reset_variable_types_and_pointers` routine, which
-    /// resets every variable reference in a program back to exactly this
-    /// marker ("&0d (real)").
-    ///
-    /// `VariableDefinition1` for `%`/DEFINT-implied integer is directly
-    /// confirmed twice: a real CPC's own re-save of both mandelbrot.bas
-    /// (`itmax`, `it`, `px`, `py`, `c`) and magic8b.bas (`q`, DEFINT A-Z)
-    /// use exactly this marker for every DEFINT-typed reference - see
-    /// `BasicProgram`'s DEFINT/DEFSTR/DEFREAL handling. `StringVariableDefinition`
-    /// for `$` is *also* directly confirmed (magic8b.bas's `i$`), and
-    /// notably does *not* follow the same VariableDefinition1/2/3 family
-    /// as integer/real - an earlier guess that it would (`VariableDefinition2`)
-    /// was wrong. There is exactly one code per runtime type regardless of
-    /// how a variable came to have it (explicit sigil or DEFINT/DEFSTR).
+    /// A name without a mark that `DEFINT`/`DEFSTR` types is &0B/&0C once the
+    /// program ran: a real CPC's re-save of mandelbrot.bas (`itmax`, `it`,
+    /// `px`, `py`, `c`) and magic8b.bas (`q`, DEFINT A-Z) has &0B for every
+    /// DEFINT-typed reference - see `BasicProgram`'s DEFINT/DEFSTR/DEFREAL
+    /// handling, which writes that.
     pub fn for_variable_sigil(sigil: Option<char>) -> Self {
         match sigil {
             Some('$') => Self::StringVariableDefinition,
-            Some('%') => Self::VariableDefinition1,
+            Some('%') => Self::IntegerVariableDefinition,
+            Some('!') => Self::FloatingPointVariableDefinition,
             _ => Self::VariableDefinition3
         }
     }
@@ -1585,7 +1582,7 @@ mod test {
         );
         assert_eq!(
             int_var.as_bytes()[0],
-            BasicTokenNoPrefix::VariableDefinition1.value()
+            BasicTokenNoPrefix::IntegerVariableDefinition.value()
         );
     }
 
@@ -1600,7 +1597,7 @@ mod test {
         );
         assert_eq!(
             BasicTokenNoPrefix::for_variable_sigil(Some('!')),
-            BasicTokenNoPrefix::VariableDefinition3
+            BasicTokenNoPrefix::FloatingPointVariableDefinition
         );
     }
 

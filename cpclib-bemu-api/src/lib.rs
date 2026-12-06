@@ -1891,6 +1891,20 @@ pub struct BasicLine {
     pub addr: u16,
     pub num: u16,
     pub stmts: Vec<BasicStatement>,
+    /// Why `LIST` does not show it (it runs all the same); absent for a listed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<BasicHiddenBy>,
+}
+
+named! {
+    /// Why `LIST` skips a line that runs.
+    BasicHiddenBy: "hidden" {
+        /// An earlier line's length field was enlarged to cover it (`LIST`, and `GOTO`'s search,
+        /// follow the lengths; the interpreter runs the lines one after the other).
+        Length = "length",
+        /// Its number is 0 (`LIST` starts at 1).
+        LineZero = "line0",
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1913,29 +1927,170 @@ named! {
         Statement = "statement" | "stmt",
         /// The next line.
         Line = "line",
+        /// The next statement at the same `GOSUB` depth or above (a `GOSUB` runs as a whole).
+        Over = "over",
+        /// The first statement after the current `GOSUB` returns.
+        Out = "out",
     }
 }
 
 /// `POST /api/basic_step`'s query.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BasicStep {
-    /// `statement` (default) or `line`.
+    /// `statement` (default), `line`, `over` or `out`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<BasicStepMode>,
 }
 
-/// `GET /api/basic_bp`: the BASIC line breakpoints.
+/// `GET /api/basic_bp`: the BASIC line and statement breakpoints.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BasicBreakpoints {
     pub lines: Vec<u16>,
+    /// Statements, by their `addr` in `/api/basic_listing`.
+    #[serde(default)]
+    pub statements: Vec<u16>,
 }
 
-/// `POST /api/basic_bp`: the BASIC line breakpoints now.
+/// `POST /api/basic_bp`: the BASIC line and statement breakpoints now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BasicBreakpointsSet {
     pub ok: bool,
     pub lines: Vec<u16>,
+    /// Statements, by their `addr` in `/api/basic_listing`.
+    #[serde(default)]
+    pub statements: Vec<u16>,
     pub cmd_seq: u64,
+}
+
+/// `GET /api/basic_program`: a summary of the BASIC program and of the interpreter's workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicProgramInfo {
+    /// 10 (1.0) or 11 (1.1).
+    pub basic_ver: u8,
+    /// The lines, hidden ones included.
+    pub lines: u16,
+    /// The lines `LIST` does not show.
+    pub hidden_lines: u16,
+    /// The program's bytes (its end marker included).
+    pub size: u16,
+    /// The line run; absent in direct mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u16>,
+    /// The statement run (an `addr` of `/api/basic_listing`).
+    pub stmt_addr: u16,
+    /// `TRON`.
+    pub trace: bool,
+    /// The program is protected (`SAVE ,p`).
+    pub protected: bool,
+    /// The interpreter's areas and pointers, in memory order.
+    pub areas: Vec<BasicArea>,
+    /// The `GOSUB`, `FOR` and `WHILE` entries, innermost first.
+    pub stack: Vec<BasicStackEntry>,
+}
+
+/// One area or pointer of the BASIC workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicArea {
+    pub name: String,
+    /// Where it starts (or what the pointer holds).
+    pub addr: u16,
+    /// Its size, for an area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u16>,
+    /// Where the interpreter keeps the pointer, for an area found through one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<u16>,
+}
+
+named! {
+    /// What an entry of the BASIC execution stack is.
+    BasicStackKind: "kind" {
+        Gosub = "gosub",
+        For = "for",
+        While = "while",
+    }
+}
+
+/// An entry of the BASIC execution stack.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicStackEntry {
+    pub kind: BasicStackKind,
+    /// Where it is in the stack.
+    pub addr: u16,
+    /// The line of the `GOSUB`, `FOR` or `WHILE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u16>,
+    /// Where it goes back to (`RETURN`, `NEXT`'s loop, `WEND`'s exit).
+    pub resume: u16,
+    /// `FOR`: the control variable's value address; `GOSUB`: 0 normal, 1 event, 2 `ON BREAK`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<u16>,
+}
+
+/// `GET /api/basic_vars`: the BASIC variables, `DEF FN`s and arrays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicVariables {
+    /// 10 (1.0) or 11 (1.1).
+    pub basic_ver: u8,
+    pub variables: Vec<BasicVariable>,
+    pub arrays: Vec<BasicArray>,
+    /// `DEFINT` / `DEFSTR` / `DEFREAL` of `a` to `z`: `%`, `$` or `!`.
+    pub defaults: String,
+}
+
+named! {
+    /// The type of a BASIC variable.
+    BasicVarKind: "kind" {
+        Integer = "integer" | "int",
+        Real = "real",
+        String = "string" | "str",
+        DefFn = "fn",
+    }
+}
+
+/// A BASIC value, as the program sees it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum BasicValue {
+    Integer(i16),
+    Real(f64),
+    String(String),
+}
+
+/// A scalar variable, or a `DEF FN`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicVariable {
+    /// As written, with its type mark (`a%`, `name$`, `x!`, `FNf`).
+    pub name: String,
+    pub kind: BasicVarKind,
+    /// Where its value is.
+    pub addr: u16,
+    /// Absent for a `DEF FN` (`addr` then is its definition in the program).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<BasicValue>,
+}
+
+/// An array.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicArray {
+    /// As written, with its type mark (`m%`).
+    pub name: String,
+    pub kind: BasicVarKind,
+    /// Where its first element is.
+    pub addr: u16,
+    /// The highest index of each dimension, as `DIM` gave them.
+    pub dims: Vec<u16>,
+    /// The elements, the first index changing fastest (`m(0,0)`, `m(1,0)`, …); at most
+    /// `limit` (`/api/basic_vars?limit=`).
+    pub values: Vec<BasicValue>,
+}
+
+/// `GET /api/basic_vars`'s query.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BasicVarsQuery {
+    /// The elements of an array given at most (default 1000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Int>,
 }
 
 /// `POST /api/basic_runto`'s query: `line` or `addr`.
@@ -2117,6 +2272,8 @@ named! {
         Breakpoint = "breakpoint",
         Step = "step",
         RunTo = "runto",
+        /// `POST /api/basic_pause`: the statement after the pause.
+        Pause = "pause",
     }
 }
 
