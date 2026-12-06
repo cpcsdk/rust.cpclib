@@ -566,7 +566,10 @@ pub struct Array {
 impl Array {
     /// The elements in all.
     pub fn len(&self) -> usize {
-        self.dims.iter().map(|&d| d as usize + 1).product()
+        // saturating: on garbage memory the sizes can be anything
+        self.dims
+            .iter()
+            .fold(1usize, |n, &d| n.saturating_mul(d as usize + 1))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -713,7 +716,9 @@ pub fn arrays(
                 .collect();
             sizes.reverse();
             let first = entry.data.wrapping_add(3 + 2 * count);
-            let elements: usize = sizes.iter().map(|&s| s as usize).product();
+            let elements = sizes
+                .iter()
+                .fold(1usize, |n, &s| n.saturating_mul(s as usize));
             let values = (0..elements.min(limit))
                 .map(|i| first.wrapping_add((i as u16).wrapping_mul(kind.size())))
                 .take_while(|&a| a < end)
