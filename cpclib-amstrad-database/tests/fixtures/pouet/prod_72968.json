@@ -1,0 +1,68 @@
+{
+ "success": true,
+ "prod": {
+  "id": "72968",
+  "name": "Cookie",
+  "type": "demo",
+  "addedDate": "2017-12-18 20:36:23",
+  "releaseDate": "2017-12-15",
+  "voteup": "13",
+  "votepig": "4",
+  "votedown": "0",
+  "voteavg": "0.7647",
+  "download": "http://vitalmotion.free.fr/prods-vm/TheDoctor-Cookie.zip",
+  "party_compo": "92",
+  "party_place": "2",
+  "party_year": "2017",
+  "sceneorg": "0",
+  "demozoo": "181202",
+  "csdb": "0",
+  "zxdemo": "0",
+  "invitation": null,
+  "invitationyear": "0",
+  "boardID": null,
+  "rank": "11672",
+  "groups": [
+   {
+    "id": "1060",
+    "name": "Vital-Motion!",
+    "acronym": "VM",
+    "disambiguation": "",
+    "web": "http://vitalmotion.eu",
+    "addedUser": "487",
+    "addedDate": "2001-07-09 16:36:59",
+    "csdb": null,
+    "zxdemo": null,
+    "demozoo": null
+   }
+  ],
+  "types": [
+   "demo"
+  ],
+  "platforms": {
+   "78": {
+    "name": "Amstrad CPC",
+    "icon": "k_cpc.gif",
+    "slug": "amstradcpc"
+   }
+  },
+  "party": {
+   "id": "1779",
+   "name": "Cookie",
+   "web": "http://cookie.paris/",
+   "addedDate": null,
+   "addedUser": null
+  },
+  "cdc": 0,
+  "popularity": 61.746623554723946,
+  "screenshot": "https://content.pouet.net/files/screenshots/00072/00072968.jpg",
+  "party_compo_name": "oldskool demo",
+  "downloadLinks": [
+   {
+    "type": "youtube",
+    "link": "https://www.youtube.com/watch?v=y7U3x4LZLrs"
+   }
+  ],
+  "credits": []
+ }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "cpclib-ocr"
+version.workspace = true
+description = "A naive OCR for Amstrad CPC screens: reads the text the firmware (or any program using its font) printed in a picture of the screen"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[package.metadata.workspaces]
+independent = true
+
+# No dependency on purpose: the picture is a plain RGB buffer, so that any emulator (or a photo
+# turned into a buffer) can use it, whatever its image library.
+[dependencies]
+
+[dev-dependencies]
+# the pictures of the example
+image.workspace = true

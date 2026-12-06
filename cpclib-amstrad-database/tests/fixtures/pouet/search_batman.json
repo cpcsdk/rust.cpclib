@@ -1,0 +1,217 @@
+{
+ "success": true,
+ "results": {
+  "56761": {
+   "id": "56761",
+   "name": "Batman Forever",
+   "type": "demo",
+   "addedDate": "2011-03-20 19:24:42",
+   "releaseDate": "2011-03-15",
+   "voteup": "392",
+   "votepig": "6",
+   "votedown": "0",
+   "voteavg": "0.9849",
+   "download": "https://files.scene.org/view/parties/2011/forever11/cpc/demo/batman_forever.zip",
+   "party_compo": "69",
+   "party_place": "1",
+   "party_year": "2011",
+   "sceneorg": null,
+   "demozoo": null,
+   "csdb": null,
+   "zxdemo": null,
+   "invitation": null,
+   "invitationyear": null,
+   "boardID": null,
+   "rank": null,
+   "groups": [
+    {
+     "id": "973",
+     "name": "Batman Group",
+     "acronym": "",
+     "disambiguation": "",
+     "web": "",
+     "addedUser": "23",
+     "addedDate": "2001-06-28 18:14:59",
+     "csdb": null,
+     "zxdemo": null,
+     "demozoo": null
+    }
+   ],
+   "types": [
+    "demo"
+   ],
+   "platforms": {
+    "78": {
+     "name": "Amstrad CPC",
+     "icon": "k_cpc.gif",
+     "slug": "amstradcpc"
+    }
+   },
+   "party": {
+    "id": "181",
+    "name": "Forever",
+    "web": "http://2013-2015.forever-party.net/",
+    "addedDate": null,
+    "addedUser": null
+   },
+   "cdc": 11,
+   "commentCount": "457"
+  },
+  "22447": {
+   "id": "22447",
+   "name": "Adventures of Batman",
+   "type": "slideshow",
+   "addedDate": "2006-01-29 05:24:44",
+   "releaseDate": null,
+   "voteup": "1",
+   "votepig": "0",
+   "votedown": "5",
+   "voteavg": "-0.6667",
+   "download": "http://no-fragments.atari.org/no_fragments_01/MSA/P/PRONG/BATCOMIX.MSA",
+   "party_compo": null,
+   "party_place": null,
+   "party_year": null,
+   "sceneorg": null,
+   "demozoo": null,
+   "csdb": null,
+   "zxdemo": null,
+   "invitation": null,
+   "invitationyear": null,
+   "boardID": null,
+   "rank": null,
+   "groups": [
+    {
+     "id": "6001",
+     "name": "Prong",
+     "acronym": "",
+     "disambiguation": "atari",
+     "web": "",
+     "addedUser": "792",
+     "addedDate": "2006-01-29 05:23:25",
+     "csdb": null,
+     "zxdemo": null,
+     "demozoo": null
+    }
+   ],
+   "types": [
+    "slideshow"
+   ],
+   "platforms": {
+    "70": {
+     "name": "Atari ST",
+     "icon": "k_atari_st.gif",
+     "slug": "atarist"
+    }
+   },
+   "party": null,
+   "cdc": 0,
+   "commentCount": "6"
+  },
+  "23041": {
+   "id": "23041",
+   "name": "Batman",
+   "type": "demo",
+   "addedDate": "2006-02-04 00:50:39",
+   "releaseDate": null,
+   "voteup": "1",
+   "votepig": "0",
+   "votedown": "0",
+   "voteavg": "1.0000",
+   "download": "http://no-fragments.atari.org/no_fragments_01/MSA/T/TYREL_C/BATMAN.MSA",
+   "party_compo": null,
+   "party_place": null,
+   "party_year": null,
+   "sceneorg": null,
+   "demozoo": null,
+   "csdb": null,
+   "zxdemo": null,
+   "invitation": null,
+   "invitationyear": null,
+   "boardID": null,
+   "rank": null,
+   "groups": [
+    {
+     "id": "6129",
+     "name": "Tyrel Corp.",
+     "acronym": "",
+     "disambiguation": "",
+     "web": "",
+     "addedUser": "792",
+     "addedDate": "2006-02-04 00:48:29",
+     "csdb": null,
+     "zxdemo": null,
+     "demozoo": null
+    }
+   ],
+   "types": [
+    "demo"
+   ],
+   "platforms": {
+    "70": {
+     "name": "Atari ST",
+     "icon": "k_atari_st.gif",
+     "slug": "atarist"
+    }
+   },
+   "party": null,
+   "cdc": 0,
+   "commentCount": "1"
+  },
+  "87878": {
+   "id": "87878",
+   "name": "batman demo",
+   "type": "demo",
+   "addedDate": "2021-01-31 13:21:26",
+   "releaseDate": "2021-01-15",
+   "voteup": "14",
+   "votepig": "5",
+   "votedown": "1",
+   "voteavg": "0.6500",
+   "download": "https://files.scene.org/view/parties/2021/saunasolmu21/combined_demo_intro_wild/iso_batm.zip",
+   "party_compo": "59",
+   "party_place": "4",
+   "party_year": "2021",
+   "sceneorg": null,
+   "demozoo": null,
+   "csdb": null,
+   "zxdemo": null,
+   "invitation": null,
+   "invitationyear": null,
+   "boardID": null,
+   "rank": null,
+   "groups": [
+    {
+     "id": "2085",
+     "name": "ISO",
+     "acronym": "",
+     "disambiguation": "",
+     "web": "",
+     "addedUser": "2624",
+     "addedDate": "2002-07-13 19:59:36",
+     "csdb": null,
+     "zxdemo": null,
+     "demozoo": null
+    }
+   ],
+   "types": [
+    "demo"
+   ],
+   "platforms": {
+    "67": {
+     "name": "MS-Dos",
+     "icon": "k_msdos.gif",
+     "slug": "msdos"
+    }
+   },
+   "party": {
+    "id": "1854",
+    "name": "Saunasolmu Symposium",
+    "web": "http://saunasolmu.fi",
+    "addedDate": null,
+    "addedUser": null
+   },
+   "cdc": 0,
+   "commentCount": "20"
+  }
+ }
+}
