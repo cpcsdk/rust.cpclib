@@ -55,26 +55,52 @@ impl StaticInformation for AmspiritVersion {
         match self {
             Self::V2RC2 => {
                 static URLS: OnceLock<MutiplatformUrls> = OnceLock::new();
-                URLS.get_or_init(|| MutiplatformUrls::unique_url("https://www.amspirit.fr/content/files/2025/08/CPC_AMSpiriT_v2.01b_Win_x64.7z"))
+                URLS.get_or_init(|| {
+                    MutiplatformUrls::builder()
+                        .linux("https://www.amspirit.fr/content/files/2025/08/CPC_AMSpiriT_v2.01b_Win_x64.7z")
+                        .windows("https://www.amspirit.fr/content/files/2025/08/CPC_AMSpiriT_v2.01b_Win_x64.7z")
+                        .haiku("https://www.amspirit.fr/content/files/2025/08/CPC_AMSpiriT_v2.01b_Win_x64.7z")
+                        .build()
+                })
             },
             Self::V2RC1 => {
                 static URLS1: OnceLock<MutiplatformUrls> = OnceLock::new();
-                URLS1.get_or_init(|| MutiplatformUrls::unique_url("https://www.amspirit.fr/content/files/2025/07/CPC_AMSpiriT_v2_RC1_Win_x64.7z"))
+                URLS1.get_or_init(|| {
+                    MutiplatformUrls::builder()
+                        .linux("https://www.amspirit.fr/content/files/2025/07/CPC_AMSpiriT_v2_RC1_Win_x64.7z")
+                        .windows("https://www.amspirit.fr/content/files/2025/07/CPC_AMSpiriT_v2_RC1_Win_x64.7z")
+                        .haiku("https://www.amspirit.fr/content/files/2025/07/CPC_AMSpiriT_v2_RC1_Win_x64.7z")
+                        .build()
+                })
             },
             Self::Rc1_01 => {
                 static URLS2: OnceLock<MutiplatformUrls> = OnceLock::new();
-                URLS2.get_or_init(|| MutiplatformUrls::unique_url("https://www.amspirit.fr/content/files/2024/04/CPC_AMSpiriT_RC_v1.01_Win_x64.7z"))
+                URLS2.get_or_init(|| {
+                    MutiplatformUrls::builder()
+                        .linux("https://www.amspirit.fr/content/files/2024/04/CPC_AMSpiriT_RC_v1.01_Win_x64.7z")
+                        .windows("https://www.amspirit.fr/content/files/2024/04/CPC_AMSpiriT_RC_v1.01_Win_x64.7z")
+                        .haiku("https://www.amspirit.fr/content/files/2024/04/CPC_AMSpiriT_RC_v1.01_Win_x64.7z")
+                        .build()
+                })
             },
             Self::V2_03b => {
                 static URLS3: OnceLock<MutiplatformUrls> = OnceLock::new();
-                URLS3.get_or_init(|| MutiplatformUrls::unique_url("https://www.amspirit.fr/content/files/2025/10/CPC_AMSpiriT_v2.03b_Win_x64.7z"))
+                URLS3.get_or_init(|| {
+                    MutiplatformUrls::builder()
+                        .linux("https://www.amspirit.fr/content/files/2025/10/CPC_AMSpiriT_v2.03b_Win_x64.7z")
+                        .windows("https://www.amspirit.fr/content/files/2025/10/CPC_AMSpiriT_v2.03b_Win_x64.7z")
+                        .haiku("https://www.amspirit.fr/content/files/2025/10/CPC_AMSpiriT_v2.03b_Win_x64.7z")
+                        .build()
+                })
             },
             Self::V2_04b => {
                 static URLS4: OnceLock<MutiplatformUrls> = OnceLock::new();
                 URLS4.get_or_init(|| {
-                    MutiplatformUrls::unique_url(
-                        "https://amspirit.fr/content/files/2026/09/CPC_AMSpiriT_v2.04b_Win_x64.zip"
-                    )
+                    MutiplatformUrls::builder()
+                        .linux("https://amspirit.fr/content/files/2026/09/CPC_AMSpiriT_v2.04b_Win_x64.zip")
+                        .windows("https://amspirit.fr/content/files/2026/09/CPC_AMSpiriT_v2.04b_Win_x64.zip")
+                        .haiku("https://amspirit.fr/content/files/2026/09/CPC_AMSpiriT_v2.04b_Win_x64.zip")
+                        .build()
                 })
             }
         }
