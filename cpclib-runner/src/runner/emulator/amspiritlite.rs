@@ -26,14 +26,14 @@ pub const DOWNLOAD_URL_V1_14_MACOS: &str = "https://github.com/AMSpiriT-Emulator
 pub const DOWNLOAD_URL_V1_14_LINUX: &str = "https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.14.3/Amspirit-Lite-SDL-ImGui-1.14.3-x86_64.AppImage";
 
 /// 1.14.3's releases are gone from GitHub: 1.16.0 is published by the author
-/// on amspirit.fr, as zips - the AppImage on Linux, the macOS dmg, and the SDL
-/// build on Windows (the Qt one is not offered there any more).
+/// on amspirit.fr, as zips - the Qt build on Windows and macOS, and a zip
+/// containing the Qt AppImage on Linux.
 pub const DOWNLOAD_URL_V1_16_WINDOWS: &str =
-    "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-SDL-1.16.0-win64.zip";
+    "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-Qt-1.16.0-win64.zip";
 pub const DOWNLOAD_URL_V1_16_MACOS: &str =
-    "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-SDL-1.16.0-mac-arm64.zip";
+    "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-Qt-1.16.0-mac-arm64.zip";
 pub const DOWNLOAD_URL_V1_16_LINUX: &str =
-    "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-SDL-ImGui-1.16.0-x86_64-appimage.zip";
+    "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-Qt-1.16.0-x86_64-appimage.zip";
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AmspiritLiteVersion {
@@ -86,7 +86,7 @@ impl AmspiritLiteVersion {
         {
             return match self {
                 Self::V1_14_3 => "Amspirit-Lite-Qt.exe",
-                Self::V1_16_0 => "amspirit-lite-sdl.exe"
+                Self::V1_16_0 => "Amspirit-Lite-Qt.exe"
             };
         }
 
@@ -94,7 +94,7 @@ impl AmspiritLiteVersion {
         {
             match self {
                 Self::V1_14_3 => "Amspirit-Lite-SDL-ImGui-1.14.3-x86_64.AppImage",
-                Self::V1_16_0 => "Amspirit-Lite-SDL-ImGui-1.16.0-x86_64.AppImage"
+                Self::V1_16_0 => "Amspirit-Lite-Qt-1.16.0-x86_64.AppImage"
             }
         }
 
@@ -102,7 +102,7 @@ impl AmspiritLiteVersion {
         {
             return match self {
                 Self::V1_14_3 => "Amspirit-Lite.app/Contents/MacOS/Amspirit-Lite",
-                Self::V1_16_0 => "amspirit-lite-sdl.app/Contents/MacOS/amspirit-lite-sdl"
+                Self::V1_16_0 => "amspirit-lite-qt.app/Contents/MacOS/amspirit-lite-qt"
             };
         }
     }
@@ -124,7 +124,7 @@ impl AmspiritLiteVersion {
         }
 
         // A `.dmg` is mounted rather than extracted, which the post-install
-        // step below does (1.16.0 puts it in a zip, which holds the dmg).
+        // step below does (1.14.3), or unzipped there (1.16.0), then unpacked.
         #[cfg(target_os = "macos")]
         {
             return match self {
@@ -153,17 +153,12 @@ impl AmspiritLiteVersion {
         };
 
         // The dmg is a download, not the executable: it is saved next to the
-        // app bundle (1.14.3), or unzipped there (1.16.0), then unpacked.
+        // app bundle (1.14.3). For 1.16.0 it's a zip that extracts directly,
+        // so install_dmg returns Ok(()) when no dmg is found.
         #[cfg(target_os = "macos")]
         let builder = {
-            let builder = builder.maybe_download_fname(match self {
-                Self::V1_14_3 => Some("Amspirit-Lite.dmg"),
-                Self::V1_16_0 => None
-            });
             let post_install: Box<PostInstallFn<E>> = Box::new(
-                |desc: &DelegateApplicationDescription<E>, _o: &E| -> Result<(), String> {
-                    install_dmg(desc)
-                }
+                |desc: &DelegateApplicationDescription<E>, _o: &E| install_dmg(desc)
             );
             builder.post_install(post_install)
         };
@@ -173,19 +168,24 @@ impl AmspiritLiteVersion {
 }
 
 /// Unpack the dmg left in the cache folder into the app bundle `exec_fname`
-/// lives in, then drop the dmg.
+/// lives in, then drop the dmg. Returns `Ok(())` when no dmg is present
+/// (e.g. the 1.16.0 macOS release ships as a zip that extracts directly).
 #[cfg(target_os = "macos")]
 fn install_dmg<E: EventObserver>(desc: &DelegateApplicationDescription<E>) -> Result<(), String> {
     let cache_folder = desc.cache_folder();
-    let bundle = desc.exec_fname.split('/').next().unwrap_or_default();
 
-    let dmg = fs_err::read_dir(&cache_folder)
+    let dmg = match fs_err::read_dir(&cache_folder)
         .map_err(|e| format!("Unable to list {cache_folder}: {e}"))?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| path.extension().is_some_and(|ext| ext == "dmg"))
         .and_then(|path| Utf8PathBuf::from_path_buf(path).ok())
-        .ok_or_else(|| format!("No dmg found in {cache_folder}"))?;
+    {
+        Some(dmg) => dmg,
+        None => return Ok(()),
+    };
+
+    let bundle = desc.exec_fname.split('/').next().unwrap_or_default();
 
     super::cadence::install_macos_dmg_release(&cache_folder, &dmg, bundle, None)?;
     fs_err::remove_file(&dmg).map_err(|e| format!("Unable to remove {dmg}: {e}"))
@@ -213,20 +213,16 @@ fn ensure_executable(_path: &Utf8Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// 1.16.0: one zip per platform, on the author's own site.
+    /// 1.16.0: one package per platform, on the author's own site - a Qt
+    /// build on Windows, macOS, and Linux (zip containing AppImage).
     #[test]
     fn the_current_release_is_a_zip_per_platform() {
-        for url in [
-            DOWNLOAD_URL_V1_16_WINDOWS,
-            DOWNLOAD_URL_V1_16_MACOS,
-            DOWNLOAD_URL_V1_16_LINUX
-        ] {
-            assert!(
-                url.starts_with("https://amspirit.fr/content/files/"),
-                "{url}"
-            );
-            assert!(url.contains("1.16.0") && url.ends_with(".zip"), "{url}");
-        }
+        assert!(DOWNLOAD_URL_V1_16_WINDOWS.starts_with("https://amspirit.fr/content/files/"));
+        assert!(DOWNLOAD_URL_V1_16_WINDOWS.ends_with(".zip"));
+        assert!(DOWNLOAD_URL_V1_16_MACOS.starts_with("https://amspirit.fr/content/files/"));
+        assert!(DOWNLOAD_URL_V1_16_MACOS.ends_with(".zip"));
+        assert!(DOWNLOAD_URL_V1_16_LINUX.starts_with("https://amspirit.fr/content/files/"));
+        assert!(DOWNLOAD_URL_V1_16_LINUX.ends_with(".zip"));
         assert_ne!(DOWNLOAD_URL_V1_16_WINDOWS, DOWNLOAD_URL_V1_16_LINUX);
         assert_ne!(DOWNLOAD_URL_V1_16_MACOS, DOWNLOAD_URL_V1_16_LINUX);
     }
@@ -270,7 +266,7 @@ mod tests {
         let executable = version.target_exec_fname();
 
         #[cfg(target_os = "linux")]
-        assert_eq!(executable, "Amspirit-Lite-SDL-ImGui-1.16.0-x86_64.AppImage");
+        assert_eq!(executable, "Amspirit-Lite-Qt-1.16.0-x86_64.AppImage");
         #[cfg(target_os = "windows")]
         assert!(executable.ends_with(".exe"), "{executable}");
         #[cfg(target_os = "macos")]
