@@ -35,10 +35,18 @@ pub const DOWNLOAD_URL_V1_16_MACOS: &str =
 pub const DOWNLOAD_URL_V1_16_LINUX: &str =
     "https://amspirit.fr/content/files/2026/09/Amspirit-Lite-Qt-1.16.0-x86_64-appimage.zip";
 
+pub const DOWNLOAD_URL_V1_18_WINDOWS: &str =
+    "https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.18.3/Amspirit-Lite-Qt-1.18.3-win64.zip";
+pub const DOWNLOAD_URL_V1_18_MACOS: &str =
+    "https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.18.3/Amspirit-Lite-Qt-1.18.3-mac-arm64.dmg";
+pub const DOWNLOAD_URL_V1_18_LINUX: &str =
+    "https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.18.3/Amspirit-Lite-Qt-1.18.3-x86_64.AppImage";
+
 #[derive(Default, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AmspiritLiteVersion {
-    #[default]
     V1_16_0,
+    #[default]
+    V1_18_3,
     V1_14_3
 }
 
@@ -50,7 +58,8 @@ impl AmspiritLiteVersion {
     fn target_folder(&self) -> &'static str {
         match self {
             Self::V1_14_3 => "amspirit_lite_1.14.3",
-            Self::V1_16_0 => "amspirit_lite_1.16.0"
+            Self::V1_16_0 => "amspirit_lite_1.16.0",
+            Self::V1_18_3 => "amspirit_lite_1.18.3"
         }
     }
 
@@ -58,7 +67,8 @@ impl AmspiritLiteVersion {
     fn target_url_generator(&self) -> UrlGenerator {
         match self {
             Self::V1_14_3 => DOWNLOAD_URL_V1_14_WINDOWS,
-            Self::V1_16_0 => DOWNLOAD_URL_V1_16_WINDOWS
+            Self::V1_16_0 => DOWNLOAD_URL_V1_16_WINDOWS,
+            Self::V1_18_3 => DOWNLOAD_URL_V1_18_WINDOWS
         }
         .into()
     }
@@ -67,7 +77,8 @@ impl AmspiritLiteVersion {
     fn target_url_generator(&self) -> UrlGenerator {
         match self {
             Self::V1_14_3 => DOWNLOAD_URL_V1_14_LINUX,
-            Self::V1_16_0 => DOWNLOAD_URL_V1_16_LINUX
+            Self::V1_16_0 => DOWNLOAD_URL_V1_16_LINUX,
+            Self::V1_18_3 => DOWNLOAD_URL_V1_18_LINUX
         }
         .into()
     }
@@ -76,7 +87,8 @@ impl AmspiritLiteVersion {
     fn target_url_generator(&self) -> UrlGenerator {
         match self {
             Self::V1_14_3 => DOWNLOAD_URL_V1_14_MACOS,
-            Self::V1_16_0 => DOWNLOAD_URL_V1_16_MACOS
+            Self::V1_16_0 => DOWNLOAD_URL_V1_16_MACOS,
+            Self::V1_18_3 => DOWNLOAD_URL_V1_18_MACOS
         }
         .into()
     }
@@ -86,7 +98,8 @@ impl AmspiritLiteVersion {
         {
             return match self {
                 Self::V1_14_3 => "Amspirit-Lite-Qt.exe",
-                Self::V1_16_0 => "Amspirit-Lite-Qt.exe"
+                Self::V1_16_0 => "Amspirit-Lite-Qt.exe",
+                Self::V1_18_3 => "amspirit-lite-qt.exe"
             };
         }
 
@@ -94,7 +107,8 @@ impl AmspiritLiteVersion {
         {
             match self {
                 Self::V1_14_3 => "Amspirit-Lite-SDL-ImGui-1.14.3-x86_64.AppImage",
-                Self::V1_16_0 => "Amspirit-Lite-Qt-1.16.0-x86_64.AppImage"
+                Self::V1_16_0 => "Amspirit-Lite-Qt-1.16.0-x86_64.AppImage",
+                Self::V1_18_3 => "Amspirit-Lite-Qt-1.18.3-x86_64.AppImage"
             }
         }
 
@@ -102,7 +116,8 @@ impl AmspiritLiteVersion {
         {
             return match self {
                 Self::V1_14_3 => "Amspirit-Lite.app/Contents/MacOS/Amspirit-Lite",
-                Self::V1_16_0 => "amspirit-lite-qt.app/Contents/MacOS/amspirit-lite-qt"
+                Self::V1_16_0 => "amspirit-lite-qt.app/Contents/MacOS/amspirit-lite-qt",
+                Self::V1_18_3 => "amspirit-lite-qt.app/Contents/MacOS/amspirit-lite-qt"
             };
         }
     }
@@ -119,7 +134,8 @@ impl AmspiritLiteVersion {
         {
             match self {
                 Self::V1_14_3 => ArchiveFormat::Raw,
-                Self::V1_16_0 => ArchiveFormat::Zip
+                Self::V1_16_0 => ArchiveFormat::Zip,
+                Self::V1_18_3 => ArchiveFormat::Raw
             }
         }
 
@@ -129,7 +145,8 @@ impl AmspiritLiteVersion {
         {
             return match self {
                 Self::V1_14_3 => ArchiveFormat::Raw,
-                Self::V1_16_0 => ArchiveFormat::Zip
+                Self::V1_16_0 => ArchiveFormat::Zip,
+                Self::V1_18_3 => ArchiveFormat::Raw
             };
         }
     }
@@ -152,15 +169,23 @@ impl AmspiritLiteVersion {
             builder.post_install(post_install)
         };
 
-        // The dmg is a download, not the executable: it is saved next to the
-        // app bundle (1.14.3). For 1.16.0 it's a zip that extracts directly,
-        // so install_dmg returns Ok(()) when no dmg is found.
+        // The dmg/disk image is mounted rather than extracted, which the post-install
+        // step below does. The download_fname ensures the DMG is saved with a proper
+        // filename in the cache folder (rather than trying to save inside the not-yet-
+        // existing app bundle via exec_fname). Only used on Raw-format (DMG) builds;
+        // Zip-format builds ignore it.
         #[cfg(target_os = "macos")]
         let builder = {
             let post_install: Box<PostInstallFn<E>> = Box::new(
-                |desc: &DelegateApplicationDescription<E>, _o: &E| install_dmg(desc)
+                |desc: &DelegateApplicationDescription<E>, _o: &E| -> Result<(), String> {
+                    install_dmg(desc)
+                }
             );
-            builder.post_install(post_install)
+            match self {
+                Self::V1_14_3 => builder.download_fname("Amspirit-Lite-1.14.3-mac-arm64.dmg").post_install(post_install),
+                Self::V1_16_0 => builder.download_fname("Amspirit-Lite-Qt-1.16.0-mac-arm64.zip").post_install(post_install),
+                Self::V1_18_3 => builder.download_fname("Amspirit-Lite-Qt-1.18.3-mac-arm64.dmg").post_install(post_install),
+            }
         };
 
         builder.build()
@@ -227,6 +252,20 @@ mod tests {
         assert_ne!(DOWNLOAD_URL_V1_16_MACOS, DOWNLOAD_URL_V1_16_LINUX);
     }
 
+    /// 1.18.3: Qt builds from GitHub releases - Windows zip, macOS dmg,
+    /// Linux AppImage.
+    #[test]
+    fn the_current_release_is_a_qt_package_per_platform() {
+        assert!(DOWNLOAD_URL_V1_18_WINDOWS.starts_with("https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.18.3/"));
+        assert!(DOWNLOAD_URL_V1_18_WINDOWS.ends_with(".zip"));
+        assert!(DOWNLOAD_URL_V1_18_MACOS.starts_with("https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.18.3/"));
+        assert!(DOWNLOAD_URL_V1_18_MACOS.ends_with(".dmg"));
+        assert!(DOWNLOAD_URL_V1_18_LINUX.starts_with("https://github.com/AMSpiriT-Emulator/amspirit-releases/releases/download/Lite-1.18.3/"));
+        assert!(DOWNLOAD_URL_V1_18_LINUX.ends_with(".AppImage"));
+        assert_ne!(DOWNLOAD_URL_V1_18_WINDOWS, DOWNLOAD_URL_V1_18_LINUX);
+        assert_ne!(DOWNLOAD_URL_V1_18_MACOS, DOWNLOAD_URL_V1_18_LINUX);
+    }
+
     /// Three platforms, three unrelated packages.
     ///
     /// Upstream shipped a Qt build for Windows and macOS and an SDL/ImGui
@@ -266,11 +305,19 @@ mod tests {
         let executable = version.target_exec_fname();
 
         #[cfg(target_os = "linux")]
-        assert_eq!(executable, "Amspirit-Lite-Qt-1.16.0-x86_64.AppImage");
+        assert_eq!(executable, "Amspirit-Lite-Qt-1.18.3-x86_64.AppImage");
         #[cfg(target_os = "windows")]
         assert!(executable.ends_with(".exe"), "{executable}");
         #[cfg(target_os = "macos")]
         assert!(executable.contains("Contents/MacOS"), "{executable}");
+
+        let v1_16 = AmspiritLiteVersion::V1_16_0.target_exec_fname();
+        #[cfg(target_os = "linux")]
+        assert_eq!(v1_16, "Amspirit-Lite-Qt-1.16.0-x86_64.AppImage");
+        #[cfg(target_os = "windows")]
+        assert!(v1_16.ends_with(".exe"), "{v1_16}");
+        #[cfg(target_os = "macos")]
+        assert!(v1_16.contains("Contents/MacOS"), "{v1_16}");
     }
 
     /// It is its own emulator, cached separately from AMSpiriT proper.
@@ -279,12 +326,16 @@ mod tests {
         let folder = AmspiritLiteVersion::default().target_folder();
         assert!(folder.contains("lite"), "{folder}");
         assert!(
-            folder.contains("1.16.0"),
+            folder.contains("1.18.3"),
             "and per release, so two versions never share one: {folder}"
         );
         assert_ne!(
             AmspiritLiteVersion::V1_14_3.target_folder(),
-            AmspiritLiteVersion::V1_16_0.target_folder()
+            AmspiritLiteVersion::V1_18_3.target_folder()
+        );
+        assert_ne!(
+            AmspiritLiteVersion::V1_16_0.target_folder(),
+            AmspiritLiteVersion::V1_18_3.target_folder()
         );
     }
 
