@@ -23,6 +23,7 @@ def render_screen(
     palette_override: list[int | None] | None = None,
     lines_per_char_row: int = 8,
     encoding: str = "screen",
+    ink_changes: list[tuple[int, int, int, int]] | None = None,
 ) -> RenderedScreen: ...
 
 def convert(

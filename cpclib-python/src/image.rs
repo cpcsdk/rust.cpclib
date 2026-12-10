@@ -14,7 +14,7 @@
 use base64::Engine;
 use cpclib_dap::inspect::{
     DEFAULT_SCREEN_HEIGHT, DEFAULT_SCREEN_WIDTH, ScreenEncoding, crtc_screen_start_address,
-    render_screen_view
+    render_screen_view, screen_view_matrix
 };
 use cpclib_image::ink::Ink;
 use cpclib_image::palette::Palette;
@@ -41,11 +41,16 @@ fn screen_address(r12: u8, r13: u8) -> usize {
 ///   for a pen left alone;
 /// - `lines_per_char_row`: the CRTC's `R9 + 1` (8);
 /// - `encoding`: `screen` (CRTC-accurate, the default) or `cpc` (the bytes as
-///   they come, wrapping at 64 KB).
+///   they come, wrapping at 64 KB);
+/// - `ink_changes`: raster effects - a list of `(line, byte, pen, ink)`: from the
+///   byte column `byte` of the scanline `line` on (and on the following lines, until
+///   another change), `pen` shows the firmware ink `ink`. What a split raster
+///   (`OUT (C),r` timed against the beam) does, at the resolution of a byte.
 ///
 /// Returns `{"png": bytes, "width", "height", "mode", "address", "palette", ...}`.
 #[pyfunction]
-#[pyo3(signature = (memory, *, address=0xC000, mode=1, width=None, height=None, palette=None, palette_override=None, lines_per_char_row=8, encoding="screen"))]
+#[pyo3(signature = (memory, *, address=0xC000, mode=1, width=None, height=None, palette=None, palette_override=None, lines_per_char_row=8, encoding="screen", ink_changes=None))]
+#[allow(clippy::too_many_arguments)]
 fn render_screen<'py>(
     py: Python<'py>,
     memory: &[u8],
@@ -56,7 +61,8 @@ fn render_screen<'py>(
     palette: Option<Vec<u8>>,
     palette_override: Option<Vec<Option<u8>>>,
     lines_per_char_row: usize,
-    encoding: &str
+    encoding: &str,
+    ink_changes: Option<Vec<(usize, usize, u8, u8)>>
 ) -> PyResult<Bound<'py, PyDict>> {
     let encoding = match encoding.to_ascii_lowercase().as_str() {
         "screen" => ScreenEncoding::Screen,
@@ -87,6 +93,74 @@ fn render_screen<'py>(
     memory.resize(FULL_MEMORY_SIZE, 0);
     memory.truncate(FULL_MEMORY_SIZE);
 
+    let mut ink_changes = ink_changes.unwrap_or_default();
+    for &(line, byte, pen, ink) in &ink_changes {
+        if pen > 15 || ink > 31 {
+            return Err(PyValueError::new_err(format!(
+                "ink change ({line}, {byte}, {pen}, {ink}): pens go from 0 to 15, firmware inks from 0 to 31"
+            )));
+        }
+    }
+    ink_changes.sort_by_key(|&(line, byte, ..)| (line, byte));
+    let raster_png = if ink_changes.is_empty() {
+        None
+    }
+    else {
+        let screen_width = width.unwrap_or(DEFAULT_SCREEN_WIDTH);
+        let screen_height = height.unwrap_or(DEFAULT_SCREEN_HEIGHT);
+        // the pens of the picture: rendered with a palette where the pen `n` has the ink `n`
+        let mut pens_palette = Palette::<Ink>::default();
+        for pen in 0..16u8 {
+            pens_palette.set(pen, Ink::from(pen));
+        }
+        let mut matrix = py
+            .detach(|| {
+                screen_view_matrix(
+                    address,
+                    screen_width,
+                    screen_height,
+                    mode,
+                    &pens_palette,
+                    &memory,
+                    lines_per_char_row,
+                    &[],
+                    encoding
+                )
+            })
+            .map_err(PyValueError::new_err)?;
+        // the inks the beam meets: the palette, then each change where it happens
+        let mut current: Vec<Ink> = (0..16u8)
+            .map(|pen| {
+                overrides
+                    .get(pen as usize)
+                    .copied()
+                    .flatten()
+                    .unwrap_or_else(|| *ink_palette.get(&pen.into()))
+            })
+            .collect();
+        // the matrix has 8 dots a byte in every mode, and each scanline twice
+        let (dots, rows) = (matrix.width() as usize, matrix.height() as usize);
+        let mut next = 0;
+        for line in 0..rows / 2 {
+            for byte in 0..dots / 8 {
+                while next < ink_changes.len() && (ink_changes[next].0, ink_changes[next].1) <= (line, byte) {
+                    let (_, _, pen, ink) = ink_changes[next];
+                    current[pen as usize] = Ink::from(ink);
+                    next += 1;
+                }
+                for y in [2 * line, 2 * line + 1] {
+                    for x in 8 * byte..8 * byte + 8 {
+                        let pen = matrix.get_color(x, y).number() as usize;
+                        matrix.set_color(x, y, current[pen.min(15)]);
+                    }
+                }
+            }
+        }
+        Some(matrix.as_png_bytes().map_err(|problem| {
+            PyValueError::new_err(format!("could not encode the screen as an image: {problem}"))
+        })?)
+    };
+
     let value = py
         .detach(|| {
             render_screen_view(
@@ -104,10 +178,15 @@ fn render_screen<'py>(
         .map_err(PyValueError::new_err)?;
 
     let rendered = PyDict::new(py);
-    let png = value["png"]
-        .as_str()
-        .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
-        .ok_or_else(|| PyValueError::new_err("the renderer returned no PNG"))?;
+    let png = match raster_png {
+        Some(png) => png,
+        None => {
+            value["png"]
+                .as_str()
+                .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+                .ok_or_else(|| PyValueError::new_err("the renderer returned no PNG"))?
+        },
+    };
     rendered.set_item("png", PyBytes::new(py, &png))?;
     for key in ["address", "width", "height", "mode", "encoding"] {
         if let Some(v) = value.get(key) {
