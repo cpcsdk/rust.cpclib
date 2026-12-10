@@ -22,6 +22,7 @@ use crate::event::{
 use crate::runners::asm::AsmFacadeRunner;
 use crate::runners::assembler::{BasmRunner, OrgamsRunner};
 use crate::runners::bndbuild::BndBuildRunner;
+use crate::runners::devcart::DevCartRunner;
 use crate::runners::disc::DiscManagerRunner;
 use crate::runners::fs::cp::CpRunner;
 use crate::runners::fs::rm::RmRunner;
@@ -33,7 +34,7 @@ use crate::task::{
     is_disc_cmd, is_echo_cmd, is_emuctrl_cmd, is_extern_cmd, is_hideur_cmd, is_img2cpc_cmd,
     is_koncepcja_cmd, is_orgams_cmd, is_retrovm_cmd, is_rm_cmd, is_tuxape_cmd, is_two_cdt_cmd,
     is_winape_cmd,
-    is_xfer_cmd
+    is_xfer_cmd, is_devcart_cmd
 };
 use crate::{
     ALL_APPLICATIONS, BndBuilder, BndBuilderError, EXPECTED_FILENAMES, execute, init_project
@@ -730,6 +731,9 @@ Examples:
         }
         else if is_xfer_cmd(runner) {
             XferRunner::<()>::render_help()
+        }
+        else if is_devcart_cmd(runner) {
+            DevCartRunner::<()>::render_help()
         }
         else if is_two_cdt_cmd(runner) {
             r"2CDT will transfer files into a .CDT/.TZX tape image, in Amstrad CPC/CPC+

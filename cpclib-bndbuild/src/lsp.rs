@@ -485,6 +485,12 @@ pub const TASK_TYPES: &[TaskType] = &[
         example: "xfer 192.168.1.27 -y zic.sna"
     },
     TaskType {
+        names: DEVCART_CMDS,
+        description: "Drive a DevCart, real or emulated by bemu: snapshots, ROMs, reset",
+        synopsis: "devcart [--host HOST] <info|sna|reset|rom|rom-off|console>",
+        example: "devcart sna demo.sna"
+    },
+    TaskType {
         names: CPR_CMDS,
         description: "Create or modify CPR cartridge files",
         synopsis: "cpr [OPTIONS] --cpr1 <INPUT>",
