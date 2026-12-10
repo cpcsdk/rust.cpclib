@@ -201,6 +201,10 @@ compressed = binary_transform(data, "LZ48")
   between two labels (`stop_label` excluded). The assembled bytes are disassembled and the duration of each
   instruction is summed. As for every duration estimation, the result may be wrong for instructions having several
   durations (conditional jumps...). Equivalent of rasm's `countnops`.
+- **`countnops_max(start_label, stop_label)`** - Same thing, each instruction taking its longest duration
+  (a conditional `JR`, `RET`, `CALL` or a `DJNZ` is counted as taken): an upper bound for any path executing each
+  instruction of the range at most once. Loops are the caller's business
+  (`countnops_max(loop, loop_end) * iterations`); `LDIR`-like instructions count for one byte.
 
 Example:
 

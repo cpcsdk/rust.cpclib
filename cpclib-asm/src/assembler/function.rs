@@ -57,6 +57,46 @@ fn countnops(
     Ok(ExprResult::from(duration as i32))
 }
 
+/// Like `countnops`, but every instruction having several durations takes its longest one:
+/// a conditional `JR`, `RET`, `CALL` or a `DJNZ` is counted as taken. The result is then an
+/// upper bound of the duration of any path that executes each instruction of the range at most
+/// once (code without loop); `LDIR`-like repeated instructions are counted for one byte (their
+/// last iteration).
+fn countnops_max(
+    start: &ExprResult,
+    stop: &ExprResult,
+    env: &Env
+) -> Result<ExprResult, Box<AssemblerError>> {
+    use cpclib_tokens::{DataAccessElem, Mnemonic};
+
+    use crate::implementation::tokens::TokenExt;
+
+    let start = start.int_value()?;
+    let stop = stop.int_value()?;
+    if !(0..=0xFFFF).contains(&start) || !(0..=0xFFFF).contains(&stop) || stop < start {
+        return Err(Box::new(AssemblerError::AssemblingError {
+            msg: format!("countnops_max: invalid range 0x{start:X}..0x{stop:X}")
+        }));
+    }
+
+    let bytes = env.get_memory(start as u16, (stop - start) as u16);
+    let mut duration = 0;
+    for token in crate::disass::disassemble(&bytes).listing().iter() {
+        duration += token.estimated_duration()?;
+        if let Token::OpCode(mnemonic, arg1, ..) = token {
+            let conditional = arg1.as_ref().is_some_and(|arg| arg.is_flag_test());
+            // what a taken branch adds to the duration `estimated_duration` reports
+            duration += match mnemonic {
+                Mnemonic::Jr if conditional => 1,
+                Mnemonic::Ret | Mnemonic::Call if conditional => 2,
+                Mnemonic::Djnz => 1,
+                _ => 0
+            };
+        }
+    }
+    Ok(ExprResult::from(duration as i32))
+}
+
 /// Returns the expression of the RETURN directive
 pub trait ReturnExpr {
     type Expr: ExprEvaluationExt;
@@ -307,6 +347,7 @@ static HARD_CODED_FUNCTIONS: LazyLock<HashMap<&'static str, Function>> = LazyLoc
         "load_utf8": Function::HardCoded(HardCodedFunction::LoadUtf8),
 
         "countnops": Function::HardCoded(HardCodedFunction::CountNops),
+        "countnops_max": Function::HardCoded(HardCodedFunction::CountNopsMax),
         "sizeof": Function::HardCoded(HardCodedFunction::SizeOf),
         "section_start": Function::HardCoded(HardCodedFunction::SectionStart),
         "section_stop": Function::HardCoded(HardCodedFunction::SectionStop),
@@ -404,6 +445,7 @@ pub enum HardCodedFunction {
     MatrixHeight,
 
     CountNops,
+    CountNopsMax,
     SizeOf,
     SectionStart,
     SectionStop,
@@ -628,6 +670,7 @@ impl HardCodedFunction {
             HardCodedFunction::SectionLength => ExpectedNbArgs::Fixed(1),
             HardCodedFunction::SectionMmr => ExpectedNbArgs::Fixed(1),
             HardCodedFunction::CountNops => ExpectedNbArgs::Fixed(2),
+            HardCodedFunction::CountNopsMax => ExpectedNbArgs::Fixed(2),
             HardCodedFunction::SizeOf => ExpectedNbArgs::Fixed(1),
             HardCodedFunction::SectionStart => ExpectedNbArgs::Fixed(1),
             HardCodedFunction::SectionStop => ExpectedNbArgs::Fixed(1),
@@ -978,6 +1021,9 @@ impl HardCodedFunction {
             // a structure name evaluates to its size in bytes: this is only a more explicit way to write it
             HardCodedFunction::SizeOf => Ok(ExprResult::from(params[0].as_ref().int_value()?)),
             HardCodedFunction::CountNops => countnops(params[0].as_ref(), params[1].as_ref(), env),
+            HardCodedFunction::CountNopsMax => {
+                countnops_max(params[0].as_ref(), params[1].as_ref(), env)
+            },
             HardCodedFunction::SectionStart => section_start(params[0].as_ref().string()?, env),
             HardCodedFunction::SectionStop => section_stop(params[0].as_ref().string()?, env),
             HardCodedFunction::SectionLength => section_length(params[0].as_ref().string()?, env),
