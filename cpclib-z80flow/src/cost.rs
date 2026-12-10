@@ -228,13 +228,16 @@ pub fn opcode_duration<D: DataAccessElem>(
             }
         },
 
+        // The parser drops the explicit `A,` of the 8-bit form: `adc a, d`
+        // and `adc d` both arrive with `arg1 == None`, the operand in `arg2`.
         &Mnemonic::Adc => {
             match arg1 {
-                Some(OperandKind::Reg8(_)) => {
+                None | Some(OperandKind::Reg8(_)) => {
                     match arg2 {
                         Some(OperandKind::Reg8(_)) => 1,
                         Some(OperandKind::Indexed) => 5,
-                        _ => 2
+                        Some(_) => 2,
+                        None => return None
                     }
                 },
                 Some(OperandKind::Reg16(Register16::Hl)) => 4,
@@ -365,6 +368,7 @@ pub fn opcode_duration<D: DataAccessElem>(
                 Some(OperandKind::Reg8(_dst)) => {
                     match arg2 {
                         Some(OperandKind::Reg8(_)) => 1,
+                        Some(OperandKind::IndexReg8) => 2, // DD/FD + opcode (LD A,IXL ...)
                         Some(OperandKind::MemReg16(Register16::Hl)) => 2,
                         Some(OperandKind::MemReg16(Register16::Bc)) => 2,
                         Some(OperandKind::MemReg16(Register16::De)) => 2,

@@ -133,6 +133,30 @@ def test_render_screen_makes_a_png():
         image.render_screen(bytes(16), palette=[99])
 
 
+def test_render_screen_with_raster_ink_changes():
+    import io
+    PIL = pytest.importorskip("PIL.Image")
+    memory = bytearray(0x10000)
+    for line in range(2):                       # mode 1, pen 3 everywhere on the 2 first lines
+        for byte in range(80):
+            memory[0xC000 + line * 0x800 + byte] = 0xFF
+    palette = [0, 1, 26, 6]                     # pen 3: bright red
+    plain = image.render_screen(bytes(memory), mode=1, palette=palette, height=2)
+    split = image.render_screen(bytes(memory), mode=1, palette=palette, height=2,
+                                ink_changes=[(0, 40, 3, 18), (1, 0, 3, 24), (1, 79, 0, 2)])
+    plain = PIL.open(io.BytesIO(plain["png"])).convert("RGB")
+    split = PIL.open(io.BytesIO(split["png"])).convert("RGB")
+    assert plain.size == split.size == (640, 4)
+    red = plain.getpixel((0, 0))
+    assert split.getpixel((0, 0)) == split.getpixel((319, 1)) == red       # before the change
+    green = split.getpixel((320, 0))
+    assert green != red and split.getpixel((639, 1)) == green              # to the end of the line
+    yellow = split.getpixel((0, 2))                                        # the next scanline
+    assert yellow not in (red, green) and split.getpixel((639, 3)) == yellow
+    with pytest.raises(ValueError, match="ink change"):
+        image.render_screen(bytes(memory), ink_changes=[(0, 0, 16, 1)])
+
+
 def test_screen_address_from_crtc_registers():
     assert image.screen_address(0x30, 0x00) == 0xC000
 

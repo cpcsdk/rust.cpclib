@@ -40,7 +40,7 @@ Modules
 | `disc` | `.dsk` images: `Disc` - `create`, `catalog`, `add_binary`/`add_basic`/`add_ascii`/`add_file`, `extract`, `file_info`, `erase`, `rename`, sectors; `add_amsdos_header`/`read_amsdos_header`. |
 | `emu` | `Emulator`: boot a snapshot or disc in a real emulator, read and write memory, type, take screenshots. |
 | `fmt` | The basm source formatter: `format_source`, `format_range`, `default_options`. |
-| `image` | `convert`: a picture to an OCP screen, snapshot, disc, sprite or tile (the `img2cpc` tool); `render_screen`: screen memory to PNG. |
+| `image` | `convert`: a picture to an OCP screen, snapshot, disc, sprite or tile (the `img2cpc` tool); `render_screen`: screen memory to PNG, with raster ink changes (`ink_changes`). |
 | `music` | Songs to standalone players with any of the players (AKG, AKM, AKY, CHIPNSFX, FAP, AYT, MinYMiser), measured: `build`, `compare`, `build_dsk`, `play`. |
 | `orgams` | `to_utf8`: an Orgams binary source as text. |
 | `sna` | Snapshots: `Snapshot` - `load`, flags, memory, `save`. |
