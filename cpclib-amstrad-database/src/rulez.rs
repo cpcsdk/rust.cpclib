@@ -6,14 +6,15 @@
 //! first version of this client: not confirmed since).
 //!
 //! When `DSKapi.php` does not answer (an error, or nothing at all) the search goes to the pages the
-//! RulezCharge ROM uses on the M4: the emulator runs the ROM against a stand-in server
+//! RulezCharge ROM uses on the M4, on `m4.cpcrulez.fr` since RulezCharge 0.9b3m4 (0.9b2 asked
+//! `cpcrulez.fr/m4/`, a 404 since): the emulator runs the ROM against a stand-in server
 //! (`tests/rulezcharge.rs`) and asserts the requests it makes, which are these:
 //!
-//! * search: `GET /m4/?w=aa&s=<text>` answers `*NN*` then records of 234 bytes (the first is blank):
+//! * search: `GET /index.php?w=aa&s=<text>` answers `*NN*` then records of 234 bytes (the first is blank):
 //!   the id, a space, the name in 64 characters, the description (`category > details`), padded
 //!   with backquotes or spaces. A blank record ends the list;
-//! * details: `GET /m4/?i=<id>` answers 182 bytes: a code (9 characters), the date (10), the notes;
-//! * download: `GET /m4/?d=001<id>`, the file name is in `Content-Disposition`.
+//! * details: `GET /index.php?i=<id>` answers 182 bytes: a code (9 characters), the date (10), the notes;
+//! * download: `GET /index.php?d=001<id>`, the file name is in `Content-Disposition`.
 //!
 //! The site asks a browser check (Cloudflare) of the clients it does not know: it is told as an
 //! error that starts with `challenge:`, nothing is done to cross it.
@@ -25,6 +26,8 @@ use crate::catalogue::{Catalogue, Entry, Link, Page, Query, Resolved, Sheet};
 use crate::net::{encode, Client, Response};
 
 const HOME: &str = "https://cpcrulez.fr";
+/// The pages of RulezCharge (the M4's).
+const M4_PAGES: &str = "https://m4.cpcrulez.fr/index.php";
 const RECORD: usize = 234;
 const NAME: usize = 64;
 const DETAILS: usize = 182;
@@ -123,15 +126,15 @@ pub fn parse_api(text: &str) -> Vec<DskRecord> {
 
 /// The address of a search (the protocol has no paging: every search is one page).
 pub fn search_url(text: &str) -> String {
-    format!("{HOME}/m4/?w=aa&s={}", encode(text.trim()))
+    format!("{M4_PAGES}?w=aa&s={}", encode(text.trim()))
 }
 
 pub fn details_url(id: &str) -> String {
-    format!("{HOME}/m4/?i={}", encode(id))
+    format!("{M4_PAGES}?i={}", encode(id))
 }
 
 pub fn download_url(id: &str) -> String {
-    format!("{HOME}/m4/?d=001{}", encode(id))
+    format!("{M4_PAGES}?d=001{}", encode(id))
 }
 
 /// The id of the entry a download address (`?d=001<id>`) is for.
@@ -422,7 +425,7 @@ mod tests {
             if url.contains("DSKapi.php") {
                 Err("HTTP 500".into())
             } else {
-                assert!(url.contains("/m4/?w=aa&s=test"), "{url}");
+                assert!(url.contains("/index.php?w=aa&s=test"), "{url}");
                 Ok(SEARCH.to_vec())
             }
         };
@@ -430,9 +433,9 @@ mod tests {
         assert!(!page.entries.is_empty());
         assert!(page.entries.iter().all(|e| e.id.starts_with("m4:")));
         let sheet = rulez
-            .sheet_with(&|url| { assert!(url.contains("/m4/?i="), "{url}"); Ok(DETAILS_BIN.to_vec()) }, &page.entries[0].id)
+            .sheet_with(&|url| { assert!(url.contains("/index.php?i="), "{url}"); Ok(DETAILS_BIN.to_vec()) }, &page.entries[0].id)
             .unwrap();
-        assert!(sheet.links[0].url.contains("/m4/?d=001"), "{}", sheet.links[0].url);
+        assert!(sheet.links[0].url.contains("/index.php?d=001"), "{}", sheet.links[0].url);
         // the browser check is not worked around
         let blocked = |_: &str| -> Result<Vec<u8>, String> { Err(challenge("x")) };
         assert!(rulez.search_with(&blocked, &Query { text: "other".into(), ..Query::default() }, 0)
@@ -451,11 +454,11 @@ mod tests {
 
     #[test]
     fn urls_are_the_roms() {
-        assert_eq!(search_url("test"), "https://cpcrulez.fr/m4/?w=aa&s=test");
-        assert_eq!(search_url(" a b&c "), "https://cpcrulez.fr/m4/?w=aa&s=a+b%26c");
-        assert_eq!(details_url("42424"), "https://cpcrulez.fr/m4/?i=42424");
-        assert_eq!(download_url("42424"), "https://cpcrulez.fr/m4/?d=00142424");
-        assert_eq!(id_of_download("https://cpcrulez.fr/m4/?d=00142424").as_deref(), Some("42424"));
+        assert_eq!(search_url("test"), "https://m4.cpcrulez.fr/index.php?w=aa&s=test");
+        assert_eq!(search_url(" a b&c "), "https://m4.cpcrulez.fr/index.php?w=aa&s=a+b%26c");
+        assert_eq!(details_url("42424"), "https://m4.cpcrulez.fr/index.php?i=42424");
+        assert_eq!(download_url("42424"), "https://m4.cpcrulez.fr/index.php?d=00142424");
+        assert_eq!(id_of_download("https://m4.cpcrulez.fr/index.php?d=00142424").as_deref(), Some("42424"));
     }
 
     #[test]
