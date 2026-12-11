@@ -21,7 +21,7 @@ pub const HOST_VARIABLE: &str = "DEVCART";
 
 pub fn build_args_parser() -> Command {
     Command::new("devcart")
-        .about("Drive a DevCart (the real card, or the one emulated by bemu): send snapshots, ROMs, reset the CPC")
+        .about("Drive a DevCart (the real card, or the one emulated by bemu): send snapshots, ROMs, discs, reset the CPC")
         .version(env!("CARGO_PKG_VERSION"))
         .arg(
             Arg::new("HOST")
@@ -55,6 +55,12 @@ pub fn build_args_parser() -> Command {
             )
         )
         .subcommand(
+            Command::new("disc")
+                .about("Put a disc image (DSK, extended DSK or HFE) in the card's drive, drive B of the CPC")
+                .arg(Arg::new("FILE").required(true))
+        )
+        .subcommand(Command::new("eject").about("Take the disc out of the card's drive"))
+        .subcommand(
             Command::new("console").about("Print what the CPC wrote on the card's console port (&FBDF)")
         )
 }
@@ -87,6 +93,8 @@ pub fn process(matches: &clap::ArgMatches, o: &dyn EventObserver) -> Result<(), 
             }
         },
         "console" => Request::Console,
+        "disc" => Request::DiscInsert(read(sub.get_one::<String>("FILE").unwrap())?),
+        "eject" => Request::DiscEject,
         other => unreachable!("{other}")
     };
 

@@ -20,6 +20,8 @@ devcart sna demo.sna                # restore and run a snapshot
 devcart --host 192.168.1.40 sna demo.sna
 devcart rom 6 myrom.rom             # an upper ROM in slot 6
 devcart console                     # what the CPC wrote on port &FBDF
+devcart disc game.dsk               # a disc in drive B (DSK, extended DSK or HFE)
+devcart eject
 ```
 
 In a `bndbuild.yml`:
@@ -30,6 +32,19 @@ In a `bndbuild.yml`:
   dep: demo.sna
   cmd: devcart sna demo.sna
 ```
+
+## Drive B
+
+The card plugs on the CPC's external drive port too, and emulates drive B there: `devcart disc`
+puts an image in it, `devcart eject` takes it out. bemu puts the image in its own drive B.
+
+## CPC Booster+
+
+The card answers at &FF00-&FF27 as a CPC Booster+ does, so the CPC-side transfer tools work
+unchanged. The Booster's serial port goes over the network: the card listens on TCP port 6129, and
+what the CPC sends on the serial port comes out there (and the other way round). A PC tool that
+wants a real serial port can use a virtual one bridged to TCP (`socat pty,link=/tmp/booster
+tcp:CARD:6129` on Linux, com0com plus a TCP bridge on Windows).
 
 ## Card ports
 

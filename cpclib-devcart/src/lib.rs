@@ -35,3 +35,6 @@ pub mod cli;
 
 /// The TCP port the card listens to by default.
 pub const DEFAULT_PORT: u16 = 6128;
+/// The TCP port of the card's CPC Booster+ serial port (its UART, &FF00-&FF27 on the CPC side): the
+/// bytes the CPC sends there come out of this socket, the bytes written to it reach the CPC.
+pub const BOOSTER_PORT: u16 = 6129;

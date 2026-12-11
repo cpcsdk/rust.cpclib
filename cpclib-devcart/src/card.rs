@@ -8,6 +8,10 @@
 //!   &C000-&FFFF;
 //! - the upper ROMs loaded in its slots (0-31), over &C000-&FFFF when the CPC selects them.
 //!
+//! The card also holds the disc of the drive it emulates on the CPC's external drive port (drive
+//! B): the firmware turns it into the drive's signals, an emulator puts it in its drive B
+//! ([`Card::take_disc_change`]).
+//!
 //! The card answers a read in place of the CPC's ROM (ROMDIS) or RAM (RAMDIS), whichever the Gate
 //! Array selected: [`Card::read`] says which.
 
@@ -56,7 +60,28 @@ pub struct Card {
     /// The CRTC's registers as the CPC wrote them (the CRTC cannot be read back).
     crtc: [u8; 18],
     crtc_selected: u8,
-    console: Vec<u8>
+    console: Vec<u8>,
+    /// The disc in the card's drive.
+    disc: Option<Vec<u8>>,
+    /// The disc was put in or taken out since [`Card::take_disc_change`].
+    disc_changed: bool
+}
+
+/// What a disc image is, from its first bytes: `None` when the card does not know it.
+pub fn disc_format(image: &[u8]) -> Option<&'static str> {
+    let head = image.get(..8)?;
+    if head.eq_ignore_ascii_case(b"MV - CPC") {
+        Some("DSK")
+    }
+    else if head.eq_ignore_ascii_case(b"EXTENDED") {
+        Some("extended DSK")
+    }
+    else if head == b"HXCPICFE" || head == b"HXCHFEV3" {
+        Some("HFE")
+    }
+    else {
+        None
+    }
 }
 
 impl Card {
@@ -187,8 +212,9 @@ impl Card {
         match request {
             Request::Hello => {
                 Response::ok_text(format!(
-                    "DevCart protocol {PROTOCOL_VERSION}, {} ROM slots used",
-                    self.roms.iter().filter(|rom| rom.is_some()).count()
+                    "DevCart protocol {PROTOCOL_VERSION}, {} ROM slots used, drive B {}",
+                    self.roms.iter().filter(|rom| rom.is_some()).count(),
+                    if self.disc.is_some() { "full" } else { "empty" }
                 ))
             },
             Request::PutSna(bytes) => {
@@ -233,7 +259,44 @@ impl Card {
                     None => Response::error(format!("no ROM slot {slot} (0-31)"))
                 }
             },
-            Request::Console => Response::Ok(core::mem::take(&mut self.console))
+            Request::Console => Response::Ok(core::mem::take(&mut self.console)),
+            Request::DiscInsert(image) => {
+                let Some(format) = disc_format(&image)
+                else {
+                    return Response::error("not a disc image (DSK, extended DSK or HFE)");
+                };
+                let text = format!("{format} of {} KB in drive B", image.len() / 1024);
+                self.disc = Some(image);
+                self.disc_changed = true;
+                Response::ok_text(text)
+            },
+            Request::DiscEject => {
+                if self.disc.take().is_some() {
+                    self.disc_changed = true;
+                    Response::ok_text("drive B empty")
+                }
+                else {
+                    Response::ok_text("drive B was empty")
+                }
+            },
+        }
+    }
+
+    // ---- the drive ----
+
+    /// The disc in the card's drive.
+    pub fn disc(&self) -> Option<&[u8]> {
+        self.disc.as_deref()
+    }
+
+    /// The disc the PC put in the drive since the last call (`Some(None)`: the drive was
+    /// emptied), for an emulator to put in its drive B.
+    pub fn take_disc_change(&mut self) -> Option<Option<Vec<u8>>> {
+        if core::mem::take(&mut self.disc_changed) {
+            Some(self.disc.clone())
+        }
+        else {
+            None
         }
     }
 }
@@ -320,5 +383,31 @@ mod test {
         assert_eq!(card.handle(Request::Console), Response::Ok(b"OK".to_vec()));
         assert_eq!(card.handle(Request::Console), Response::Ok(vec![]));
         assert_eq!(card.io_read(PORT_ID), Some(b'D'));
+    }
+
+    #[test]
+    fn discs_go_in_drive_b() {
+        let mut card = Card::new();
+        assert_eq!(card.take_disc_change(), None);
+        assert!(matches!(
+            card.handle(Request::DiscInsert(vec![0; 256])),
+            Response::Error(_)
+        ));
+        assert_eq!(card.take_disc_change(), None, "refused");
+
+        let mut dsk = b"EXTENDED CPC DSK File\r\nDisk-Info\r\n".to_vec();
+        dsk.resize(256, 0);
+        assert!(matches!(
+            card.handle(Request::DiscInsert(dsk.clone())),
+            Response::Ok(_)
+        ));
+        assert_eq!(card.disc(), Some(&dsk[..]));
+        assert_eq!(card.take_disc_change(), Some(Some(dsk)));
+        assert_eq!(card.take_disc_change(), None, "once");
+
+        card.handle(Request::DiscEject);
+        assert_eq!(card.take_disc_change(), Some(None));
+        card.handle(Request::DiscEject);
+        assert_eq!(card.take_disc_change(), None, "already empty");
     }
 }

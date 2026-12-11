@@ -18,7 +18,7 @@ const TAIL: usize = 4;
 pub const MAX_PAYLOAD: usize = 8 * 1024 * 1024;
 
 /// The version of the protocol, sent in [`Response::Ok`] to [`Request::Hello`].
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 
 mod kind {
     pub const HELLO: u8 = 0x01;
@@ -27,6 +27,8 @@ mod kind {
     pub const ROM_LOAD: u8 = 0x04;
     pub const ROM_OFF: u8 = 0x05;
     pub const CONSOLE: u8 = 0x06;
+    pub const DISC_INSERT: u8 = 0x07;
+    pub const DISC_EJECT: u8 = 0x08;
     pub const OK: u8 = 0x80;
     pub const ERROR: u8 = 0x81;
 }
@@ -44,7 +46,12 @@ pub enum Request {
     /// Empty an upper ROM slot.
     RomOff { slot: u8 },
     /// What the CPC wrote on the card's console port since the last call.
-    Console
+    Console,
+    /// Put this disc image (DSK, extended DSK or HFE) in the drive the card emulates on the
+    /// CPC's external drive port (drive B).
+    DiscInsert(Vec<u8>),
+    /// Take the disc out of that drive.
+    DiscEject
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +148,9 @@ impl Request {
                 frame(kind::ROM_LOAD, &payload)
             },
             Request::RomOff { slot } => frame(kind::ROM_OFF, &[*slot]),
-            Request::Console => frame(kind::CONSOLE, &[])
+            Request::Console => frame(kind::CONSOLE, &[]),
+            Request::DiscInsert(image) => frame(kind::DISC_INSERT, image),
+            Request::DiscEject => frame(kind::DISC_EJECT, &[])
         }
     }
 
@@ -172,6 +181,8 @@ impl Request {
                 Request::RomOff { slot }
             },
             kind::CONSOLE => Request::Console,
+            kind::DISC_INSERT => Request::DiscInsert(payload.to_vec()),
+            kind::DISC_EJECT => Request::DiscEject,
             other => return Err(ProtocolError::UnknownKind(other))
         };
         Ok(Some((request, used)))
@@ -217,7 +228,9 @@ mod test {
                 data: vec![0xC9; 16]
             },
             Request::RomOff { slot: 31 },
-            Request::Console
+            Request::Console,
+            Request::DiscInsert(vec![0xE5; 32]),
+            Request::DiscEject
         ] {
             let bytes = request.encode();
             assert_eq!(

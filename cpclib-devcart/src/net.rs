@@ -179,7 +179,7 @@ mod test {
             std::thread::sleep(Duration::from_millis(1));
         }
         let (hello, error) = worker.join().unwrap();
-        assert!(hello.starts_with("DevCart protocol 1"), "{hello}");
+        assert!(hello.starts_with("DevCart protocol 2"), "{hello}");
         assert!(error.contains("snapshot"), "{error}");
     }
 }
