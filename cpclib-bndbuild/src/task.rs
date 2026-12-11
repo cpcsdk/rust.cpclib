@@ -102,6 +102,7 @@ pub enum InnerTask {
     SongConverter(SongConverter, StandardTaskArguments),
     Tracker(Tracker, StandardTaskArguments),
     Xfer(StandardTaskArguments),
+    DevCart(StandardTaskArguments),
     YmCruncher(YmCruncher, StandardTaskArguments),
     AsmFmt(StandardTaskArguments),
     BasmOpt(StandardTaskArguments),
@@ -288,6 +289,7 @@ pub const IMPDISC_CMDS: &[&str] = &[IMPDISC_CMD, "impdisc"];
 pub const MARTINE_CMDS: &[&str] = &[MARTINE_CMD];
 pub const SNA_CMDS: &[&str] = &["sna", "snpashot"];
 pub const XFER_CMDS: &[&str] = &["xfer", "cpcwifi", "m4"];
+pub const DEVCART_CMDS: &[&str] = &["devcart"];
 
 pub const CPR_CMDS: &[&str] = &["cpr"];
 pub const CSL_CMDS: &[&str] = &["csl"];
@@ -368,6 +370,7 @@ impl Display for InnerTask {
             Self::AsmFmt(s) => (ASMFMT_CMDS[0], s),
             Self::BasmOpt(s) => (BASMOPT_CMDS[0], s),
             Self::Xfer(s) => (XFER_CMDS[0], s),
+            Self::DevCart(s) => (DEVCART_CMDS[0], s),
             Self::Pipe(_) => unreachable!("handled and returned above")
         };
 
@@ -421,7 +424,8 @@ is_some_cmd!(
     vasm,
     vlink,
     winape,
-    xfer
+    xfer,
+    devcart
 );
 
 #[cfg(feature = "fap")]
@@ -679,6 +683,10 @@ impl InnerTask {
 
     pub fn with_xfer(std: StandardTaskArguments) -> Self {
         Self::Xfer(std)
+    }
+
+    pub fn with_devcart(std: StandardTaskArguments) -> Self {
+        Self::DevCart(std)
     }
 
     #[cfg(feature = "vlink")]
@@ -1021,6 +1029,9 @@ impl InnerTask {
         else if is_xfer_cmd(code) {
             Ok(Self::with_xfer(std))
         }
+        else if is_devcart_cmd(code) {
+            Ok(Self::with_devcart(std))
+        }
         else if is_cp_cmd(code) {
             Ok(Self::with_cp(std))
         }
@@ -1119,6 +1130,7 @@ impl InnerTask {
             | InnerTask::Rm(t)
             | InnerTask::Archive(t)
             | InnerTask::Xfer(t)
+            | InnerTask::DevCart(t)
             | InnerTask::Cpr(t)
             | InnerTask::Csl(t)
             | InnerTask::Zik2Cpc(t)
@@ -1177,6 +1189,7 @@ impl InnerTask {
             | InnerTask::AsmFmt(t)
             | InnerTask::BasmOpt(t)
             | InnerTask::Xfer(t)
+            | InnerTask::DevCart(t)
             | InnerTask::Cpr(t)
             | InnerTask::Csl(t)
             | InnerTask::Zik2Cpc(t) => t,
@@ -1256,6 +1269,7 @@ impl InnerTask {
             #[cfg(feature = "vlink")]
             InnerTask::Vlink(_) => false,
             InnerTask::Xfer(_) => true,
+            InnerTask::DevCart(_) => true,
             InnerTask::Cpr(_) => false,
             InnerTask::AsmFmt(_) => false,
             InnerTask::BasmOpt(_) => false,
@@ -1287,6 +1301,7 @@ impl InnerTask {
             InnerTask::Locomotive(_) => TaskKind::Embedded,
             InnerTask::Snapshot(_) => TaskKind::Embedded,
             InnerTask::Xfer(_) => TaskKind::Embedded,
+            InnerTask::DevCart(_) => TaskKind::Embedded,
             #[cfg(feature = "tape")]
             InnerTask::Cdt(CdtManager::Rtzx, _) => TaskKind::Embedded,
             // 2cdt is downloaded (and built), like the other external tools
@@ -1408,6 +1423,7 @@ impl InnerTask {
             Self::BasmOpt(empty_args.clone()),
             Self::Snapshot(empty_args.clone()),
             Self::Xfer(empty_args.clone()),
+            Self::DevCart(empty_args.clone()),
         ]);
         #[cfg(feature = "vlink")]
         tasks.push(Self::Vlink(empty_args.clone()));
