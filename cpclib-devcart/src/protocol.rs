@@ -102,9 +102,12 @@ fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// A frame's kind, its payload, and the bytes it took.
+type Frame<'a> = (u8, &'a [u8], usize);
+
 /// The first frame of `buffer`: its kind, its payload and the bytes it took; `None` while it is
 /// incomplete.
-fn unframe(buffer: &[u8]) -> Result<Option<(u8, &[u8], usize)>, ProtocolError> {
+fn unframe(buffer: &[u8]) -> Result<Option<Frame<'_>>, ProtocolError> {
     if buffer.len() < 2 {
         return Ok(None);
     }

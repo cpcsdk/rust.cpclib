@@ -8,7 +8,7 @@
 
 use std::string::{String, ToString};
 use std::vec::Vec;
-use std::{format, fs};
+use std::format;
 
 use cpclib_common::clap::{self, Arg, Command};
 use cpclib_common::event::EventObserver;
@@ -66,7 +66,8 @@ pub fn build_args_parser() -> Command {
 }
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|e| format!("{path}: {e}"))
+    // fs_err's errors name the file
+    fs_err::read(path).map_err(|e| e.to_string())
 }
 
 pub fn process(matches: &clap::ArgMatches, o: &dyn EventObserver) -> Result<(), String> {

@@ -122,10 +122,8 @@ impl Card {
                     .map_or(0xFF, |page| page[offset]);
                 return Some((byte, disable));
             }
-            if rom {
-                if let Some(Some(data)) = self.roms.get(usize::from(self.rom_selected)) {
-                    return Some((data[offset], Disable::Rom));
-                }
+            if rom && let Some(Some(data)) = self.roms.get(usize::from(self.rom_selected)) {
+                return Some((data[offset], Disable::Rom));
             }
         }
         None

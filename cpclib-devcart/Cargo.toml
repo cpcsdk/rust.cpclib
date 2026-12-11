@@ -15,6 +15,7 @@ independent = true
 [dependencies]
 # the command line (`devcart`), for bndbuild and the terminal
 cpclib-common = { workspace = true, features = ["cmdline"], optional = true }
+fs-err = { workspace = true, optional = true }
 
 [dev-dependencies]
 cpclib-sna.workspace = true
@@ -24,7 +25,7 @@ cpclib-asm = { workspace = true }
 default = ["std"]
 # the TCP client and server
 std = []
-cli = ["std", "dep:cpclib-common"]
+cli = ["std", "dep:cpclib-common", "dep:fs-err"]
 
 [[bin]]
 name = "devcart"

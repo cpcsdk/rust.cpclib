@@ -2622,6 +2622,7 @@ dependencies = [
  "cpclib-asm",
  "cpclib-common",
  "cpclib-sna",
+ "fs-err",
 ]
 
 [[package]]
