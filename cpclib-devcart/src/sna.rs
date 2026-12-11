@@ -106,7 +106,9 @@ impl Snapshot {
         while rest.len() >= 8 {
             let id = &rest[..4];
             let length = u32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
-            let data = rest.get(8..8 + length).ok_or(SnaError::TruncatedChunk)?;
+            // checked: on the card's 32-bit microcontroller, a length near 4 GB would wrap
+            let end = length.checked_add(8).ok_or(SnaError::TruncatedChunk)?;
+            let data = rest.get(8..end).ok_or(SnaError::TruncatedChunk)?;
             if &id[..3] == b"MEM" && (b'0'..=b'8').contains(&id[3]) {
                 let index = id[3] - b'0';
                 let content = Self::memory_chunk(data).ok_or(SnaError::BadMemoryChunk { index })?;
@@ -116,7 +118,7 @@ impl Snapshot {
                 }
                 memory[start..start + BANK_SET].copy_from_slice(&content);
             }
-            rest = &rest[8 + length..];
+            rest = &rest[end..];
         }
 
         if memory.is_empty() {

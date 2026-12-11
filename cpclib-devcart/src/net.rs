@@ -39,6 +39,20 @@ fn read_frame<T>(
     }
 }
 
+/// `address`, with the card's default port when it names a host alone (a name, an IPv4 address,
+/// an IPv6 one bare or in brackets).
+fn with_default_port(address: &str) -> String {
+    if address.parse::<std::net::Ipv6Addr>().is_ok() {
+        std::format!("[{address}]:{}", crate::DEFAULT_PORT)
+    }
+    else if !address.contains(':') || (address.starts_with('[') && address.ends_with(']')) {
+        std::format!("{address}:{}", crate::DEFAULT_PORT)
+    }
+    else {
+        address.to_string()
+    }
+}
+
 /// The PC's side.
 pub struct Client {
     stream: TcpStream,
@@ -48,12 +62,7 @@ pub struct Client {
 impl Client {
     /// Connect to the card at `address` (`host` alone: the default port).
     pub fn connect(address: &str) -> io::Result<Self> {
-        let address = if address.contains(':') {
-            address.to_string()
-        }
-        else {
-            std::format!("{address}:{}", crate::DEFAULT_PORT)
-        };
+        let address = with_default_port(address);
         let target = address
             .to_socket_addrs()?
             .next()
@@ -181,5 +190,15 @@ mod test {
         let (hello, error) = worker.join().unwrap();
         assert!(hello.starts_with("DevCart protocol 2"), "{hello}");
         assert!(error.contains("snapshot"), "{error}");
+    }
+
+    #[test]
+    fn a_host_alone_gets_the_default_port() {
+        assert_eq!(with_default_port("192.168.1.40"), "192.168.1.40:6128");
+        assert_eq!(with_default_port("devcart.local"), "devcart.local:6128");
+        assert_eq!(with_default_port("::1"), "[::1]:6128");
+        assert_eq!(with_default_port("[::1]"), "[::1]:6128");
+        assert_eq!(with_default_port("[::1]:7000"), "[::1]:7000");
+        assert_eq!(with_default_port("127.0.0.1:7000"), "127.0.0.1:7000");
     }
 }

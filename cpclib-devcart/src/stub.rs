@@ -55,8 +55,13 @@ fn block_target(block: usize) -> (u8, u8) {
     }
 }
 
-/// The most blocks the stub's table holds (up to the header's table).
-pub const MAX_BLOCKS: usize = (HEADER - PAGES - 1) / 3;
+/// The most blocks the card restores: the base 64 KB and 512 KB of extra banks (configurations
+/// C4-C7 with bits 3-5, 8 sets of 4 banks). The stub's table would hold more.
+pub const MAX_BLOCKS: usize = 4 + 8 * 4;
+const _: () = assert!(
+    PAGES + MAX_BLOCKS * 3 < HEADER,
+    "the table runs into the header"
+);
 
 pub fn restore(sna: &Snapshot) -> Result<Restore, &'static str> {
     let blocks = sna.block_count();
@@ -66,14 +71,18 @@ pub fn restore(sna: &Snapshot) -> Result<Restore, &'static str> {
     let mut stub = vec![0; PAGE_SIZE];
     stub[..ASSEMBLED.len()].copy_from_slice(ASSEMBLED);
 
-    let mut pages = Vec::with_capacity(blocks);
-    for block in 0..blocks {
+    let pages = (0..blocks)
+        .map(|block| sna.memory()[block * PAGE_SIZE..(block + 1) * PAGE_SIZE].to_vec())
+        .collect();
+    // the last block first: on a CPC with fewer banks than the snapshot (a 6128 without
+    // expansion, a 576 KB snapshot), configurations CC-FF fall back on banks 4-7, and the blocks
+    // restored last, the right ones, win
+    for (entry, block) in (0..blocks).rev().enumerate() {
         let (configuration, destination) = block_target(block);
-        let entry = PAGES + block * 3;
+        let entry = PAGES + entry * 3;
         stub[entry] = configuration;
         stub[entry + 1] = destination;
         stub[entry + 2] = block as u8;
-        pages.push(sna.memory()[block * PAGE_SIZE..(block + 1) * PAGE_SIZE].to_vec());
     }
     stub[PAGES + blocks * 3] = 0;
 
@@ -134,6 +143,19 @@ mod test {
             0x80 | (0x05u8.wrapping_sub(21) & 0x7F)
         );
         assert_eq!(restore.pages.len(), 8);
-        assert_eq!(&stub[PAGES + 7 * 3..PAGES + 8 * 3 + 1], &[0xC7, 0x40, 7, 0]);
+        assert_eq!(
+            &stub[PAGES..PAGES + 3],
+            &[0xC7, 0x40, 7],
+            "the last block first"
+        );
+        assert_eq!(&stub[PAGES + 7 * 3..PAGES + 8 * 3 + 1], &[0xC0, 0x00, 0, 0]);
+    }
+
+    #[test]
+    fn more_than_576_kb_is_refused() {
+        let ok = Snapshot::build_v2(&[], &vec![0; MAX_BLOCKS * PAGE_SIZE]);
+        assert!(restore(&Snapshot::parse(&ok).unwrap()).is_ok());
+        let too_much = Snapshot::build_v2(&[], &vec![0; (MAX_BLOCKS + 1) * PAGE_SIZE]);
+        assert!(restore(&Snapshot::parse(&too_much).unwrap()).is_err());
     }
 }

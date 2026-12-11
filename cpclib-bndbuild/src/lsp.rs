@@ -486,8 +486,8 @@ pub const TASK_TYPES: &[TaskType] = &[
     },
     TaskType {
         names: DEVCART_CMDS,
-        description: "Drive a DevCart, real or emulated by bemu: snapshots, ROMs, reset",
-        synopsis: "devcart [--host HOST] <info|sna|reset|rom|rom-off|console>",
+        description: "Drive a DevCart, real or emulated by bemu: snapshots, ROMs, discs, reset",
+        synopsis: "devcart [--host HOST] <info|sna|reset|rom|rom-off|disc|eject|console>",
         example: "devcart sna demo.sna"
     },
     TaskType {

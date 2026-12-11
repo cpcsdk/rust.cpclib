@@ -16,6 +16,7 @@
 //! Array selected: [`Card::read`] says which.
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::vec::Vec;
 
@@ -60,7 +61,7 @@ pub struct Card {
     /// The CRTC's registers as the CPC wrote them (the CRTC cannot be read back).
     crtc: [u8; 18],
     crtc_selected: u8,
-    console: Vec<u8>,
+    console: VecDeque<u8>,
     /// The disc in the card's drive.
     disc: Option<Vec<u8>>,
     /// The disc was put in or taken out since [`Card::take_disc_change`].
@@ -137,9 +138,9 @@ impl Card {
             PORT_CTRL => self.window = value & 1 != 0,
             PORT_CONSOLE => {
                 if self.console.len() == CONSOLE_SIZE {
-                    self.console.remove(0);
+                    self.console.pop_front();
                 }
-                self.console.push(value);
+                self.console.push_back(value);
             },
             _ => {}
         }
@@ -259,7 +260,7 @@ impl Card {
                     None => Response::error(format!("no ROM slot {slot} (0-31)"))
                 }
             },
-            Request::Console => Response::Ok(core::mem::take(&mut self.console)),
+            Request::Console => Response::Ok(Vec::from(core::mem::take(&mut self.console))),
             Request::DiscInsert(image) => {
                 let Some(format) = disc_format(&image)
                 else {
