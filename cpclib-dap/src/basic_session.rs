@@ -799,6 +799,19 @@ impl<P: DapPeer> BasicSession<P> {
                 json!({ "source": self.source_text }),
                 Purpose::NativeInjected
             )?;
+            // The editor's breakpoints may have come before this answer,
+            // while the peer was not yet known to be native: they were then
+            // kept here but never given to the emulator, which ran straight
+            // past them (bemu's end-to-end test, on a slow machine: the first
+            // stop came from the run poll, many passes late). Given now,
+            // before the program is run.
+            if !self.breakpoints.is_empty() {
+                self.send_own(
+                    "cpclib/basicSetBreakpoints",
+                    json!({ "lines": self.breakpoints }),
+                    Purpose::Plain
+                )?;
+            }
             return Ok(());
         }
         self.send_own(
@@ -3487,6 +3500,34 @@ mod tests {
             .last("cpclib/basicSetBreakpoints")
             .unwrap();
         assert_eq!(armed["arguments"]["lines"], json!([20]));
+    }
+
+    /// The editor can set its breakpoints before the attach is answered,
+    /// when the peer is not yet known to be native: they are given to the
+    /// emulator once it is, before anything runs.
+    #[test]
+    fn breakpoints_set_before_the_attach_answers_are_armed_natively() {
+        let mut session = native_session(SOURCE);
+        session.attach().unwrap();
+        let attach = last_sent_seq(&mut session);
+        session
+            .on_editor_message(&json!({
+                "seq": 1,
+                "command": "setBreakpoints",
+                "arguments": { "breakpoints": [{ "line": 2 }] } // line 20
+            }))
+            .unwrap();
+        assert!(session.peer_mut().last("cpclib/basicSetBreakpoints").is_none());
+
+        answer(&mut session, attach, json!({ "success": true }));
+
+        let armed = session
+            .peer_mut()
+            .last("cpclib/basicSetBreakpoints")
+            .unwrap();
+        assert_eq!(armed["arguments"]["lines"], json!([20]));
+        let commands = session.peer_mut().commands();
+        assert!(!commands.contains(&"continue".to_owned()), "{commands:?}");
     }
 
     #[test]
