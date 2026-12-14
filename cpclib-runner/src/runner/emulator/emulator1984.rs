@@ -28,6 +28,14 @@ pub const DOWNLOAD_URL_V0_4_5_SOURCE: &str =
 // - OS_6128.ROM: CPC 6128 OS ROM (16 KB)
 // - BASIC_1.1.ROM: CPC 6128 Locomotive BASIC 1.1 (16 KB)
 // - AMSDOS.ROM: AMSDOS disk filing system (16 KB)
+// 0.4.20: the CPC Plus (--6128plus, --cartridge=)
+pub const DOWNLOAD_URL_V0_4_20_LINUX: &str =
+    "https://github.com/salvogendut/1984/releases/download/v0.4.20/1984-v0.4.20-linux-x86_64";
+pub const DOWNLOAD_URL_V0_4_20_WINDOWS: &str =
+    "https://github.com/salvogendut/1984/releases/download/v0.4.20/1984-v0.4.20-windows-x86_64.zip";
+pub const DOWNLOAD_URL_V0_4_20_SOURCE: &str =
+    "https://github.com/salvogendut/1984/archive/refs/tags/v0.4.20.zip";
+
 pub const ROM_BASE_URL: &str = "https://raw.githubusercontent.com/salvogendut/1984/main/roms";
 pub const ROM_FILES: &[&str] = &[
     "OS_464.ROM",
@@ -40,8 +48,9 @@ pub const ROM_FILES: &[&str] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Emulator1984Version {
     V0_4_3,
+    V0_4_5,
     #[default]
-    V0_4_5
+    V0_4_20
 }
 
 impl Emulator1984Version {
@@ -52,25 +61,29 @@ impl Emulator1984Version {
     pub fn configuration<E: EventObserver>(&self) -> DelegateApplicationDescription<E> {
         let folder = match self {
             Self::V0_4_3 => "1984_0.4.3",
-            Self::V0_4_5 => "1984_0.4.5"
+            Self::V0_4_5 => "1984_0.4.5",
+            Self::V0_4_20 => "1984_0.4.20"
         };
 
         #[cfg(target_os = "windows")]
         let url = match self {
             Self::V0_4_3 => DOWNLOAD_URL_V0_4_3_WINDOWS,
-            Self::V0_4_5 => DOWNLOAD_URL_V0_4_5_WINDOWS
+            Self::V0_4_5 => DOWNLOAD_URL_V0_4_5_WINDOWS,
+            Self::V0_4_20 => DOWNLOAD_URL_V0_4_20_WINDOWS
         };
 
         #[cfg(target_os = "linux")]
         let url = match self {
             Self::V0_4_3 => DOWNLOAD_URL_V0_4_3_LINUX,
-            Self::V0_4_5 => DOWNLOAD_URL_V0_4_5_LINUX
+            Self::V0_4_5 => DOWNLOAD_URL_V0_4_5_LINUX,
+            Self::V0_4_20 => DOWNLOAD_URL_V0_4_20_LINUX
         };
 
         #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         let url = match self {
             Self::V0_4_3 => DOWNLOAD_URL_V0_4_3_SOURCE,
-            Self::V0_4_5 => DOWNLOAD_URL_V0_4_5_SOURCE
+            Self::V0_4_5 => DOWNLOAD_URL_V0_4_5_SOURCE,
+            Self::V0_4_20 => DOWNLOAD_URL_V0_4_20_SOURCE
         };
 
         #[cfg(target_os = "windows")]
@@ -232,7 +245,8 @@ impl crate::delegated::ExecutableInformation for Emulator1984Version {
     fn target_os_folder(&self) -> &'static str {
         match self {
             Self::V0_4_3 => "1984_0.4.3",
-            Self::V0_4_5 => "1984_0.4.5"
+            Self::V0_4_5 => "1984_0.4.5",
+            Self::V0_4_20 => "1984_0.4.20"
         }
     }
 
