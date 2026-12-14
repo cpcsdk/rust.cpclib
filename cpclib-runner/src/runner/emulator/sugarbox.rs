@@ -16,11 +16,14 @@ pub const SUGARBOX_V2_CMD: &str = "sugarbox";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum SugarBoxV2Version {
+    /// v2.2.0 - SugarboxV2Qt builds: Windows 7z, macOS tar.gz with
+    /// `Sugarbox.app` bundle, Linux `SugarboxV2Qt-Linux-x86_64.AppImage`.
+    #[default]
+    V2_2_0,
     /// v2.1.1 - the first release with a bridgeable debug server
     /// (`Sugarbox/debugers/`, JSON-over-TCP) and, on Linux, a single
     /// `.AppImage` instead of a `tar.gz` (see `target_os_postinstall`'s own
     /// doc comment for why that matters beyond just packaging).
-    #[default]
     V2_1_1,
     V2_0_3,
     V2_0_2
@@ -35,8 +38,8 @@ impl Display for SugarBoxV2Version {
 impl DownloadableInformation for SugarBoxV2Version {
     fn target_os_archive_format(&self) -> ArchiveFormat {
         #[cfg(target_os = "linux")]
-        if matches!(self, Self::V2_1_1) {
-            // v2.1.1 ships Linux as a single `.AppImage`, not an archive -
+        if matches!(self, Self::V2_1_1 | Self::V2_2_0) {
+            // v2.1.1+ ships Linux as a single `.AppImage`, not an archive -
             // see `target_os_exec_fname`/`target_os_postinstall`.
             return ArchiveFormat::Raw;
         }
@@ -73,7 +76,7 @@ impl DownloadableInformation for SugarBoxV2Version {
         // directly - `exec_fname()` keeps pointing at the same path either
         // way, only what that path actually *runs* changes.
         #[cfg(target_os = "linux")]
-        if matches!(self, Self::V2_1_1) {
+        if matches!(self, Self::V2_1_1 | Self::V2_2_0) {
             let post_install: Box<PostInstallFn<E>> = Box::new(|desc, _o| {
                 use std::os::unix::fs::PermissionsExt;
 
@@ -158,6 +161,34 @@ impl DownloadableInformation for SugarBoxV2Version {
             });
             return Some(post_install.into());
         }
+        // The macOS .app bundle ships Qt frameworks in Contents/Frameworks/
+        // but the binary has no LC_RPATH pointing there, so dyld fails with
+        // "Library not loaded: @rpath/QtWebSockets.framework/...". Add the
+        // rpath so @rpath-relative framework loads resolve.
+        #[cfg(target_os = "macos")]
+        {
+            let post_install: Box<PostInstallFn<E>> = Box::new(|desc, _o| {
+                let binary = desc.exec_fname();
+                // Add rpath so @rpath/Qt*.framework loads resolve to the
+                // bundled Contents/Frameworks/.
+                let _ = std::process::Command::new("install_name_tool")
+                    .arg("-add_rpath")
+                    .arg("@executable_path/../Frameworks")
+                    .arg(&binary)
+                    .status();
+                // The binary was linked against AGL.framework at an absolute
+                // Xcode SDK path that doesn't exist on end-user machines.
+                // Rewrite it to the system path.
+                let _ = std::process::Command::new("install_name_tool")
+                    .arg("-change")
+                    .arg("/Applications/Xcode_26.6.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/AGL.framework/AGL")
+                    .arg("/System/Library/Frameworks/AGL.framework/Versions/A/AGL")
+                    .arg(&binary)
+                    .status();
+                Ok(())
+            });
+            return Some(post_install.into());
+        }
         None
     }
 }
@@ -165,6 +196,16 @@ impl DownloadableInformation for SugarBoxV2Version {
 impl ExecutableInformation for SugarBoxV2Version {
     fn target_os_folder(&self) -> &'static str {
         match self {
+            SugarBoxV2Version::V2_2_0 => {
+                #[cfg(target_os = "windows")]
+                return "SugarboxV2Qt-2.2.0-Windows/SugarboxV2Qt-2.2.0-Windows";
+                #[cfg(target_os = "macos")]
+                return "SugarboxV2Qt-2.2.0-macOS";
+                #[cfg(target_os = "linux")]
+                return "SugarboxV2Qt-2.2.0-Linux";
+                #[cfg(target_os = "haiku")]
+                return "SugarboxV2Qt-2.2.0-Haiku";
+            },
             SugarBoxV2Version::V2_1_1 => {
                 #[cfg(target_os = "windows")]
                 return "Sugarbox-2.1.1-win64/Sugarbox-2.1.1-win64";
@@ -203,21 +244,25 @@ impl ExecutableInformation for SugarBoxV2Version {
 
     fn target_os_exec_fname(&self) -> &'static str {
         #[cfg(target_os = "linux")]
-        if matches!(self, Self::V2_1_1) {
-            return "Sugarbox-Linux-x86_64.AppImage";
+        {
+            match self {
+                Self::V2_2_0 => return "SugarboxV2Qt-Linux-x86_64.AppImage",
+                Self::V2_1_1 => return "Sugarbox-Linux-x86_64.AppImage",
+                Self::V2_0_3 => return "Sugarbox-2.0.3-Linux/Sugarbox",
+                Self::V2_0_2 => return "Sugarbox-2.0.2-Linux/Sugarbox"
+            }
         }
         #[cfg(target_os = "windows")]
         return "Sugarbox.exe";
         #[cfg(target_os = "macos")]
-        return "Sugarbox";
+        return match self {
+            Self::V2_2_0 => "SugarboxV2Qt-2.2.0-macOS/Sugarbox.app/Contents/MacOS/Sugarbox",
+            Self::V2_1_1 => "Sugarbox-2.1.1-Darwin/Sugarbox.app/Contents/MacOS/Sugarbox",
+            Self::V2_0_3 => "Sugarbox",
+            Self::V2_0_2 => "Sugarbox"
+        };
         #[cfg(target_os = "haiku")]
         return "sugarbox";
-        #[cfg(target_os = "linux")]
-        return match self {
-            Self::V2_1_1 => unreachable!("handled above"),
-            Self::V2_0_3 => "Sugarbox-2.0.3-Linux/Sugarbox",
-            Self::V2_0_2 => "Sugarbox-2.0.2-Linux/Sugarbox"
-        };
     }
 
     fn target_os_run_in_dir(&self) -> RunInDir {
@@ -236,6 +281,7 @@ impl GithubInformation for SugarBoxV2Version {
 
     fn version_name(&self) -> &'static str {
         match self {
+            SugarBoxV2Version::V2_2_0 => "v2.2.0",
             SugarBoxV2Version::V2_1_1 => "v2.1.1",
             SugarBoxV2Version::V2_0_3 => "v2.0.3",
             SugarBoxV2Version::V2_0_2 => "v2.0.2"
@@ -244,6 +290,7 @@ impl GithubInformation for SugarBoxV2Version {
 
     fn linux_key(&self) -> Option<&'static str> {
         match self {
+            Self::V2_2_0 => Some("SugarboxV2Qt-Linux-x86_64.AppImage"),
             // No version number in this one's own filename - the release
             // itself (v2.1.1) is what pins the version, same as every other
             // key here pins to one release via `version_name`.
@@ -255,6 +302,7 @@ impl GithubInformation for SugarBoxV2Version {
 
     fn windows_key(&self) -> Option<&'static str> {
         match self {
+            Self::V2_2_0 => Some("SugarboxV2Qt-2.2.0-Windows.7z"),
             Self::V2_1_1 => Some("Sugarbox-2.1.1-win64.7z"),
             Self::V2_0_3 => Some("Sugarbox-2.0.3-win64.7z"),
             Self::V2_0_2 => Some("Sugarbox-2.0.2-win64.7z")
@@ -263,6 +311,7 @@ impl GithubInformation for SugarBoxV2Version {
 
     fn macos_key(&self) -> Option<&'static str> {
         match self {
+            Self::V2_2_0 => Some("SugarboxV2Qt-2.2.0-macOS.tar.gz"),
             Self::V2_1_1 => Some("Sugarbox-2.1.1-Darwin.tar.gz"),
             Self::V2_0_3 => Some("Sugarbox-2.0.3-Darwin.tar.gz"),
             Self::V2_0_2 => Some("Sugarbox-2.0.2-Darwin.tar.gz")
