@@ -23,14 +23,16 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use cpclib_common::camino::{Utf8Path, Utf8PathBuf};
-use cpclib_runner::emucontrol::{EmulatorConf, RobotHandle};
+use cpclib_runner::emucontrol::{Crtc, EmulatorConf, RobotHandle};
 use cpclib_runner::event::EventObserver;
+use cpclib_runner::runner::emulator::bemu::BemuVersion;
 use cpclib_runner::runner::emulator::cadence::CadenceVersion;
 use cpclib_runner::runner::emulator::caprice_forever::CapriceForeverVersion;
 use cpclib_runner::runner::emulator::cpcemu::CpcEmuVersion;
 use cpclib_runner::runner::emulator::cpcemupower::CpcEmuPowerVersion;
 use cpclib_runner::runner::emulator::cpcsyntaxerror::CpcSyntaxErrorVersion;
 use cpclib_runner::runner::emulator::emulator1984::Emulator1984Version;
+use cpclib_runner::runner::emulator::drawncpc::DrawnCpcVersion;
 use cpclib_runner::runner::emulator::koncepcja::KoncepcjaVersion;
 use cpclib_runner::runner::emulator::retrovm::RetroVmVersion;
 use cpclib_runner::runner::emulator::tuxape::TuxApeVersion;
@@ -61,6 +63,7 @@ const EMULATORS: &[&str] = &[
     "ace",
     "amspirit",
     "amspiritlite",
+    "bemu",
     "cadence",
     "capriceforever",
     "cpcemu",
@@ -69,6 +72,7 @@ const EMULATORS: &[&str] = &[
     "cpcse",
     "emulator1984",
     "koncepcja",
+    "drawncpc",
     "tuxape",
     "retrovm",
     "winape",
@@ -84,6 +88,7 @@ fn parse_emulator(name: &str) -> PyResult<Emulator> {
         "ace" => Emulator::Ace(AceVersion::default()),
         "amspirit" => Emulator::Amspirit(AmspiritVersion::default()),
         "amspiritlite" => Emulator::AmspiritLite(AmspiritLiteVersion::default()),
+        "bemu" => Emulator::Bemu(BemuVersion::default()),
         "cadence" => Emulator::Cadence(CadenceVersion::default()),
         "capriceforever" => Emulator::CapriceForever(CapriceForeverVersion::default()),
         "cpcemu" => Emulator::CpcEmu(CpcEmuVersion::default()),
@@ -92,6 +97,7 @@ fn parse_emulator(name: &str) -> PyResult<Emulator> {
         "cpcse" | "cpcsyntaxerror" => Emulator::CpcSyntaxError(CpcSyntaxErrorVersion::default()),
         "emulator1984" => Emulator::Emulator1984(Emulator1984Version::default()),
         "koncepcja" => Emulator::Koncepcja(KoncepcjaVersion::default()),
+        "drawncpc" => Emulator::DrawnCpc(DrawnCpcVersion::default()),
         "tuxape" => Emulator::TuxApe(TuxApeVersion::default()),
         "retrovm" => Emulator::RetroVm(RetroVmVersion::default()),
         "winape" => Emulator::Winape(WinapeVersion::default()),
@@ -171,25 +177,47 @@ impl PyEmulator {
     /// it on a private virtual display (Linux), which needs the machine to be
     /// otherwise free of other such sessions.
     #[new]
-    #[pyo3(signature = (emulator="ace", snapshot=None, drive_a=None, drive_b=None, headless=false))]
+    ///
+    /// `cartridge` boots a CPC+ cartridge (.cpr): the machine is then a Plus.
+    /// `crtc` (0 to 4) chooses the CRTC where the emulator lets it be chosen.
+    /// `memory` is the RAM in KB, where the emulator lets it be chosen.
+    #[pyo3(signature = (emulator="ace", snapshot=None, drive_a=None, drive_b=None, headless=false, cartridge=None, crtc=None, memory=None))]
     fn new(
         py: Python,
         emulator: &str,
         snapshot: Option<String>,
         drive_a: Option<String>,
         drive_b: Option<String>,
-        headless: bool
+        headless: bool,
+        cartridge: Option<String>,
+        crtc: Option<u8>,
+        memory: Option<u32>
     ) -> PyResult<Self> {
         let name = emulator.to_ascii_lowercase();
         let emulator = parse_emulator(&name)?;
+        let crtc = crtc
+            .map(|c| match c {
+                0 => Ok(Crtc::Zero),
+                1 => Ok(Crtc::One),
+                2 => Ok(Crtc::Two),
+                3 => Ok(Crtc::Three),
+                4 => Ok(Crtc::Four),
+                _ => Err(PyValueError::new_err(format!("no CRTC type {c}: 0 to 4")))
+            })
+            .transpose()?;
         let snapshot = snapshot.map(Utf8PathBuf::from);
         let conf = EmulatorConf::builder()
             .transparent(false)
+            // driven by a robot: the emulators that have an API (ACE, bemu) open it
+            .robot_api(true)
             .break_on_bad_vbl(false)
             .break_on_bad_hbl(false)
             .maybe_snapshot(snapshot.clone())
             .maybe_drive_a(drive_a.map(Utf8PathBuf::from))
             .maybe_drive_b(drive_b.map(Utf8PathBuf::from))
+            .maybe_cartridge(cartridge.map(Utf8PathBuf::from))
+            .maybe_crtc(crtc)
+            .maybe_memory(memory)
             .build();
 
         let (tx, rx) = channel::<Message>();

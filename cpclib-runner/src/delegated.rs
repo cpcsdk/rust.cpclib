@@ -23,11 +23,11 @@ static GITHUB_URL: &str = "https://github.com";
 pub fn github_get_assets_for_version_url<GI: GithubInformation>(
     info: &GI
 ) -> Result<String, String> {
-    let url = dbg!(format!(
+    let url = format!(
         "https://github.com/{}/{}/releases",
         info.owner(),
         info.project()
-    ));
+    );
 
     // obtain the base dowload page
     let mut content = network::download(&url)?;
@@ -46,7 +46,10 @@ pub fn github_get_assets_for_version_url<GI: GithubInformation>(
     for link in document.select(&selector) {
         if let Some(href) = link.attr("href") {
             let content = link.inner_html();
-            if content.contains(info.version_name()) && href.contains("/tag/") {
+            // the release's title names the version (Rasm 2.3.6), or its tag is the version
+            // (DrawnCPC 1.0.18 is tagged v1.0.18)
+            let tagged = href.ends_with(&format!("/tag/{}", info.version_name()));
+            if (content.contains(info.version_name()) && href.contains("/tag/")) || tagged {
                 return Ok(
                     format!("https://github.com{href}").replace("/tag/", "/expanded_assets/")
                 );

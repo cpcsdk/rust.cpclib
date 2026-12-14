@@ -227,6 +227,12 @@ pub const TASK_TYPES: &[TaskType] = &[
         example: ""
     },
     TaskType {
+        names: DRAWNCPC_CMDS,
+        description: "Run in DrawnCPC emulator",
+        synopsis: "drawncpc [disc.dsk | tape.cdt]",
+        example: "drawncpc game.dsk"
+    },
+    TaskType {
         names: TUXAPE_CMDS,
         description: "Run in TuxAPE emulator (a WinAPE-like emulator for Linux, from tuxape.amstariga.fr)",
         synopsis: "TODO",

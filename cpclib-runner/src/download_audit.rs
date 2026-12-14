@@ -33,6 +33,7 @@ use crate::runner::emulator::cpcemu::CpcEmuVersion;
 use crate::runner::emulator::cpcemupower::CpcEmuPowerVersion;
 use crate::runner::emulator::cpcsyntaxerror::CpcSyntaxErrorVersion;
 use crate::runner::emulator::emulator1984::Emulator1984Version;
+use crate::runner::emulator::drawncpc::DrawnCpcVersion;
 use crate::runner::emulator::koncepcja::KoncepcjaVersion;
 use crate::runner::emulator::retrovm::RetroVmVersion;
 use crate::runner::emulator::tuxape::TuxApeVersion;
@@ -80,6 +81,7 @@ fn resolved_downloads() -> Vec<(&'static str, Result<String, String>)> {
         "cadence" => CadenceVersion::default();
         "cpcsyntaxerror" => CpcSyntaxErrorVersion::default();
         "koncepcja" => KoncepcjaVersion::default();
+        "drawncpc" => DrawnCpcVersion::default();
         "tuxape" => TuxApeVersion::default();
         "retrovm" => RetroVmVersion::default();
         "sugarbox" => SugarBoxV2Version::default();

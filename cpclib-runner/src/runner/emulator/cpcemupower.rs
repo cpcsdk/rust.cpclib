@@ -62,7 +62,8 @@ impl DownloadableInformation for CpcEmuPowerVersion {
         ArchiveFormat::Zip
     }
 
-    #[cfg(target_os = "linux")]
+    // the archive does not keep the executable bit (Linux and macOS builds)
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn target_os_postinstall<E: cpclib_common::event::EventObserver>(
         &self
     ) -> Option<crate::delegated::PostInstall<E>> {

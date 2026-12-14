@@ -11,6 +11,7 @@ pub mod cpcec;
 pub mod cpcemu;
 pub mod cpcemupower;
 pub mod cpcsyntaxerror;
+pub mod drawncpc;
 pub mod emulator1984;
 #[cfg(feature = "screenshot")]
 pub mod js1984_robot_api;
@@ -38,6 +39,7 @@ use cpcemupower::{CPCEMUPOWER_CMD, CpcEmuPowerVersion};
 use cpclib_common::camino::{Utf8Path, Utf8PathBuf};
 use cpclib_common::event::EventObserver;
 use cpcsyntaxerror::{CPCSYNTAXERROR_CMD, CpcSyntaxErrorVersion};
+use drawncpc::{DRAWNCPC_CMD, DrawnCpcVersion};
 use emulator1984::{EMULATOR_1984_CMD, Emulator1984Version};
 use koncepcja::{KONCEPCJA_CMD, KoncepcjaVersion};
 use retrovm::{RETROVM_CMD, RetroVmVersion};
@@ -64,6 +66,7 @@ pub enum Emulator {
     CpcSyntaxError(CpcSyntaxErrorVersion),
     Emulator1984(Emulator1984Version),
     Koncepcja(KoncepcjaVersion),
+    DrawnCpc(DrawnCpcVersion),
     RetroVm(RetroVmVersion),
     TuxApe(TuxApeVersion),
     Winape(WinapeVersion),
@@ -124,6 +127,7 @@ impl Emulator {
             Emulator::CpcSyntaxError(_) => CPCSYNTAXERROR_CMD,
             Emulator::Emulator1984(_) => EMULATOR_1984_CMD,
             Emulator::Koncepcja(_) => KONCEPCJA_CMD,
+            Emulator::DrawnCpc(_) => DRAWNCPC_CMD,
             Emulator::RetroVm(_) => RETROVM_CMD,
             Emulator::TuxApe(_) => TUXAPE_CMD
         }
@@ -144,16 +148,23 @@ impl Emulator {
             // minifb's window carries the name of the program
             Emulator::Bemu(_) => window_name.to_lowercase().contains("bemu"),
             Emulator::Cadence(_) => window_name.starts_with("Cadence"),
-            Emulator::SugarBoxV2(_) => unimplemented!(),
+            Emulator::SugarBoxV2(_) => window_name.to_lowercase().starts_with("sugarbox"),
             Emulator::CpcEmuPower(_) => window_name.starts_with("CPCEPower"),
             Emulator::CapriceForever(_caprice_forever_version) => {
                 window_name.starts_with("CaPriCe Forever")
             },
             Emulator::CpcSyntaxError(_) => window_name.starts_with("CPCSyntaxError"),
-            Emulator::Emulator1984(_) => window_name.starts_with("1984"),
+            // on macOS its title is the machine and its keys: "CPC 6128  |  F4 = screenshot ..."
+            Emulator::Emulator1984(_) => {
+                window_name.starts_with("1984") || window_name.contains("F4 = screenshot")
+            },
             // "konCePCja 6.4.2"
             Emulator::Koncepcja(_) => window_name.starts_with("konCePCja"),
-            Emulator::RetroVm(_) => window_name.starts_with("Retro Virtual Machine"),
+            Emulator::DrawnCpc(_) => window_name.starts_with("DrawnCPC"),
+            Emulator::RetroVm(_) => {
+                // 2.0 beta1 (macOS): its window is "RVM Emu Window"
+                window_name.starts_with("Retro Virtual Machine") || window_name == "RVM Emu Window"
+            },
             Emulator::TuxApe(_) => window_name.starts_with("TuxAPE")
         }
     }
@@ -247,6 +258,7 @@ impl Emulator {
             Emulator::Emulator1984(v) => v.configuration(),
             Emulator::CpcSyntaxError(v) => v.configuration(),
             Emulator::Koncepcja(v) => v.configuration(),
+            Emulator::DrawnCpc(v) => v.configuration(),
             Emulator::SugarBoxV2(v) => v.configuration(),
             Emulator::CpcEmuPower(v) => v.configuration(),
             Emulator::CapriceForever(v) => v.configuration(),
