@@ -19,8 +19,10 @@ pub const CPCSYNTAXERROR_CMD: &str = "cpcse";
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum CpcSyntaxErrorVersion {
     V0_6_2,
+    V0_14_2,
+    // 0.14.2's release is no longer on GitHub (checked 2026-12-14)
     #[default]
-    V0_14_2
+    V0_23_0
 }
 
 impl Display for CpcSyntaxErrorVersion {
@@ -35,7 +37,8 @@ impl ExecutableInformation for CpcSyntaxErrorVersion {
     fn target_os_folder(&self) -> &'static str {
         match self {
             Self::V0_6_2 => "CPCSyntaxError_0.6.2",
-            Self::V0_14_2 => "CPCSyntaxError_0.14.2"
+            Self::V0_14_2 => "CPCSyntaxError_0.14.2",
+            Self::V0_23_0 => "CPCSyntaxError_0.23.0"
         }
     }
 
@@ -57,6 +60,14 @@ impl ExecutableInformation for CpcSyntaxErrorVersion {
                 return "CPCSyntaxError.app/Contents/MacOS/cpcse";
                 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
                 return "CPCSyntaxError-linux-x86_64-v0.14.2/cpcse";
+            },
+            Self::V0_23_0 => {
+                #[cfg(target_os = "windows")]
+                return "cpcse.exe";
+                #[cfg(target_os = "macos")]
+                return "CPCSyntaxError.app/Contents/MacOS/cpcse";
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                return "CPCSyntaxError-linux-x86_64-v0.23.0/cpcse";
             }
         }
     }
@@ -79,28 +90,32 @@ impl GithubInformation for CpcSyntaxErrorVersion {
     fn version_name(&self) -> &'static str {
         match self {
             Self::V0_6_2 => "v0.6.2",
-            Self::V0_14_2 => "v0.14.2"
+            Self::V0_14_2 => "v0.14.2",
+            Self::V0_23_0 => "v0.23.0"
         }
     }
 
     fn linux_key(&self) -> Option<&'static str> {
         match self {
             Self::V0_6_2 => Some("CPCSyntaxError-linux-x86_64-v0.6.2.tar.gz"),
-            Self::V0_14_2 => Some("CPCSyntaxError-linux-x86_64-v0.14.2.tar.gz")
+            Self::V0_14_2 => Some("CPCSyntaxError-linux-x86_64-v0.14.2.tar.gz"),
+            Self::V0_23_0 => Some("CPCSyntaxError-linux-x86_64-v0.23.0.tar.gz")
         }
     }
 
     fn windows_key(&self) -> Option<&'static str> {
         match self {
             Self::V0_6_2 => Some("CPCSyntaxError-win64-v0.6.2.zip"),
-            Self::V0_14_2 => Some("CPCSyntaxError-win64-v0.14.2.zip")
+            Self::V0_14_2 => Some("CPCSyntaxError-win64-v0.14.2.zip"),
+            Self::V0_23_0 => Some("CPCSyntaxError-win64-v0.23.0.zip")
         }
     }
 
     fn macos_key(&self) -> Option<&'static str> {
         match self {
             Self::V0_6_2 => Some("CPCSyntaxError-macos-universal-v0.6.2.zip"),
-            Self::V0_14_2 => Some("CPCSyntaxError-macos-universal-v0.14.2.zip")
+            Self::V0_14_2 => Some("CPCSyntaxError-macos-universal-v0.14.2.zip"),
+            Self::V0_23_0 => Some("CPCSyntaxError-macos-universal-v0.23.0.zip")
         }
     }
 }

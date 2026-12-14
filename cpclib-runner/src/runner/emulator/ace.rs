@@ -171,8 +171,9 @@ impl ExecutableInformation for AceVersion {
         return "AceDL";
         #[cfg(target_os = "haiku")]
         return "ACE";
+        // the zip's top folder (AceDL.app) is not kept when it is unpacked
         #[cfg(target_os = "macos")]
-        return "AceDL.app/Contents/MacOS/AceDL";
+        return "Contents/MacOS/AceDL";
     }
 }
 

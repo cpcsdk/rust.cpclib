@@ -21,6 +21,7 @@ use cpclib_runner::runner::emulator::cpcemu::CPCEMU_CMD;
 use cpclib_runner::runner::emulator::cpcemupower::CPCEMUPOWER_CMD;
 use cpclib_runner::runner::emulator::cpcsyntaxerror::CPCSYNTAXERROR_CMD;
 use cpclib_runner::runner::emulator::emulator1984::EMULATOR_1984_CMD;
+use cpclib_runner::runner::emulator::drawncpc::DRAWNCPC_CMD;
 use cpclib_runner::runner::emulator::koncepcja::KONCEPCJA_CMD;
 use cpclib_runner::runner::emulator::retrovm::RETROVM_CMD;
 use cpclib_runner::runner::emulator::tuxape::TUXAPE_CMD;
@@ -233,6 +234,7 @@ pub const CADENCE_CMDS: &[&str] = &[CADENCE_CMD];
 pub const CPCSYNTAXERROR_CMDS: &[&str] = &[CPCSYNTAXERROR_CMD, "cpcsyntaxerror"];
 pub const BEMU_CMDS: &[&str] = &[BEMU_CMD];
 pub const KONCEPCJA_CMDS: &[&str] = &[KONCEPCJA_CMD];
+pub const DRAWNCPC_CMDS: &[&str] = &[DRAWNCPC_CMD, "DrawnCPC"];
 pub const TUXAPE_CMDS: &[&str] = &[TUXAPE_CMD, "tux-ape"];
 pub const EMULATOR_1984_CMDS: &[&str] = &[EMULATOR_1984_CMD];
 pub const RETROVM_CMDS: &[&str] = &[RETROVM_CMD, "rvm"];
@@ -402,7 +404,7 @@ is_some_cmd!(
     basmopt,
     catalog, capriceforever, chipnsfx, convgeneric, cpcemu, cpr, csl, zik2cpc, crunch, cp, cpcec, cpcemupower, cpc2img,
     cadence, cpcsyntaxerror, emulator_1984,
-    disark, disc,
+    disark, disc, drawncpc,
     echo, emuctrl, r#extern,
     fade, fantams,
     grafx2,
@@ -868,6 +870,9 @@ impl InnerTask {
         }
         else if is_koncepcja_cmd(code) {
             Ok(Self::with_emulator(Emulator::new_koncepcja_default(), std))
+        }
+        else if is_drawncpc_cmd(code) {
+            Ok(Self::with_emulator(Emulator::new_drawncpc_default(), std))
         }
         else if is_tuxape_cmd(code) {
             Ok(Self::with_emulator(Emulator::new_tuxape_default(), std))

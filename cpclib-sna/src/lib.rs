@@ -942,8 +942,8 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
     }
 
     // Load a snapshot or generate an empty one
-    let mut sna = if matches.contains_id("inSnapshot") {
-        let fname = matches.get_one::<String>("inSnapshot").unwrap();
+    let mut sna = if matches.contains_id("in_snapshot") {
+        let fname = matches.get_one::<String>("in_snapshot").unwrap();
         let path = Utf8Path::new(&fname);
         Snapshot::load(path)
             .map_err(|e| SnapshotError::AnyError(format!("Unable to load file {fname}. {e}")))?
@@ -953,7 +953,7 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
     };
 
     // Activate the debug mode
-    sna.debug = matches.contains_id("debug");
+    sna.debug = matches.get_flag("debug");
 
     if matches.get_flag("info") {
         print_info(&sna, o);
@@ -962,7 +962,7 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
 
     #[cfg(feature = "interactive")]
     if matches.get_flag("cli") {
-        let fname = matches.get_one::<String>("inSnapshot").unwrap();
+        let fname = matches.get_one::<String>("in_snapshot").unwrap();
         cli::cli(fname, sna);
         return Ok(());
     }
@@ -994,9 +994,9 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
     }
 
     // Patch memory
-    if matches.contains_id("putData") {
+    if matches.contains_id("put_data") {
         let data = matches
-            .get_many::<String>("putData")
+            .get_many::<String>("put_data")
             .unwrap()
             .collect::<Vec<_>>();
 
@@ -1010,8 +1010,8 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
     }
 
     // Read the tokens
-    if matches.contains_id("getToken") {
-        for token in matches.get_many::<String>("getToken").unwrap() {
+    if matches.contains_id("get_token") {
+        for token in matches.get_many::<String>("get_token").unwrap() {
             let token = SnapshotFlag::from_str(token).unwrap();
             o.emit_stdout(&format!("{:?} => {}\n", token, sna.get_value(&token)));
         }
@@ -1019,14 +1019,14 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
     }
 
     // Set the tokens
-    if matches.contains_id("setToken") {
+    if matches.contains_id("set_token") {
         let loads = matches
-            .get_many::<String>("setToken")
+            .get_many::<String>("set_token")
             .unwrap()
             .collect::<Vec<_>>();
         for i in 0..(loads.len() / 2) {
             // Read the parameters from the command line
-            let token = dbg!(loads[i * 2]);
+            let token = loads[i * 2];
             let token = SnapshotFlag::from_str(token).unwrap();
 
             let value = {
@@ -1043,9 +1043,9 @@ pub fn process<E: EventObserver>(matches: &ArgMatches, o: &E) -> Result<(), Snap
         }
     }
 
-    let fname = matches.get_one::<String>("OUTPUT").unwrap();
+    let fname = matches.get_one::<String>("output").unwrap();
     let version = matches
-        .get_one::<String>("sna-version")
+        .get_one::<String>("sna_version")
         .unwrap()
         .parse::<u8>()
         .unwrap()

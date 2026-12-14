@@ -186,11 +186,38 @@ pub enum EmuWindow {
 }
 
 impl EmuWindow {
+    /// macOS: a window behind the others can be a thumbnail (Stage Manager shows them so at the
+    /// side of the screen) and does not get the keys: its process comes to the front.
+    /// Elsewhere, nothing.
+    #[cfg(feature = "screenshot")]
+    pub fn bring_to_front(&self) {
+        #[cfg(target_os = "macos")]
+        if let EmuWindow::Xcap(window) = self
+            && let Ok(pid) = window.pid()
+        {
+            let brought = std::process::Command::new("osascript")
+                .arg("-e")
+                .arg(format!(
+                    "tell application \"System Events\" to set frontmost of \
+                     (first process whose unix id is {pid}) to true"
+                ))
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if brought {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        }
+    }
+
     #[cfg(feature = "screenshot")]
     pub fn capture_image(&self) -> EmuScreenShot {
         match self {
             #[cfg(feature = "screenshot")]
-            EmuWindow::Xcap(window) => window.capture_image().unwrap(),
+            EmuWindow::Xcap(window) => {
+                self.bring_to_front();
+                window.capture_image().unwrap()
+            },
             EmuWindow::Xvfb(_display, window) => {
                 match window {
                     Some(window) => {
@@ -571,6 +598,8 @@ pub struct EmulatorConf {
     pub drive_a: Option<Utf8PathBuf>,
     pub drive_b: Option<Utf8PathBuf>,
     pub snapshot: Option<Utf8PathBuf>,
+    /// A CPC+ cartridge (.cpr): the emulated machine is then a Plus
+    pub cartridge: Option<Utf8PathBuf>,
 
     #[builder(default)]
     pub roms_configuration: HashSet<AmstradRom>,
@@ -698,7 +727,7 @@ impl EmulatorConf {
         #[cfg(feature = "screenshot")]
         if let Emulator::AmspiritLite(_) = emu {
             args.push("--web-port".to_owned());
-            args.push(AMSPIRIT_LITE_ROBOT_WEB_PORT.to_string());
+            args.push(amspiritlite_robot_port().to_string());
         }
 
         // `AceUsedEmulator::read_memory`/`write_memory` (below) need ACE's
@@ -714,6 +743,14 @@ impl EmulatorConf {
             args.push("-enable_webapi".to_owned());
             args.push("-web_port".to_owned());
             args.push(ACE_ROBOT_WEB_API_PORT.to_string());
+        }
+
+        // CPCSyntaxError: its command API (`--api=PORT`), which takes the screenshots
+        #[cfg(feature = "screenshot")]
+        if let Emulator::CpcSyntaxError(_) = emu
+            && self.robot_api
+        {
+            args.push(format!("--api={CPCSE_ROBOT_API_PORT}"));
         }
 
         // bemu: a window unless transparent; its HTTP API when a Robot (or a headless run) needs it
@@ -733,14 +770,33 @@ impl EmulatorConf {
             }
         }
 
+        // its configuration (where its ROMs are) is in the bundle's Resources: without it
+        // konCePCja looks for them beside the executable and stops
+        if let Emulator::Koncepcja(_) = emu
+            && cfg!(target_os = "macos")
+        {
+            let exec = emu.configuration::<()>().exec_fname();
+            if let Some(cfg) = exec
+                .parent()
+                .and_then(|d| d.parent())
+                .map(|c| c.join("Resources").join("koncepcja.cfg"))
+                .filter(|c| c.exists())
+            {
+                args.push(format!("--cfg_file={cfg}"));
+            }
+        }
+        if let (Emulator::Koncepcja(_), Some(_)) = (emu, &self.cartridge) {
+            args.push("--override=system.model=3".to_owned()); // the 6128+
+        }
+
         if let Some(drive_a) = &drive_a {
             match emu {
                 Emulator::Bemu(_) => {
                     args.push("--dsk".to_owned());
                     args.push(emu.launch_fname(drive_a)?.to_string());
                 },
+                Emulator::CpcEmu(_) => args.push(cpcemu_fname(emu, drive_a)?),
                 Emulator::Ace(_)
-                | Emulator::CpcEmu(_)
                 | Emulator::Cpcec(_)
                 | Emulator::RetroVm(_)
                 | Emulator::Cadence(_) => args.push(drive_a.to_string()),
@@ -768,7 +824,9 @@ impl EmulatorConf {
                 // drive A, the second one in drive B.
                 Emulator::Koncepcja(_) => args.push(emu.launch_fname(drive_a)?.to_string()),
                 // `tuxape [options] [disc]`: the positional argument is the disc of drive A.
-                Emulator::TuxApe(_) => args.push(emu.launch_fname(drive_a)?.to_string())
+                Emulator::TuxApe(_) => args.push(emu.launch_fname(drive_a)?.to_string()),
+                // `DrawnCPC [file]`: its only argument, a disc or a tape
+                Emulator::DrawnCpc(_) => args.push(emu.launch_fname(drive_a)?.to_string())
             }
         }
 
@@ -806,6 +864,9 @@ impl EmulatorConf {
                 Emulator::TuxApe(_) => {
                     args.push("--insert".to_owned());
                     args.push(format!("B:{}", emu.launch_fname(drive_b)?));
+                },
+                Emulator::DrawnCpc(_) => {
+                    return Err("DrawnCPC takes one disc only, in drive A".to_owned());
                 }
             }
         }
@@ -817,7 +878,7 @@ impl EmulatorConf {
                     args.push(emu.launch_fname(sna)?.to_string());
                 },
                 Emulator::Ace(_ace_version) => args.push(sna.to_string()),
-                Emulator::CpcEmu(_) => args.push(sna.to_string()),
+                Emulator::CpcEmu(_) => args.push(cpcemu_fname(emu, sna)?),
                 Emulator::Cpcec(_cpcec_version) => args.push(sna.to_string()),
                 Emulator::SugarBoxV2(_) => args.push(sna.to_string()),
                 Emulator::Winape(_winape_version) => {
@@ -837,10 +898,21 @@ impl EmulatorConf {
                 Emulator::CapriceForever(_v) => {
                     args.push(format!("/SNA=\"{sna}\""));
                 },
-                Emulator::RetroVm(_) => args.push(sna.to_string()),
-                Emulator::Cadence(_) => args.push(sna.to_string()),
+                // `-b=<machine>` boots it by itself (standalone mode), `-s` loads the snapshot
+                Emulator::RetroVm(_) => {
+                    args.push("-b=cpc6128".to_owned());
+                    args.push("-s".to_owned());
+                    args.push(emu.launch_fname(sna)?.to_string());
+                },
+                // it has no command-line option: its files are loaded from its menus
+                Emulator::Cadence(_) => {
+                    return Err("Cadence loads a snapshot from its menu only".to_owned());
+                },
+                // `--load-sna=PATH` (.sna v1-v3, see `1984 --help`), on a 6128 (its default
+                // configuration can be a 464: the snapshot's 128K would be cut to 64K)
                 Emulator::Emulator1984(_) => {
-                    o.emit_stderr("snapshot loading is currently ignored for 1984\n");
+                    args.push("--6128".to_owned());
+                    args.push(format!("--load-sna={sna}"));
                 },
                 // Only the last `--load` is kept, so the snapshot wins over a disc.
                 Emulator::CpcSyntaxError(_) => {
@@ -854,6 +926,52 @@ impl EmulatorConf {
                         "TuxAPE cannot load a snapshot from its command line (File > Load Snapshot, Ctrl+F5)"
                             .to_owned()
                     );
+                },
+                Emulator::DrawnCpc(_) => {
+                    return Err("DrawnCPC loads no snapshot: a disc or a tape only".to_owned());
+                }
+            }
+        }
+
+        if let Some(cpr) = &self.cartridge {
+            match emu {
+                Emulator::Bemu(_) => {
+                    args.push("--cart".to_owned());
+                    args.push(emu.launch_fname(cpr)?.to_string());
+                },
+                // the medium is their positional argument: a .cpr makes the machine a Plus
+                // set in its configuration file (RobotHandle::launch)
+                Emulator::Ace(_) => {},
+                Emulator::AmspiritLite(_)
+                | Emulator::Cpcec(_)
+                | Emulator::Koncepcja(_) => args.push(emu.launch_fname(cpr)?.to_string()),
+                Emulator::Winape(_) => args.push(emu.wine_compatible_fname(cpr)?.to_string()),
+                // `--model` picks the machine (cpc464, cpc664, cpc6128, cpc6128plus, cpc464plus,
+                // gx4000), `--cart` inserts the cartridge
+                Emulator::CpcSyntaxError(_) => {
+                    args.push("--model".to_owned());
+                    args.push("cpc6128plus".to_owned());
+                    args.push("--cart".to_owned());
+                    args.push(emu.launch_fname(cpr)?.to_string());
+                },
+                Emulator::RetroVm(_) => {
+                    return Err("Retro Virtual Machine has no CPC Plus".to_owned());
+                },
+                // Cadence: set in its settings file at launch (RobotHandle::launch)
+                Emulator::Cadence(_) => {},
+                Emulator::Emulator1984(_) => {
+                    args.push("--6128plus".to_owned());
+                    args.push(format!("--cartridge={}", emu.launch_fname(cpr)?));
+                },
+                // `-t 4` makes it a 6128+, but one that boots the CPC ROMs of its configuration
+                // (ROM_BLOCK): neither its command line nor its configuration file take a .cpr
+                Emulator::CpcEmu(_) => {
+                    return Err("CPCEmu cannot insert a cartridge (its 6128+ boots the CPC ROMs)".to_owned());
+                },
+                _ => {
+                    return Err(format!(
+                        "{emu:?}: cpclib does not know how to insert a CPC+ cartridge"
+                    ));
                 }
             }
         }
@@ -999,6 +1117,7 @@ impl EmulatorConf {
                 | Emulator::Cadence(_)
                 | Emulator::CpcSyntaxError(_)
                 | Emulator::Koncepcja(_)
+                | Emulator::DrawnCpc(_)
                 | Emulator::TuxApe(_) => {
                     return Err(format!(
                         "ROM configuration is not yet supported for {emu:?}"
@@ -1213,6 +1332,10 @@ impl EmulatorConf {
                 // no option to type or run anything
                 Emulator::TuxApe(_) => {
                     o.emit_stderr("auto_run is currently ignored for TuxAPE\n");
+                },
+                // its Autostart button types the command itself; the robot can type it too
+                Emulator::DrawnCpc(_) => {
+                    o.emit_stderr("auto_run is currently ignored for DrawnCPC\n");
                 }
             }
         }
@@ -1251,6 +1374,90 @@ impl EmulatorConf {
 
         Ok(args)
     }
+}
+
+/// A file for CPCemu's command line: its options start with `/`, so an
+/// absolute Unix path (`/Users/...` reads as the option `/U`) is given
+/// relative to the folder it runs in (its executable's, `RunInDir::AppDir`).
+/// Cadence's settings (an INI file: `[media] cartridge=`, `disk_a=`), in its data folder
+fn cadence_settings_file() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|d| d.data_dir().join("Cadence").join("settings.cfg"))
+}
+
+/// Puts the cartridge, or the disc of drive A, in Cadence's settings file (the other one removed)
+fn cadence_set_media(conf: &EmulatorConf) -> Result<(), String> {
+    let Some(file) = cadence_settings_file()
+    else {
+        return Err("Cadence: no data folder for its settings".to_owned());
+    };
+    let absolute = |p: &Utf8PathBuf| {
+        std::path::absolute(p)
+            .map(|p| p.display().to_string())
+            .map_err(|e| e.to_string())
+    };
+    let cartridge = conf.cartridge.as_ref().map(absolute).transpose()?.unwrap_or_default();
+    let disk_a = conf.drive_a.as_ref().map(absolute).transpose()?.unwrap_or_default();
+    let wanted = [("cartridge", cartridge), ("disk_a", disk_a)];
+
+    let content = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut section = String::new();
+    let mut done = [false; 2];
+    let flush = |lines: &mut Vec<String>, section: &str, done: &mut [bool; 2]| {
+        if section == "media" {
+            for (i, (key, value)) in wanted.iter().enumerate() {
+                if !done[i] {
+                    lines.push(format!("{key}={value}"));
+                    done[i] = true;
+                }
+            }
+        }
+    };
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            flush(&mut lines, &section, &mut done);
+            section = trimmed[1..trimmed.len() - 1].to_owned();
+        }
+        else if section == "media"
+            && let Some((key, _)) = trimmed.split_once('=')
+            && let Some(i) = wanted.iter().position(|(k, _)| *k == key.trim())
+        {
+            lines.push(format!("{}={}", wanted[i].0, wanted[i].1));
+            done[i] = true;
+            continue;
+        }
+        lines.push(line.to_owned());
+    }
+    flush(&mut lines, &section, &mut done);
+    if done.iter().any(|d| !d) {
+        lines.push("[media]".to_owned());
+        flush(&mut lines, "media", &mut done);
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
+fn cpcemu_fname(emu: &Emulator, p: &Utf8Path) -> Result<String, String> {
+    let abspath = std::path::absolute(p).map_err(|e| e.to_string())?;
+    if cfg!(target_os = "windows") {
+        return Ok(abspath.display().to_string());
+    }
+    let exec = std::path::absolute(emu.configuration::<()>().exec_fname()).map_err(|e| e.to_string())?;
+    let base = exec.parent().ok_or("CPCemu's executable has no folder")?;
+    let base = base.components().collect_vec();
+    let target = abspath.components().collect_vec();
+    let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut rel = std::path::PathBuf::new();
+    for _ in common..base.len() {
+        rel.push("..");
+    }
+    for c in &target[common..] {
+        rel.push(c);
+    }
+    Ok(rel.display().to_string())
 }
 
 /// Serializes `script` and writes it to a fresh, kept (not
@@ -1352,7 +1559,23 @@ impl From<EmulatorConf> for cpclib_csl::CslScript {
                 .expect("There is a bug there");
         }
 
-        if conf.crtc.is_some() || conf.memory.is_some() {
+        // a cartridge: the ASIC's CRTC, the machine a Plus
+        if let Some(cpr) = conf.cartridge.clone() {
+            if conf.crtc.is_none() {
+                builder = builder
+                    .with_instruction(CslInstruction::crtc_select(cpclib_csl::CrtcModel::Type3))
+                    .expect("There is a bug there");
+            }
+            builder = builder
+                .with_instruction(CslInstruction::rom_config(
+                    cpclib_csl::RomType::Cartridge,
+                    0,
+                    cpr
+                ))
+                .expect("There is a bug there");
+        }
+
+        if conf.crtc.is_some() || conf.memory.is_some() || conf.cartridge.is_some() {
             builder = builder
                 .with_reset(ResetType::Hard)
                 .expect("There is a bug there");
@@ -1590,7 +1813,11 @@ fn get_emulator_window_xcap_once(emu: &Emulator, o: &dyn EventObserver) -> Optio
         0 => return None,
         1 => windows.pop().unwrap(),
         _ => {
-            o.emit_stderr("There are several available windows. I pick one, but it may be wrong\n");
+            // the largest: a splash screen or a tool window may match as well
+            o.emit_stderr("There are several available windows: I pick the largest\n");
+            windows.sort_by_key(|w| {
+                w.width().unwrap_or(0) as u64 * w.height().unwrap_or(0) as u64
+            });
             windows.pop().unwrap()
         }
     };
@@ -1614,6 +1841,10 @@ pub(crate) trait UsedEmulator: Sized {
     /// has its own, more direct way to inject text.
     fn type_text(robot: &mut RobotImpl<Self>, s: &str)
     where Self: Sized {
+        #[cfg(feature = "screenshot")]
+        if let Some(w) = robot.window.as_ref() {
+            w.bring_to_front();
+        }
         robot.events_manager.type_text(s);
     }
 
@@ -1700,6 +1931,7 @@ pub(crate) struct CadenceUsedEmulator {}
 pub(crate) struct Emulator1984UsedEmulator {}
 pub(crate) struct CpcSyntaxErrorUsedEmulator {}
 pub(crate) struct KoncepcjaUsedEmulator {}
+pub(crate) struct DrawnCpcUsedEmulator {}
 pub(crate) struct TuxApeUsedEmulator {}
 pub(crate) struct BemuUsedEmulator {}
 
@@ -1738,10 +1970,16 @@ impl UsedEmulator for AceUsedEmulator {
         // clear message" idiom `retry_native_api_call` already uses
         // elsewhere in this file for the equivalent native-API-not-
         // responding case.
+        //
+        // When F10 gives nothing, the window itself is captured (its frame
+        // included) rather than failing: a picture is still a picture.
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut file = None;
         while file.is_none() {
             if std::time::Instant::now() >= deadline {
+                if let Some(w) = robot.window.as_ref() {
+                    return w.capture_image();
+                }
                 panic!(
                     "ACE screenshot via F10 never produced a new file in {folder} after 10s - \
                      is the emulator window focused? This is a bug, please report it"
@@ -1824,6 +2062,16 @@ impl UsedEmulator for AceUsedEmulator {
 /// with certainty, not guess at the user's own local configuration.
 #[cfg(feature = "screenshot")]
 const AMSPIRIT_LITE_ROBOT_WEB_PORT: u16 = 8765;
+
+/// `AMSPIRIT_LITE_ROBOT_WEB_PORT`, unless `CPCLIB_AMSPIRITLITE_PORT` names
+/// another one (8765 is a common port: another program may hold it).
+#[cfg(feature = "screenshot")]
+fn amspiritlite_robot_port() -> u16 {
+    std::env::var("CPCLIB_AMSPIRITLITE_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(AMSPIRIT_LITE_ROBOT_WEB_PORT)
+}
 
 /// Retries `f` against AMSpiriT Lite/SugarBoxV2's own API for up to five
 /// seconds - both web/debug servers bind very early in their boot
@@ -1963,10 +2211,10 @@ impl UsedEmulator for AmspiritUsedEmulator {
 /// `amspiritlite_api`'s functions take.
 #[cfg(feature = "screenshot")]
 fn amspiritlite_endpoint() -> &'static str {
-    // `AMSPIRIT_LITE_ROBOT_WEB_PORT` is fixed, so this is fixed too -
+    // the port is fixed for the process, so this is fixed too -
     // leaked once rather than formatted on every single call.
     static ENDPOINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ENDPOINT.get_or_init(|| format!("http://127.0.0.1:{AMSPIRIT_LITE_ROBOT_WEB_PORT}"))
+    ENDPOINT.get_or_init(|| format!("http://127.0.0.1:{}", amspiritlite_robot_port()))
 }
 
 /// The port `args_for_emu` gives to a Robot-launched bemu (`--debug-port`): its HTTP API is the
@@ -1978,6 +2226,72 @@ const BEMU_ROBOT_PORT: u16 = 8768;
 fn bemu_endpoint() -> &'static str {
     static ENDPOINT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ENDPOINT.get_or_init(|| format!("http://127.0.0.1:{BEMU_ROBOT_PORT}"))
+}
+
+/// The port of CPCSyntaxError's command API for a Robot-launched instance (`--api=PORT`).
+#[cfg(feature = "screenshot")]
+const CPCSE_ROBOT_API_PORT: u16 = 8769;
+
+/// One request to CPCSyntaxError's command API (a line of JSON each way).
+#[cfg(feature = "screenshot")]
+fn cpcse_request(cmd: serde_json::Value) -> Result<serde_json::Value, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let stream = std::net::TcpStream::connect(("127.0.0.1", CPCSE_ROBOT_API_PORT))
+        .map_err(|e| format!("CPCSyntaxError's command API: {e}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
+    writer
+        .write_all(format!("{cmd}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let answer: serde_json::Value =
+        serde_json::from_str(line.trim()).map_err(|e| format!("{e}: {line}"))?;
+    if answer.get("ok").and_then(|o| o.as_bool()) == Some(true) {
+        Ok(answer)
+    }
+    else {
+        Err(format!("CPCSyntaxError refused {cmd}: {answer}"))
+    }
+}
+
+impl UsedEmulator for CpcSyntaxErrorUsedEmulator {
+    /// The emulated screen, from its command API (`screenshot file.png`); the window
+    /// (its menus and panels included) when the API does not answer.
+    #[cfg(feature = "screenshot")]
+    fn screenshot(robot: &mut RobotImpl<Self>) -> Screenshot {
+        let shot = (|| {
+            let file = camino_tempfile::Builder::new()
+                .suffix(".png")
+                .tempfile()
+                .map_err(|e| e.to_string())?
+                .into_temp_path();
+            let path = file.to_path_buf();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                match cpcse_request(serde_json::json!({"cmd": "screenshot", "path": path.as_str()})) {
+                    Ok(_) => break,
+                    Err(e) if std::time::Instant::now() >= deadline => return Err(e),
+                    Err(_) => std::thread::sleep(Duration::from_millis(250))
+                }
+            }
+            xcap::image::open(&path)
+                .map(|i| i.into_rgba8())
+                .map_err(|e| format!("CPCSyntaxError's screenshot {path}: {e}"))
+        })();
+        match shot {
+            Ok(img) => img,
+            Err(_) => {
+                robot.window.as_ref().map(|w| w.capture_image()).unwrap_or_else(|| {
+                    panic!("Emulator screenshot is not available for this emulator. This is a bug, please report it")
+                })
+            }
+        }
+    }
 }
 
 impl UsedEmulator for BemuUsedEmulator {
@@ -2690,6 +3004,7 @@ pub(crate) enum Robot {
     Emulator1984(RobotImpl<Emulator1984UsedEmulator>),
     CpcSyntaxError(RobotImpl<CpcSyntaxErrorUsedEmulator>),
     Koncepcja(RobotImpl<KoncepcjaUsedEmulator>),
+    DrawnCpc(RobotImpl<DrawnCpcUsedEmulator>),
     TuxApe(RobotImpl<TuxApeUsedEmulator>),
     Bemu(RobotImpl<BemuUsedEmulator>),
     #[cfg(feature = "screenshot")]
@@ -2729,6 +3044,7 @@ used_emulators!(
     AmspiritUsedEmulator => Amspirit,
     SugarBoxV2UsedEmulator => SugarboxV2,
     BemuUsedEmulator => Bemu,
+    CpcSyntaxErrorUsedEmulator => CpcSyntaxError,
 );
 used_emulators! {
     CpcecUsedEmulator => Cpcec,
@@ -2739,8 +3055,8 @@ used_emulators! {
     CapriceForeverUsedEmulator => CapriceForever,
     CadenceUsedEmulator => Cadence,
     Emulator1984UsedEmulator => Emulator1984,
-    CpcSyntaxErrorUsedEmulator => CpcSyntaxError,
     KoncepcjaUsedEmulator => Koncepcja,
+    DrawnCpcUsedEmulator => DrawnCpc,
     TuxApeUsedEmulator => TuxApe,
 }
 
@@ -2875,6 +3191,7 @@ impl Robot {
             Robot::Emulator1984(r) => r,
             Robot::CpcSyntaxError(r) => r,
             Robot::Koncepcja(r) => r,
+            Robot::DrawnCpc(r) => r,
             Robot::TuxApe(r) => r,
             Robot::Bemu(r) => r,
             #[cfg(feature = "screenshot")]
@@ -2960,6 +3277,9 @@ impl Robot {
             },
             Emulator::TuxApe(_) => {
                 RobotImpl::<TuxApeUsedEmulator>::from((window, events_manager, emu)).into()
+            },
+            Emulator::DrawnCpc(_) => {
+                RobotImpl::<DrawnCpcUsedEmulator>::from((window, events_manager, emu)).into()
             },
             Emulator::Bemu(_) => {
                 RobotImpl::<BemuUsedEmulator>::from((window, events_manager, emu)).into()
@@ -3146,6 +3466,30 @@ impl RobotHandle {
         o: &E,
         headless_display: Option<HeadlessDisplay>
     ) -> Result<Self, String> {
+        // ACE takes its machine from its configuration file, not its command line: a CPC
+        // (the CRTC asked for, no cartridge) or a Plus (CRTC 3, the cartridge)
+        if let Some(version) = emu.ace_version() {
+            let mut ace_conf = AceConfig::open_or_default(version.config_file());
+            ace_conf.sanitize();
+            match &conf.cartridge {
+                Some(cpr) => {
+                    let cpr = std::path::absolute(cpr).map_err(|e| e.to_string())?;
+                    ace_conf.select_crtc(Crtc::Three);
+                    ace_conf.set("CARTRIDGE", cpr.display());
+                },
+                None => {
+                    ace_conf.remove_cartridge();
+                    ace_conf.select_crtc(conf.crtc.unwrap_or_default());
+                }
+            }
+            ace_conf.save().map_err(|e| e.to_string())?;
+        }
+        // Cadence has no command line: it opens the media of its settings file, and runs a
+        // cartridge as soon as it is inserted
+        if let Emulator::Cadence(_) = emu {
+            cadence_set_media(conf)?;
+        }
+
         let (t_emu, mut t_conf, t_o) = (emu.clone(), conf.clone(), o.clone());
         t_conf.robot_api = true;
         std::thread::spawn(move || {
@@ -3749,6 +4093,8 @@ pub enum Emu {
     #[value(alias = "cpcsyntaxerror")]
     Cpcse,
     Koncepcja,
+    /// DrawnCPC, a CPC 6128 (a disc or a tape, no snapshot)
+    Drawncpc,
     /// TuxAPE, a WinAPE-like emulator for Linux
     Tuxape,
     #[value(alias = "1984")]
@@ -3918,6 +4264,15 @@ pub fn list_emulators() -> Vec<EmulatorListEntry> {
             debuggable: false,
             debugger_launch_id: None,
             installed: Emulator::Koncepcja(Default::default())
+                .configuration::<()>()
+                .is_cached()
+        },
+        EmulatorListEntry {
+            id: id(Emu::Drawncpc),
+            label: "DrawnCPC",
+            debuggable: false,
+            debugger_launch_id: None,
+            installed: Emulator::DrawnCpc(Default::default())
                 .configuration::<()>()
                 .is_cached()
         },
@@ -4149,6 +4504,7 @@ fn emulator_from_choice(choice: Emu) -> Result<Emulator, String> {
         Emu::Cadence => Emulator::Cadence(Default::default()),
         Emu::Cpcse => Emulator::CpcSyntaxError(Default::default()),
         Emu::Koncepcja => Emulator::Koncepcja(Default::default()),
+        Emu::Drawncpc => Emulator::DrawnCpc(Default::default()),
         Emu::Tuxape => Emulator::TuxApe(Default::default()),
         Emu::Emulator1984 => Emulator::Emulator1984(Default::default()),
         Emu::Emulator1984Js => {
@@ -5098,6 +5454,7 @@ mod tests {
             drive_a: Some(Utf8PathBuf::from("test.dsk")),
             drive_b: Some(Utf8PathBuf::from("data.dsk")),
             snapshot: Some(Utf8PathBuf::from("game.sna")),
+            cartridge: None,
             auto_run: Some("DISC".to_string()),
             auto_type: None,
             memory: Some(512),
@@ -5319,6 +5676,11 @@ mod tests {
         let args = conf
             .args_for_emu(&emu, &cpclib_common::event::DiscardObserver)
             .expect("args");
+        // macOS: its configuration file (the ROMs) comes first, `--cfg_file=` in its bundle
+        let args = args
+            .into_iter()
+            .filter(|a| !a.starts_with("--cfg_file="))
+            .collect::<Vec<_>>();
 
         assert_eq!(args.len(), 3, "{args:?}");
         assert!(args[0].ends_with("a.dsk"), "{args:?}");
@@ -5363,6 +5725,7 @@ mod tests {
             Emu::Cadence,
             Emu::Cpcse,
             Emu::Koncepcja,
+            Emu::Drawncpc,
             Emu::Emulator1984,
             Emu::Rvm
         ] {
