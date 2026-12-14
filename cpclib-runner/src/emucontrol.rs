@@ -388,6 +388,32 @@ impl From<&str> for HostKeys {
     }
 }
 
+/// The place of a character on a CPC keyboard, as the macOS virtual key code of the key at the
+/// same place on a US keyboard, and whether Shift is held.
+#[cfg(target_os = "macos")]
+fn cpc_key_place(c: char) -> Option<(bool, u32)> {
+    const LETTERS: [u32; 26] = [
+        0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E, 0x2D, 0x1F,
+        0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06
+    ];
+    const DIGITS: [u32; 10] = [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
+    // the CPC's shifted digits: ! " # $ % & ' ( ) and _ on 0
+    const SHIFTED_DIGITS: &str = "_!\"#$%&'()";
+    Some(match c {
+        'a'..='z' => (false, LETTERS[c as usize - 'a' as usize]),
+        'A'..='Z' => (true, LETTERS[c as usize - 'A' as usize]),
+        '0'..='9' => (false, DIGITS[c as usize - '0' as usize]),
+        '\n' => (false, 0x24),
+        ' ' => (false, 0x31),
+        '.' => (false, 0x2F),
+        ',' => (false, 0x2B),
+        _ => {
+            let digit = SHIFTED_DIGITS.find(c)?;
+            (true, DIGITS[digit])
+        }
+    })
+}
+
 impl WindowEventsManager {
     pub fn wait_a_bit() {
         std::thread::sleep(Duration::from_millis(1000 / 20));
@@ -452,6 +478,39 @@ impl WindowEventsManager {
                 }
             }
         }
+    }
+
+    /// Types s by the keys' places on a CPC keyboard, not by the characters: for an emulator that
+    /// reads where a key is (Cadence), whatever the host's layout. On a French host, `"` is the
+    /// unshifted 3 key, so typing the character gives a 3 on the CPC; here `"` is Shift + the
+    /// key of 2, as on the CPC. macOS only (its virtual key codes are places); elsewhere the
+    /// characters are typed.
+    pub fn type_text_by_place(&mut self, s: &str) {
+        #[cfg(target_os = "macos")]
+        {
+            let Self::Enigo(enigo) = self;
+            for c in s.chars() {
+                let Some((shift, code)) = cpc_key_place(c)
+                else {
+                    eprintln!("{c:?} has no place on the CPC keyboard here: not typed");
+                    continue;
+                };
+                if shift {
+                    enigo.key(Key::Shift, enigo::Direction::Press).unwrap();
+                    Self::wait_a_bit();
+                }
+                enigo.key(Key::Other(code), enigo::Direction::Press).unwrap();
+                Self::wait_a_bit();
+                enigo.key(Key::Other(code), enigo::Direction::Release).unwrap();
+                Self::wait_a_bit();
+                if shift {
+                    enigo.key(Key::Shift, enigo::Direction::Release).unwrap();
+                    Self::wait_a_bit();
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.type_text(s);
     }
 
     pub fn type_char(&mut self, c: char) {
@@ -976,10 +1035,17 @@ impl EmulatorConf {
             }
         }
 
-        if let Some(crtc) = &self.crtc
-            && let Emulator::CpcEmuPower(_) = emu
-        {
-            args.push(format!("--crtc={crtc}"));
+        if let Some(crtc) = &self.crtc {
+            match emu {
+                Emulator::CpcEmuPower(_) => args.push(format!("--crtc={crtc}")),
+                Emulator::CpcSyntaxError(_) => {
+                    args.push("--crtc".to_owned());
+                    args.push(crtc.to_string());
+                },
+                Emulator::Emulator1984(_) => args.push(format!("--crtc=type{crtc}")),
+                Emulator::Koncepcja(_) => args.push(format!("--override=system.crtc_type={crtc}")),
+                _ => {}
+            }
         }
 
         // is it really usefull ? seems it is really done by playing with the conf files
@@ -1379,6 +1445,62 @@ impl EmulatorConf {
 /// A file for CPCemu's command line: its options start with `/`, so an
 /// absolute Unix path (`/Users/...` reads as the option `/U`) is given
 /// relative to the folder it runs in (its executable's, `RunInDir::AppDir`).
+/// AMSpiriT Lite's configuration (`key=value` lines), in `~/.config/amspirit-lite`
+fn amspiritlite_config_file() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|d| {
+        if cfg!(target_os = "windows") {
+            d.config_dir().join("amspirit-lite").join("amspirit-lite.conf")
+        }
+        else {
+            d.home_dir().join(".config").join("amspirit-lite").join("amspirit-lite.conf")
+        }
+    })
+}
+
+/// A 6128+ on CRTC 3 for a cartridge, else a 6128 on the CRTC asked for (0 by default)
+fn amspiritlite_set_machine(conf: &EmulatorConf) -> Result<(), String> {
+    let Some(file) = amspiritlite_config_file()
+    else {
+        return Ok(());
+    };
+    let (model, crtc) = if conf.cartridge.is_some() {
+        ("6128+", 3)
+    }
+    else {
+        ("6128", conf.crtc.unwrap_or_default() as u8)
+    };
+    set_flat_keys(&file, &[("cpc_model", model.to_owned()), ("crtc", crtc.to_string())])
+}
+
+/// Sets `key=value` lines of a flat configuration file (the others kept, the missing ones added)
+fn set_flat_keys(file: &std::path::Path, wanted: &[(&str, String)]) -> Result<(), String> {
+    let content = std::fs::read_to_string(file).unwrap_or_default();
+    let mut done = vec![false; wanted.len()];
+    let mut lines: Vec<String> = content
+        .lines()
+        .map(|line| {
+            if let Some((key, _)) = line.split_once('=')
+                && let Some(i) = wanted.iter().position(|(k, _)| *k == key.trim())
+            {
+                done[i] = true;
+                format!("{}={}", wanted[i].0, wanted[i].1)
+            }
+            else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    for (i, (key, value)) in wanted.iter().enumerate() {
+        if !done[i] {
+            lines.push(format!("{key}={value}"));
+        }
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(file, lines.join("\n") + "\n").map_err(|e| e.to_string())
+}
+
 /// Cadence's settings (an INI file: `[media] cartridge=`, `disk_a=`), in its data folder
 fn cadence_settings_file() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|d| d.data_dir().join("Cadence").join("settings.cfg"))
@@ -1841,9 +1963,15 @@ pub(crate) trait UsedEmulator: Sized {
     /// has its own, more direct way to inject text.
     fn type_text(robot: &mut RobotImpl<Self>, s: &str)
     where Self: Sized {
+        // the keys go to the window in front: without the emulator's own, they would go to
+        // whatever has the focus (a terminal, an editor...)
         #[cfg(feature = "screenshot")]
-        if let Some(w) = robot.window.as_ref() {
-            w.bring_to_front();
+        match robot.window.as_ref() {
+            Some(w) => w.bring_to_front(),
+            None => {
+                eprintln!("no window of the emulator: \"{s}\" is not typed");
+                return;
+            }
         }
         robot.events_manager.type_text(s);
     }
@@ -2256,6 +2384,21 @@ fn cpcse_request(cmd: serde_json::Value) -> Result<serde_json::Value, String> {
     }
     else {
         Err(format!("CPCSyntaxError refused {cmd}: {answer}"))
+    }
+}
+
+impl UsedEmulator for CadenceUsedEmulator {
+    /// Cadence reads where a key is: the text is typed by the CPC keyboard's places
+    fn type_text(robot: &mut RobotImpl<Self>, s: &str) {
+        #[cfg(feature = "screenshot")]
+        match robot.window.as_ref() {
+            Some(w) => w.bring_to_front(),
+            None => {
+                eprintln!("no window of the emulator: \"{s}\" is not typed");
+                return;
+            }
+        }
+        robot.events_manager.type_text_by_place(s);
     }
 }
 
@@ -3045,6 +3188,7 @@ used_emulators!(
     SugarBoxV2UsedEmulator => SugarboxV2,
     BemuUsedEmulator => Bemu,
     CpcSyntaxErrorUsedEmulator => CpcSyntaxError,
+    CadenceUsedEmulator => Cadence,
 );
 used_emulators! {
     CpcecUsedEmulator => Cpcec,
@@ -3053,7 +3197,6 @@ used_emulators! {
     CpcEmuUsedEmulator => CpcEmu,
     RetroVmUsedEmulator => RetroVm,
     CapriceForeverUsedEmulator => CapriceForever,
-    CadenceUsedEmulator => Cadence,
     Emulator1984UsedEmulator => Emulator1984,
     KoncepcjaUsedEmulator => Koncepcja,
     DrawnCpcUsedEmulator => DrawnCpc,
@@ -3488,6 +3631,11 @@ impl RobotHandle {
         // cartridge as soon as it is inserted
         if let Emulator::Cadence(_) = emu {
             cadence_set_media(conf)?;
+        }
+        // AMSpiriT Lite remembers the machine of its last run (a cartridge leaves it a 6128+ on
+        // CRTC 3): the machine asked for is written in its configuration file
+        if let Emulator::AmspiritLite(_) = emu {
+            amspiritlite_set_machine(conf)?;
         }
 
         let (t_emu, mut t_conf, t_o) = (emu.clone(), conf.clone(), o.clone());
