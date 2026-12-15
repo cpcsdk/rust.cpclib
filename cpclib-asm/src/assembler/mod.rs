@@ -4373,15 +4373,23 @@ impl Env {
     }
 
     fn build_crunched_section_env(&mut self, span: Option<&Z80Span>) -> Self {
+        let code_address = self.logical_code_address();
         let mut crunched_env = self.clone();
         crunched_env.crunched_section_state = CrunchedSectionState::new(span.cloned()).into();
-        // codeadr stays the same
+        // The bytes to crunch are produced from address 0 of the base memory. The active page is found from
+        // output_address and ga_mmr, so both are set BEFORE its page information is reset: otherwise, in a
+        // BANK section (ga_mmr != 0xC0, output_address in &4000-&7FFF), the page reset here (the bank's) is
+        // not the one written to afterwards (the base memory's at address 0), and the first byte fails with
+        // "Sync issue with output address". 0xC0: a section of more than 16K stays in the same page too.
+        crunched_env.output_address = 0;
+        crunched_env.ga_mmr = 0xC0;
+        // codeadr stays the same (that page may not be the section's: its code address is set)
+        crunched_env.active_page_info_mut().logical_codeadr = code_address;
         crunched_env.active_page_info_mut().logical_outputadr = 0;
         crunched_env.active_page_info_mut().startadr = None; // reset the counter to obtain the bytes
         crunched_env.active_page_info_mut().maxadr = 0;
         crunched_env.active_page_info_mut().output_limit = 0xFFFF; // disable limit (to be redone in the area)
         crunched_env.active_page_info_mut().protected_areas.clear(); // remove protected areas
-        crunched_env.output_address = 0;
 
         crunched_env
     }
