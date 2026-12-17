@@ -135,3 +135,28 @@ fn a_file_of_two_entries_keeps_its_header() {
     assert!(read.header().is_some());
     assert_eq!(read.content().len(), 16384);
 }
+
+#[test]
+fn more_than_eight_entries_keep_the_first_ones() {
+    // five files of two entries each: the ninth entry must not land on the first one
+    let mut dsk = disc(0xc1, 9);
+    let files: Vec<(AmsdosFileName, Vec<u8>)> = (0..5u32)
+        .map(|n| {
+            let name = AmsdosFileName::new_correct_case(0, format!("FILE{n}"), "BIN").unwrap();
+            let data: Vec<u8> = (0..22_200u32).map(|i| (i * 3 + n) as u8).collect();
+            (name, data)
+        })
+        .collect();
+    for (name, data) in &files {
+        let file = AmsdosFile::binary_file_from_buffer(name, 0x1500, 0x1500, data).unwrap();
+        AmsdosManagerMut::new_from_disc(&mut dsk, Head::A)
+            .add_file(&file, None, false, false, AmsdosAddBehavior::FailIfPresent)
+            .unwrap();
+    }
+    let manager = AmsdosManagerNonMut::new_from_disc(&dsk, Head::A);
+    assert_eq!(manager.catalog().unwrap().used_entries().count(), 10);
+    for (name, data) in &files {
+        let read = manager.get_file(*name).unwrap().unwrap();
+        assert_eq!(read.content(), &data[..], "{name:?}");
+    }
+}

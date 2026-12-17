@@ -1107,7 +1107,8 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
             .disc
             .sector_read_bytes(self.head, track, sector_id)
             .unwrap();
-        let idx_in_sector: usize = ((entry.idx & 15) << 5) as usize;
+        // 16 entries of 32 bytes per sector (in usize: as a u8, the offset of the entries 8 to 15 wraps to those of 0 to 7)
+        let idx_in_sector = (usize::from(entry.idx) & 15) << 5;
         let bytes = &mut (sector[idx_in_sector..(idx_in_sector + AmsdosEntry::len())]);
         bytes.fill(0xE5);
         self.disc
@@ -1128,7 +1129,8 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
             .disc
             .sector_read_bytes(self.head, track, sector_id)
             .unwrap();
-        let idx_in_sector: usize = ((entry.idx & 15) << 5) as usize;
+        // 16 entries of 32 bytes per sector (in usize: as a u8, the offset of the entries 8 to 15 wraps to those of 0 to 7)
+        let idx_in_sector = (usize::from(entry.idx) & 15) << 5;
         let bytes = &mut (sector[idx_in_sector..(idx_in_sector + AmsdosEntry::len())]);
         bytes.copy_from_slice(entry.as_bytes().as_ref());
         self.disc
