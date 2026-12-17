@@ -143,7 +143,8 @@ impl SymbolOutputGenerator {
             .expression_symbol()
             .iter()
             .filter(|(s, _v)| self.keep_symbol(s))
-        //    .sorted_by_key(|(s, _v)| s.to_string().to_ascii_lowercase())
+            // a stable order: the table is a hash map, and the snapshot must not change from one build to the next
+            .sorted_by_cached_key(|(s, _v)| (s.value().to_ascii_lowercase(), s.value().to_owned()))
         {
             // Get the symbol
             let k = k.value();
@@ -174,6 +175,7 @@ impl SymbolOutputGenerator {
             .expression_symbol()
             .iter()
             .filter(|(s, _)| self.keep_symbol(s))
+            .sorted_by_cached_key(|(s, _)| (s.value().to_ascii_lowercase(), s.value().to_owned()))
         {
             // Get the symbol
             let k = k.value();
@@ -210,7 +212,8 @@ impl SymbolOutputGenerator {
             .expression_symbol()
             .iter()
             .filter(|(s, _v)| self.keep_symbol(s))
-            .sorted_by_key(|(s, _v)| s.to_string().to_ascii_lowercase())
+            // case-insensitive, then exact: names differing only by case (bt_step, BT_STEP) keep one order
+            .sorted_by_cached_key(|(s, _v)| (s.value().to_ascii_lowercase(), s.value().to_owned()))
         {
             let (line, w2) = format.format(k, v);
             writeln!(w, "{line}")?;
