@@ -360,21 +360,30 @@ impl BndBuilderCommand {
             Ok(None)
         }
         else {
-            std::thread::sleep(Duration::from_millis(2000)); // duration to wait
+            // Without --watch, the next target of the list is built at once and the state stays NoWatch:
+            // turning it into WatchNextRounds made request_watch() true after the last target, and bndbuild
+            // then looped for ever (sleeping, every target up to date) instead of exiting.
+            let watch = if watch.request_watch() {
+                std::thread::sleep(Duration::from_millis(2000)); // duration to wait
+                WatchState::WatchNextRounds {
+                    last_build: last_build.unwrap_or_else(|| {
+                        watch.last_build().cloned().unwrap_or_else(|| {
+                            // Fallback to current time if metadata is unavailable
+                            tgt.metadata()
+                                .ok()
+                                .and_then(|m| m.modified().ok())
+                                .unwrap_or_else(std::time::SystemTime::now)
+                        })
+                    })
+                }
+            }
+            else {
+                WatchState::NoWatch
+            };
             Ok(Some(BndBuilderCommand {
                 inner: BndBuilderCommandInner::Build {
                     targets: init_targets,
-                    watch: WatchState::WatchNextRounds {
-                        last_build: last_build.unwrap_or_else(|| {
-                            watch.last_build().cloned().unwrap_or_else(|| {
-                                // Fallback to current time if metadata is unavailable
-                                tgt.metadata()
-                                    .ok()
-                                    .and_then(|m| m.modified().ok())
-                                    .unwrap_or_else(std::time::SystemTime::now)
-                            })
-                        })
-                    },
+                    watch,
                     current_step,
                     builder
                 },
