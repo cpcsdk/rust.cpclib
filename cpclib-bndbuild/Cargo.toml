@@ -38,6 +38,7 @@ cpclib-cprcli.workspace = true
 fs-err.workspace = true
 cpclib-imgconverter = { workspace = true, features = ["xferlib"] }
 cpclib-xfertool.workspace = true
+cpclib-devcart = { workspace = true, features = ["cli"] }
 cpclib-cslcli.workspace = true
 hxcfe_cli = { workspace = true, optional = true }
 

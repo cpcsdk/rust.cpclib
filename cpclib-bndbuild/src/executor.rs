@@ -33,6 +33,7 @@ use crate::runners::cpc2img::CpcToImgRunner;
 use crate::runners::cprcli::CprCliRunner;
 use crate::runners::crunch::CrunchRunner;
 use crate::runners::csl::CslRunner;
+use crate::runners::devcart::DevCartRunner;
 use crate::runners::disassembler::{BdasmRunner, Disassembler};
 use crate::runners::disc::DiscManagerRunner;
 use crate::runners::echo::EchoRunner;
@@ -355,6 +356,9 @@ pub(crate) fn execute_redirected<E: BndBuilderObserver + 'static>(
         },
         InnerTask::Xfer(_) => {
             XferRunner::default().run_redirected(task.args(), observer, stdin, stdout)
+        },
+        InnerTask::DevCart(_) => {
+            DevCartRunner::default().run_redirected(task.args(), observer, stdin, stdout)
         },
         InnerTask::Cpr(_) => {
             CprCliRunner::default().run_redirected(task.args(), observer, stdin, stdout)
