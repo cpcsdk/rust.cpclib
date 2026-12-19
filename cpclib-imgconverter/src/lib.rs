@@ -884,41 +884,51 @@ where
     if matches.get_flag("SKIP_ODD_PIXELS") {
         transformations = transformations.skip_odd_pixels();
     }
-    if matches.contains_id("PIXEL_COLUMN_START") {
-        transformations = transformations.column_start(
-            matches
-                .get_one::<String>("PIXEL_COLUMN_START")
-                .unwrap()
-                .parse::<u16>()
-                .unwrap()
-        )
-    }
-    if matches.contains_id("PIXEL_LINE_START") {
-        transformations = transformations.line_start(
-            matches
-                .get_one::<String>("PIXEL_LINE_START")
-                .unwrap()
-                .parse::<u16>()
-                .unwrap()
-        )
-    }
-    if matches.contains_id("PIXEL_COLUMNS_KEPT") {
-        transformations = transformations.columns_kept(
-            matches
-                .get_one::<String>("PIXEL_COLUMNS_KEPT")
-                .unwrap()
-                .parse::<u16>()
-                .unwrap()
-        )
-    }
-    if matches.contains_id("PIXEL_LINES_KEPT") {
-        transformations = transformations.lines_kept(
-            matches
-                .get_one::<String>("PIXEL_LINES_KEPT")
-                .unwrap()
-                .parse::<u16>()
-                .unwrap()
-        )
+    // --columnstart/--linestart/--columnskept/--lineskept crop the SOURCE
+    // picture. In the exact-transfer pipeline its pixels are the pixels of
+    // the result, so the crop is a transformation as any other. In the
+    // true-color pipeline the picture is resized first: there the crop is
+    // given to the conversion, which applies it before the resize (as a
+    // transformation it would cut the resized picture, with numbers meant for
+    // the source).
+    let crop_arg = |id: &str| -> anyhow::Result<Option<u32>> {
+        matches
+            .get_one::<String>(id)
+            .map(|v| {
+                v.parse::<u32>()
+                    .map_err(|e| anyhow::anyhow!("Wrong value {v:?} for {id}: {e}"))
+            })
+            .transpose()
+    };
+    let crop_x = crop_arg("PIXEL_COLUMN_START")?;
+    let crop_y = crop_arg("PIXEL_LINE_START")?;
+    let crop_width = crop_arg("PIXEL_COLUMNS_KEPT")?;
+    let crop_height = crop_arg("PIXEL_LINES_KEPT")?;
+    let true_color = true_color_pipeline_requested(matches);
+    let source_crop = (true_color
+        && (crop_x.is_some() || crop_y.is_some() || crop_width.is_some() || crop_height.is_some()))
+    .then(|| {
+        cpclib::image::convert::SourceCrop {
+            x: crop_x.unwrap_or(0),
+            y: crop_y.unwrap_or(0),
+            width: crop_width,
+            height: crop_height
+        }
+    });
+    if !true_color {
+        let as_u16 = |v: u32| v.min(u16::MAX as u32) as u16;
+        if let Some(v) = crop_x {
+            transformations = transformations.column_start(as_u16(v));
+        }
+        if let Some(v) = crop_y {
+            transformations = transformations.line_start(as_u16(v));
+        }
+        if let Some(v) = crop_width {
+            transformations = transformations.columns_kept(as_u16(v));
+        }
+        if let Some(v) = crop_height {
+            transformations = transformations.lines_kept(as_u16(v));
+        }
     }
 
     let sub_sna = matches.subcommand_matches("sna");
@@ -938,7 +948,7 @@ where
     let output_format = get_output_format(matches).map_err(anyhow::Error::msg)?;
     let mode: Mode = output_mode.into();
 
-    let conversion = if true_color_pipeline_requested(matches) {
+    let conversion = if true_color {
         let (target_width, target_height) = match &output_format {
             OutputFormat::CPCMemory {
                 output_dimension, ..
@@ -950,6 +960,14 @@ where
             },
             _ => {
                 let (source_width, source_height) = image::image_dimensions(input_file)?;
+                // (the size of what the crop keeps, when there is one)
+                let (source_width, source_height) = match &source_crop {
+                    Some(crop) => {
+                        let (_, _, width, height) = crop.resolve(source_width, source_height);
+                        (width, height)
+                    },
+                    None => (source_width, source_height)
+                };
                 let sub = sub_sprite.or(sub_tile);
                 let width = sub
                     .and_then(|m| m.get_one::<u32>("OUT_WIDTH"))
@@ -1017,6 +1035,7 @@ where
             input_file,
             mode,
             cpclib::image::convert::TrueColorParams {
+                source_crop,
                 resize_filter,
                 dither,
                 max_colors,
