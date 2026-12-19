@@ -210,3 +210,87 @@ fn out_width_and_out_height_resize_before_conversion() {
         "expected a 6-line-tall sprite, got: {conf}"
     );
 }
+
+/// `--columnstart`/`--columnskept`/`--linestart`/`--lineskept` select a part
+/// of the SOURCE picture. With `--out-width`/`--out-height` they used to be
+/// applied to the already resized picture, with numbers meant for the
+/// source: a slice out of range, and a panic. The part is now cut before the
+/// resize, which then fills the requested size with it.
+#[test]
+fn a_source_crop_is_applied_before_the_resize() {
+    let conf_out = std::env::temp_dir().join("cpclib_tc_crop_resize.asm");
+    let sprite_out = std::env::temp_dir().join("cpclib_tc_crop_resize.spr");
+    let _ = std::fs::remove_file(&conf_out);
+    let _ = std::fs::remove_file(&sprite_out);
+
+    run(&[
+        "img2cpc",
+        "--mode",
+        "0",
+        "--columnstart",
+        "16",
+        "--columnskept",
+        "40",
+        "--linestart",
+        "8",
+        "--lineskept",
+        "48",
+        FIXTURE,
+        "sprite",
+        "--out-width",
+        "8",
+        "--out-height",
+        "6",
+        "-o",
+        sprite_out.to_str().unwrap(),
+        "-c",
+        conf_out.to_str().unwrap()
+    ])
+    .expect("the conversion must succeed");
+
+    let conf = std::fs::read_to_string(&conf_out).expect("the configuration file must exist");
+    let _ = std::fs::remove_file(&conf_out);
+    let _ = std::fs::remove_file(&sprite_out);
+
+    assert!(conf.contains("_WIDTH equ 4"), "got: {conf}");
+    assert!(conf.contains("_HEIGHT equ 6"), "got: {conf}");
+}
+
+/// Without an explicit output size, the true-color result has the size of
+/// what the crop keeps (clamped to the 64x64 fixture: 20 columns from 50
+/// leave 14 of them, i.e. 7 bytes in mode 0).
+#[test]
+fn a_source_crop_alone_gives_the_size_of_the_true_color_result() {
+    let conf_out = std::env::temp_dir().join("cpclib_tc_crop_only.asm");
+    let sprite_out = std::env::temp_dir().join("cpclib_tc_crop_only.spr");
+    let _ = std::fs::remove_file(&conf_out);
+    let _ = std::fs::remove_file(&sprite_out);
+
+    run(&[
+        "img2cpc",
+        "--mode",
+        "0",
+        "--dither",
+        "floyd-steinberg",
+        "--columnstart",
+        "50",
+        "--columnskept",
+        "20",
+        "--lineskept",
+        "10",
+        FIXTURE,
+        "sprite",
+        "-o",
+        sprite_out.to_str().unwrap(),
+        "-c",
+        conf_out.to_str().unwrap()
+    ])
+    .expect("the conversion must succeed");
+
+    let conf = std::fs::read_to_string(&conf_out).expect("the configuration file must exist");
+    let _ = std::fs::remove_file(&conf_out);
+    let _ = std::fs::remove_file(&sprite_out);
+
+    assert!(conf.contains("_WIDTH equ 7"), "got: {conf}");
+    assert!(conf.contains("_HEIGHT equ 10"), "got: {conf}");
+}

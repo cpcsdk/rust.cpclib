@@ -117,27 +117,34 @@ impl<C: AmstradColor> Transformation<C> {
                 res.remove_odd_columns();
                 res
             },
+            // The four crops are clamped to the image: asking for more than
+            // there is keeps what there is (an empty image at worst) instead
+            // of panicking on a slice out of range.
             Transformation::SkipLeftPixelColumns(amount) => {
+                let start = (*amount as usize).min(matrix.width() as usize);
                 matrix.window(
-                    *amount as _,
+                    start,
                     0,
-                    matrix.width().saturating_sub(*amount as _) as _,
+                    matrix.width() as usize - start,
                     matrix.height() as _
                 )
             },
             Transformation::SkipTopPixelLines(amount) => {
+                let start = (*amount as usize).min(matrix.height() as usize);
                 matrix.window(
-                    0 as _,
-                    *amount as _,
+                    0,
+                    start,
                     matrix.width() as _,
-                    matrix.height().saturating_sub(*amount as _) as _
+                    matrix.height() as usize - start
                 )
             },
-            Transformation::KeepLeftPixelColumns(usize) => {
-                matrix.window(0, 0, *usize as _, matrix.height() as _)
+            Transformation::KeepLeftPixelColumns(amount) => {
+                let width = (*amount as usize).min(matrix.width() as usize);
+                matrix.window(0, 0, width, matrix.height() as _)
             },
-            Transformation::KeepTopPixelLines(usize) => {
-                matrix.window(0, 0, matrix.width() as _, *usize as _)
+            Transformation::KeepTopPixelLines(amount) => {
+                let height = (*amount as usize).min(matrix.height() as usize);
+                matrix.window(0, 0, matrix.width() as _, height)
             },
             Transformation::BlankLines {
                 pattern,
@@ -1853,6 +1860,28 @@ impl<C: AmstradColor> ImageConverter<C> {
 #[cfg(test)]
 mod tests {
     use crate::transfer::*;
+
+    /// A crop larger than the image keeps what there is: it used to panic
+    /// on a slice out of range.
+    #[test]
+    fn crops_are_clamped_to_the_image() {
+        use crate::ink::Ink;
+
+        let matrix = ColorMatrix::<Ink>::new(8, 4);
+        let size = |t: Transformation<Ink>| {
+            let res = t.apply(&matrix);
+            (res.width(), res.height())
+        };
+
+        assert_eq!(size(Transformation::KeepLeftPixelColumns(3)), (3, 4));
+        assert_eq!(size(Transformation::KeepLeftPixelColumns(740)), (8, 4));
+        assert_eq!(size(Transformation::KeepTopPixelLines(3)), (8, 3));
+        assert_eq!(size(Transformation::KeepTopPixelLines(740)), (8, 4));
+        assert_eq!(size(Transformation::SkipLeftPixelColumns(3)), (5, 4));
+        assert_eq!(size(Transformation::SkipLeftPixelColumns(740)), (0, 4));
+        assert_eq!(size(Transformation::SkipTopPixelLines(3)), (8, 1));
+        assert_eq!(size(Transformation::SkipTopPixelLines(740)).1, 0);
+    }
 
     #[test]
     fn overscan_test() {

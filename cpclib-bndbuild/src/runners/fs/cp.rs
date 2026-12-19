@@ -18,6 +18,28 @@ struct CpArgs {
 
 crate::define_fs_runner_struct!(CpRunner, CpArgs);
 
+/// Give the current date to a freshly copied file (to each file of a copied
+/// directory).
+///
+/// The copy of the OS can keep the modification date of the source (macOS
+/// clones the file, date included). For a build tool this is wrong: a target
+/// that `cp` has just produced must be newer than whatever was built from
+/// its previous content, or its dependents are never rebuilt.
+fn touch(path: &std::path::Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        for entry in fs_err::read_dir(path)? {
+            touch(&entry?.path())?;
+        }
+        Ok(())
+    }
+    else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .set_modified(std::time::SystemTime::now())
+    }
+}
+
 impl<E: EventObserver> Runner for CpRunner<E> {
     type EventObserver = E;
 
@@ -53,6 +75,13 @@ impl<E: EventObserver> Runner for CpRunner<E> {
                             "Error when copying directory {from} to {to}. {e}.\n"
                         ))
                     })
+                    .and_then(|_| {
+                        touch(to.as_std_path()).map_err(|e| {
+                            error.push_str(&format!(
+                                "Error when updating the date of {to}. {e}.\n"
+                            ))
+                        })
+                    })
                     .map(|_| {
                         fn count_files(path: &std::path::Path) -> usize {
                             match fs_err::metadata(path) {
@@ -79,6 +108,13 @@ impl<E: EventObserver> Runner for CpRunner<E> {
                 fs_err::copy(from, &to)
                     .map_err(|e| {
                         error.push_str(&format!("Error when copying {from} to {to}. {e}.\n"))
+                    })
+                    .and_then(|success| {
+                        touch(to.as_std_path()).map(|_| success).map_err(|e| {
+                            error.push_str(&format!(
+                                "Error when updating the date of {to}. {e}.\n"
+                            ))
+                        })
                     })
                     .map(|success| {
                         o.emit_stdout(&format!("Copied {from} to {to} ({success} bytes)."))
@@ -164,6 +200,33 @@ mod test {
             .unwrap();
         assert!(dst.exists());
         assert!(src.exists());
+    }
+
+    /// A copy is a new file for the build: it must not inherit the (old)
+    /// date of its source, or what depends on it is not rebuilt.
+    #[test]
+    fn test_copy_is_newer_than_its_source() {
+        let mut src = camino_tempfile::NamedUtf8TempFile::new().unwrap();
+        let dst = camino_tempfile::NamedUtf8TempFile::new().unwrap();
+        src.as_file_mut().write_all("test".as_bytes()).unwrap();
+
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        src.as_file().set_modified(old).unwrap();
+
+        let src = src.into_temp_path();
+        let dst = dst.into_temp_path();
+        fs_err::remove_file(&dst).unwrap();
+
+        let cp = CpRunner::default();
+        cp.inner_run(&[src.to_string(), dst.to_string()], &())
+            .unwrap();
+
+        let modified = |p: &str| fs_err::metadata(p).unwrap().modified().unwrap();
+        assert!(modified(dst.as_str()) > modified(src.as_str()));
+        assert!(
+            modified(dst.as_str()) > old + std::time::Duration::from_secs(1800),
+            "the copy kept the date of its source"
+        );
     }
 
     #[test]

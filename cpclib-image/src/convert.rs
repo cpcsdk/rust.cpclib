@@ -61,8 +61,38 @@ impl DitherAlgorithm {
     }
 }
 
+/// The part of the source picture [`convert_true_color`] reads, in pixels
+/// of the source: everything else is dropped before the resize. A part that
+/// runs past the picture is clamped to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SourceCrop {
+    /// Pixel columns skipped on the left
+    pub x: u32,
+    /// Pixel lines skipped at the top
+    pub y: u32,
+    /// Pixel columns kept; `None`: up to the right edge
+    pub width: Option<u32>,
+    /// Pixel lines kept; `None`: down to the bottom edge
+    pub height: Option<u32>
+}
+
+impl SourceCrop {
+    /// The `(x, y, width, height)` actually read in a picture of the given
+    /// size: never outside of it.
+    pub fn resolve(&self, source_width: u32, source_height: u32) -> (u32, u32, u32, u32) {
+        let x = self.x.min(source_width);
+        let y = self.y.min(source_height);
+        let width = self.width.unwrap_or(u32::MAX).min(source_width - x);
+        let height = self.height.unwrap_or(u32::MAX).min(source_height - y);
+        (x, y, width, height)
+    }
+}
+
 /// Parameters for [`convert_true_color`].
 pub struct TrueColorParams<C: AmstradColor> {
+    /// The part of the source to convert (before the resize); `None`: all
+    /// of it.
+    pub source_crop: Option<SourceCrop>,
     pub resize_filter: ResizeFilter,
     pub dither: DitherAlgorithm,
     /// Caps automatic palette selection below the mode's own budget; `None`
@@ -112,6 +142,21 @@ where
     let img = im::open(input_file.as_ref())
         .map_err(|e| anyhow::anyhow!("Unable to open {:?}: {e}", input_file.as_ref()))?
         .to_rgb8();
+    let img = match params.source_crop {
+        Some(crop) => {
+            let (x, y, width, height) = crop.resolve(img.width(), img.height());
+            if width == 0 || height == 0 {
+                anyhow::bail!(
+                    "Nothing left of {:?} ({}x{}) once cropped at ({x}, {y})",
+                    input_file.as_ref(),
+                    img.width(),
+                    img.height()
+                );
+            }
+            im::imageops::crop_imm(&img, x, y, width, height).to_image()
+        },
+        None => img
+    };
     let resized = resize::resize_to_target(
         &img,
         params.target_width,
@@ -193,6 +238,7 @@ mod tests {
             utf8_path,
             Mode::One,
             TrueColorParams {
+                source_crop: None,
                 resize_filter: ResizeFilter::Nearest,
                 dither: DitherAlgorithm::FloydSteinberg,
                 max_colors: None,
