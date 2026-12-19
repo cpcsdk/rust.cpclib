@@ -5977,18 +5977,27 @@ impl Env {
         }
 
         // generate the bytes
-        visit_processed_tokens(code, self).map_err(|e| {
-            Box::new(AssemblerError::RepeatIssue {
-                error: e,
-                span: span.cloned(),
-                repetition: iteration as _
-            })
-        })?;
+        let body_result = visit_processed_tokens(code, self);
 
         // handle the end of visibility of unique labels
         self.symbols_mut().pop_seed();
         if let Some(_counter_value) = &counter_value {
             self.symbols_mut().pop_counter_value();
+        }
+
+        if let Err(e) = body_result {
+            // The loop is abandoned: its counter must not outlive it. An
+            // error can be deferred to a later pass (a crunched section does
+            // that with unknown symbols), and a counter left defined would
+            // then hide it behind a "Counter already exists" error.
+            if let Some(counter_name) = counter_name {
+                let _ = self.symbols_mut().remove_symbol(counter_name);
+            }
+            return Err(Box::new(AssemblerError::RepeatIssue {
+                error: e,
+                span: span.cloned(),
+                repetition: iteration as _
+            }));
         }
 
         Ok(())
