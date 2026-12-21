@@ -3031,6 +3031,23 @@ pub fn parse_db_or_dw_or_str(
     }
 }
 
+/// A balanced `( ... )` group inside a raw macro argument, e.g. `(ix+1)`.
+fn raw_macro_arg_paren_group(input: &mut InnerZ80Span) -> ModalResult<(), Z80ParserError> {
+    (
+        '(',
+        repeat::<_, _, (), _, _>(
+            0..,
+            alt((
+                raw_macro_arg_paren_group,
+                none_of((b'(', b')', b'\r', b'\n')).void()
+            ))
+        ),
+        ')'
+    )
+        .void()
+        .parse_next(input)
+}
+
 pub fn parse_macro_arg(input: &mut InnerZ80Span) -> ModalResult<LocatedMacroParam, Z80ParserError> {
     let _start_input = input.checkpoint();
     let cloned = *input;
@@ -3057,7 +3074,15 @@ pub fn parse_macro_arg(input: &mut InnerZ80Span) -> ModalResult<LocatedMacroPara
                     parse_string.take(),
                     repeat::<_, _, (), _, _>(
                         0..,
-                        none_of((b' ', b',', b'\r', b'\n', b'\t', b']', b'[', b';', b':'))
+                        alt((
+                            raw_macro_arg_paren_group,
+                            // an unmatched ')' ends the argument: it closes the
+                            // parenthesized argument list of the macro call
+                            none_of((
+                                b' ', b',', b'\r', b'\n', b'\t', b']', b'[', b';', b':', b')'
+                            ))
+                            .void()
+                        ))
                     )
                     .take()
                 ))

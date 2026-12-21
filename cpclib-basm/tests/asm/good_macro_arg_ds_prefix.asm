@@ -8,3 +8,6 @@
 	endm
 DS_SOME_CODE equ 2
 	SEND DS_SOME_CODE, HL
+; Parenthesized call whose last argument is a register
+	SEND(DS_SOME_CODE, HL)
+	SEND(2,HL)
