@@ -2354,6 +2354,7 @@ dependencies = [
  "cpclib-cprcli",
  "cpclib-crunch",
  "cpclib-cslcli",
+ "cpclib-devcart",
  "cpclib-disc",
  "cpclib-imgconverter",
  "cpclib-locomotive",
@@ -2612,6 +2613,16 @@ dependencies = [
  "serde_json",
  "serial_test",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cpclib-devcart"
+version = "0.11.0"
+dependencies = [
+ "cpclib-asm",
+ "cpclib-common",
+ "cpclib-sna",
+ "fs-err",
 ]
 
 [[package]]
