@@ -76,10 +76,51 @@ impl FromStr for DiscConfig {
     }
 }
 
+/// Build the description of a double sided disc from the one of a single
+/// sided disc: both sides get the tracks of the model.
+/// The sectors of the second side keep the head number of the model in
+/// their ID (0 for the data formats): this is what a CPC writes when the
+/// disc is turned over (3" drive) or when the second side is selected with
+/// a switch (3.5" drive), and what AMSDOS, which only asks for the head 0,
+/// is able to read back.
+fn double_head_version_of(single: &DiscConfig) -> DiscConfig {
+    assert_eq!(single.nb_heads, 1);
+    let side = |head: Head| {
+        single.track_groups.iter().map(move |group| {
+            TrackGroup {
+                tracks: group.tracks.clone(),
+                head,
+                sector_size: group.sector_size,
+                gap3: group.gap3,
+                sector_id: group.sector_id.clone(),
+                sector_id_head: group.sector_id_head.clone()
+            }
+        })
+    };
+
+    DiscConfig {
+        nb_tracks: single.nb_tracks,
+        nb_heads: 2,
+        track_groups: side(Head::A).chain(side(Head::B)).collect()
+    }
+}
+
 #[allow(missing_docs)]
 impl DiscConfig {
     pub fn single_head_data_format() -> Self {
         Self::from_str(DATA_FORMAT_CFG).unwrap()
+    }
+
+    /// Two sides at the DATA format (40 tracks each). Each side is a
+    /// standard AMSDOS disc with its own catalog.
+    pub fn double_head_data_format() -> Self {
+        double_head_version_of(&Self::single_head_data_format())
+    }
+
+    /// Two sides at the DATA format (42 tracks each). Each side is a
+    /// standard AMSDOS disc with its own catalog.
+    pub fn double_head_data42_format() -> Self {
+        double_head_version_of(&Self::single_head_data42_format())
     }
 
     pub fn single_head_data42_format() -> Self {
@@ -132,7 +173,11 @@ impl DiscConfig {
         };
         let track_iterator = 0..self.nb_tracks;
 
-        head_iterator.cartesian_product(track_iterator)
+        // Track after track, and for each of them head after head: the
+        // order of the tracks in a DSK, the one ExtendedDsk relies on
+        track_iterator
+            .cartesian_product(head_iterator)
+            .map(|(track, head)| (head, track))
     }
 }
 

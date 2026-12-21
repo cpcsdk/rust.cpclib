@@ -162,6 +162,7 @@ impl EnvOptions {
             pub fn symbols(&self) -> &cpclib_tokens::symbols::SymbolsTable;
             pub fn symbols_mut(&mut self) -> &mut cpclib_tokens::symbols::SymbolsTable;
             pub fn save_behavior(&self) -> cpclib_disc::amsdos::AmsdosAddBehavior;
+            pub fn double_sided_disc(&self) -> bool;
             pub fn dry_run(&self) -> bool;
             pub fn set_dry_run(&mut self, dry_run: bool) -> &mut AssemblingOptions;
             pub fn record_token_addresses(&self) -> bool;
@@ -4133,7 +4134,7 @@ impl Env {
         size: Option<&E>,
         save_type: Option<&SaveType>,
         dsk_fname: Option<&E>,
-        _side: Option<&E>
+        side: Option<&E>
     ) -> Result<(), Box<AssemblerError>> {
         if cfg!(target_arch = "wasm32") {
             return Err(Box::new(AssemblerError::AssemblingError {
@@ -4186,6 +4187,26 @@ impl Env {
                 )
             }));
         }
+
+        // The side of the disc: 0 or 1
+        let side = match side {
+            Some(side) => {
+                let side = {
+                    let __r = self.resolve_expr_must_never_fail(side)?;
+                    self.int_forward(&__r)?
+                };
+                if side != 0 && side != 1 {
+                    return Err(Box::new(AssemblerError::AssemblingError {
+                        msg: format!(
+                            "Cannot SAVE {amsdos_fname} on the side {side} of a disc: 0 or 1 expected."
+                        )
+                    }));
+                }
+                Some(side as u8)
+            },
+            None => None
+        };
+        let double_sided_disc = self.options().assemble_options().double_sided_disc();
 
         let amsdos_fname = self.build_fname(amsdos_fname)?;
         let any_fname: AnyFileNameOwned = match dsk_fname {
@@ -4285,6 +4306,10 @@ impl Env {
                 SaveFile::new(StorageSupport::Host, (FileType::Ascii, amsdos_fname))
             },
         };
+
+        let file = file
+            .with_disc_side(side)
+            .with_double_sided_disc(double_sided_disc);
 
         //       eprintln!("MMR at save=0x{:x}", self.ga_mmr);
         let mmr = self.ga_mmr;

@@ -5,7 +5,7 @@ use cpclib_disc::amsdos::{
 };
 use cpclib_disc::disc::Disc;
 use cpclib_disc::edsk::Head;
-use cpclib_disc::open_disc;
+use cpclib_disc::open_or_create_disc;
 use either::Either;
 
 pub type AmsdosOrRaw<'d> = Either<AmsdosFile, &'d [u8]>;
@@ -52,7 +52,12 @@ impl StorageSupport {
 pub struct FileAndSupport {
     support: StorageSupport,
     file: (FileType, Utf8PathBuf),
-    content: Option<Vec<u8>>
+    content: Option<Vec<u8>>,
+    /// The side of the disc (0 or 1) the file is saved on. None: side 0
+    disc_side: Option<u8>,
+    /// When the disc does not exist yet, build a double sided one, even if
+    /// the file goes to the side 0
+    double_sided_disc: bool
 }
 
 impl FileAndSupport {
@@ -65,11 +70,30 @@ impl FileAndSupport {
         }
     }
 
+    /// Select the side of the disc (0 or 1) where the file is saved. Asking
+    /// for the side 1 of a disc that does not exist builds a double sided disc.
+    pub fn with_disc_side(mut self, side: Option<u8>) -> Self {
+        self.disc_side = side;
+        self
+    }
+
+    /// Ask for a double sided disc when the disc has to be built
+    pub fn with_double_sided_disc(mut self, double_sided: bool) -> Self {
+        self.double_sided_disc = double_sided;
+        self
+    }
+
+    pub fn disc_side(&self) -> Option<u8> {
+        self.disc_side
+    }
+
     pub fn new(support: StorageSupport, file: (FileType, Utf8PathBuf)) -> Self {
         Self {
             support,
             file,
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -77,7 +101,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Host,
             file: (FileType::AmsdosBin, p.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -85,7 +111,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Disc(p.into()),
             file: (FileType::AmsdosBin, f.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -93,7 +121,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Host,
             file: (FileType::AmsdosBas, p.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -101,7 +131,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Disc(p.into()),
             file: (FileType::AmsdosBas, f.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -109,7 +141,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Host,
             file: (FileType::Ascii, p.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -117,7 +151,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Disc(p.into()),
             file: (FileType::Ascii, f.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -125,7 +161,9 @@ impl FileAndSupport {
         Self {
             support: StorageSupport::Host,
             file: (FileType::NoHeader, p.into()),
-            content: None
+            content: None,
+            disc_side: None,
+            double_sided_disc: false
         }
     }
 
@@ -196,7 +234,9 @@ impl FileAndSupport {
                     Self {
                         support: StorageSupport::Disc(first.into()),
                         file: (FileType::Auto, second.into()),
-                        content: None
+                        content: None,
+            disc_side: None,
+            double_sided_disc: false
                     }
                 }
                 else if header {
@@ -312,10 +352,14 @@ impl FileAndSupport {
 
         match &self.support {
             StorageSupport::Disc(disc_filename) => {
+                let side = self.disc_side.unwrap_or(0);
                 let mut disc =
-                    open_disc(disc_filename, false).map_err(|msg| format!("Disc error: {msg}"))?;
+                    open_or_create_disc(disc_filename, self.double_sided_disc || side == 1)
+                        .map_err(|msg| format!("Disc error: {msg}"))?;
 
-                let head = Head::A;
+                let head: Head = disc
+                    .head_for_side(side)
+                    .map_err(|msg| format!("Disc error: {disc_filename}: {msg}"))?;
                 let system = false;
                 let read_only = false;
 

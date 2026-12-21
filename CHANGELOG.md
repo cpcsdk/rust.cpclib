@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `basm` the `SIDE` argument of `SAVE "file", start, size, DSK, "disc.dsk", SIDE` selects the side of a double sided disc (0 or 1; it was parsed and ignored), and the `--double-sided-disc` option makes the discs built by `SAVE` double sided
+- `cpclib-disc`, `dskmanager` double sided discs made of two AMSDOS sides: the `data-ds` and `data42-ds` formats, the `--side` option of `catalog`, `get` and `add`
 - `cpclib-chunks` add this crate: the debug information emulators read - REMU, ACE (`BRKC`, `SYMB`) and WinAPE (`BRKS`) chunks, WABP breakpoints - moved out of `cpclib-sna` (which re-exports them). `cpclib-cpr` uses it for its REMU chunk instead of depending on `cpclib-sna`
 - `basm` add the `div` integer division operator, the `sizeof(structure)` function and the `FOR var = a TO|UNTIL b [STEP s]` syntax (ideas from the fantams assembler, see #107)
 - `basm` add the `RELOCATE_START`, `RELOCATE_END` and `RELOCATE_TABLE` directives (#73)
@@ -63,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cpclib-basm` **BREAKING**: `//` is no longer a line-comment marker (only `;` is now) - `//` is exclusively the new integer-division operator
 
 ### Fixed
+- `cpclib-disc` a double sided disc was built with all the tracks of its first side before those of the second one, instead of alternating them: once saved, it was not read back as it was written
+- `cpclib-disc` (`hfe` feature) anything written to the second side of a double sided DSK whose sectors have the head 0 in their ID went to the first side: such a DSK is no more handled with hxcfe
 - `cpclib-bndbuild` AT3 version detection and download URLs
 - `cpclib-basm` fix various bugs 
 - `cpclib-catalog` fix various bugs

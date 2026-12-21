@@ -26,7 +26,7 @@ pub fn build_edsk_from_cfg(cfg: &DiscConfig) -> ExtendedDsk {
         .collect::<Vec<_>>();
 
     // Create the empty tracks -- to be filled in the next loop
-    for (head, track_idx) in cfg.track_idx_iterator() {
+    for (slot, (head, track_idx)) in cfg.track_idx_iterator().enumerate() {
         let track = edsk.track_list.add_empty_track();
         track.track_number = track_idx;
 
@@ -36,7 +36,7 @@ pub fn build_edsk_from_cfg(cfg: &DiscConfig) -> ExtendedDsk {
         }
         .into();
         track.track_size =
-            u16::from(edsk.disc_information_bloc.track_size_table[track_idx as usize]) * 256 + 512;
+            u16::from(edsk.disc_information_bloc.track_size_table[slot]) * 256 + 512;
         // XXX Need to see why I had to add these 512 bytes ...
     }
 
@@ -87,7 +87,13 @@ pub fn single_head_data_dsk() -> ExtendedDsk {
     DiscConfig::single_head_data_format().into()
 }
 
-/// Generate a double sided amsdos disc
+/// Generate a standard singled sided amsdos disc of 42 tracks
 pub fn single_head_data42_dsk() -> ExtendedDsk {
     DiscConfig::single_head_data42_format().into()
+}
+
+/// Generate a double sided amsdos disc of 42 tracks: each side is a
+/// standard amsdos disc
+pub fn double_head_data42_dsk() -> ExtendedDsk {
+    DiscConfig::double_head_data42_format().into()
 }

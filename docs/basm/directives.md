@@ -1162,6 +1162,14 @@ SAVE "<fname>", START, SIZE, DISC, "<fname.hfe>"|"<fname.dsk>" [, SIDE]
 Description:
 Save assembled data to a file in various formats (AMSDOS, DSK, HFE). TAPE option is not coded. Other options are not intensively tested.
 
+`SIDE` is the side of the disc that receives the file: `0` (default) or `1`. A double sided disc is made of two AMSDOS sides, each with its own catalog (the CPC reads the second one when the disc is turned over, or with the side switch of a 3.5" drive).
+When the disc does not exist yet, it is built double sided if the first file saved goes to the side `1`, or if basm is launched with `--double-sided-disc`; otherwise it is single sided, and saving on its side `1` is an error.
+
+```z80
+    save "LOADER.BIN", 0x4000, 0x100, DSK, "demo.dsk"      ; side 0
+    save "PART2.BIN", 0x8000, 0x2000, DSK, "demo.dsk", 1   ; side 1
+```
+
 Example:
 
 ```z80

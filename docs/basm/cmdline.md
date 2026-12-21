@@ -38,6 +38,7 @@ Options:
       --debug                          Trace more information to help debug
       --override                       Override file when already stored in a disc
       --backup                         Backup an existing file when saved on disc
+      --double-sided-disc              A disc built by SAVE is double sided (two AMSDOS sides, each with its own catalog; the last argument of SAVE selects the side: 0 or 1)
       --orgams                         Main source is at ORGAMS format
       --m4 <TO_M4>                     Provide the IP address of the M4
   -l <LOAD_SYMBOLS>                    Load symbols from the given file

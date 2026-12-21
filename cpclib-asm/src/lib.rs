@@ -88,6 +88,9 @@ pub struct AssemblingOptions {
     /// The snapshot may be prefiled with a dedicated snapshot
     snapshot_model: Option<Snapshot>,
     amsdos_behavior: AmsdosAddBehavior,
+    /// A disc built by `SAVE` (the disc does not exist yet) is double sided,
+    /// even when the first file saved goes to its side 0
+    double_sided_disc: bool,
     enable_warnings: bool,
     /// Individually-disabled warning classes, on top of the blanket
     /// `enable_warnings` switch - see `WarningCategory`. Empty by default
@@ -130,6 +133,7 @@ impl Default for AssemblingOptions {
             output_builder: None,
             snapshot_model: None,
             amsdos_behavior: AmsdosAddBehavior::FailIfPresent,
+            double_sided_disc: false,
             enable_warnings: true,
             disabled_warning_categories: BitFlags::empty(),
             force_void: true,
@@ -254,6 +258,16 @@ impl AssemblingOptions {
 
     pub fn save_behavior(&self) -> AmsdosAddBehavior {
         self.amsdos_behavior
+    }
+
+    /// Ask `SAVE` to build double sided discs when it has to build one
+    pub fn set_double_sided_disc(&mut self, double_sided: bool) -> &mut Self {
+        self.double_sided_disc = double_sided;
+        self
+    }
+
+    pub fn double_sided_disc(&self) -> bool {
+        self.double_sided_disc
     }
 
     pub fn force_void(&self) -> bool {

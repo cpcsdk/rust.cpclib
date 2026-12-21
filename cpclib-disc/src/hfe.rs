@@ -44,6 +44,13 @@ impl Default for Hfe {
     }
 }
 
+impl Hfe {
+    /// The number of sides of the disc
+    pub fn nb_heads(&self) -> u8 {
+        self.img.nb_sides().clamp(1, 2) as u8
+    }
+}
+
 impl Disc for Hfe {
     fn open<P: AsRef<Utf8Path>>(fname: P) -> Result<Self, String> {
         let hxcfe = Hxcfe::get();

@@ -271,6 +271,8 @@ pub fn assemble(
     let dry_run = matches.get_flag("DRY_RUN");
     assemble_options.set_dry_run(dry_run);
 
+    assemble_options.set_double_sided_disc(matches.get_flag("DOUBLE_SIDED_DISC"));
+
     if matches.get_flag("OVERRIDE") {
         assemble_options
             .set_save_behavior(cpclib_disc::amsdos::AmsdosAddBehavior::ReplaceAndEraseIfPresent);
@@ -1196,6 +1198,12 @@ If a placeholder appears multiple times in the template, only the first occurren
                             .help("Backup an existing file when saved on disc")
                             .long("backup")
                             .conflicts_with("OVERRIDE")
+                            .action(ArgAction::SetTrue)
+                    )
+                    .arg(
+                        Arg::new("DOUBLE_SIDED_DISC")
+                            .help("A disc built by SAVE is double sided (two AMSDOS sides, each with its own catalog; the last argument of SAVE selects the side: 0 or 1). Without this option, the disc is double sided only when the first file saved goes to its side 1")
+                            .long("double-sided-disc")
                             .action(ArgAction::SetTrue)
                     )
                     .arg(

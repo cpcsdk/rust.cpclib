@@ -77,6 +77,31 @@ impl Default for AnyDisc {
     }
 }
 
+/// True when `path` is a DSK file (standard or extended) of two sides
+#[cfg(feature = "hfe")]
+fn is_double_sided_dsk(path: &Utf8Path) -> bool {
+    use std::io::Read as _;
+
+    let is_dsk = path
+        .extension()
+        .map(|ext| ext.eq_ignore_ascii_case("dsk") || ext.eq_ignore_ascii_case("edsk"))
+        .unwrap_or(false);
+    if !is_dsk {
+        return false;
+    }
+
+    // the disc information block: "MV - CPC" or "EXTENDED", the number of
+    // sides at &31
+    let mut header = [0u8; 0x32];
+    match fs_err::File::open(path).and_then(|mut f| f.read_exact(&mut header)) {
+        Ok(()) => {
+            (header.starts_with(b"MV - CPC") || header.starts_with(b"EXTENDED"))
+                && header[0x31] == 2
+        },
+        Err(_) => false
+    }
+}
+
 impl Disc for AnyDisc {
     delegate::delegate! {
         to match self {
@@ -117,6 +142,14 @@ impl Disc for AnyDisc {
         //    .map(|ext| ext.eq_ignore_ascii_case("hfe"))
         //    .unwrap_or(false)
         //{
+        // A double sided DSK is handled without hxcfe, which selects the
+        // sectors of the second side with the head number of their ID: on
+        // the discs made of two AMSDOS sides (the disc is turned over, or
+        // the side selected with a switch) this number is 0 on both sides,
+        // and anything written to the side 1 would land on the side 0.
+        if is_double_sided_dsk(path.as_ref()) {
+            return ExtendedDsk::open(path).map(|d| d.into());
+        }
         Hfe::open(path).map(|d| d.into())
         //}
         // else {
@@ -178,6 +211,59 @@ pub fn new_disc<P: AsRef<Utf8Path>>(path: Option<P>) -> AnyDisc {
     AnyDisc::default()
 }
 
+/// Build an empty double sided disc (two standard AMSDOS sides, each with
+/// its own catalog) of the kind that fits the extension of `path`.
+pub fn new_double_sided_disc<P: AsRef<Utf8Path>>(path: Option<P>) -> Result<AnyDisc, String> {
+    if let Some(p) = &path
+        && p.as_ref().as_str().to_lowercase().ends_with(".hfe")
+    {
+        return Err(format!(
+            "{}: the creation of a double sided HFE is not handled, use a DSK",
+            p.as_ref()
+        ));
+    }
+    Ok(crate::builder::double_head_data42_dsk().into())
+}
+
+/// Open the disc `path`, or build an empty one when it does not exist: a
+/// double sided one if `double_sided` is set, a single sided one otherwise.
+/// An existing disc is given as it is, whatever is `double_sided`: check
+/// with [`AnyDisc::nb_heads`].
+pub fn open_or_create_disc<P: AsRef<Utf8Path>>(
+    path: P,
+    double_sided: bool
+) -> Result<AnyDisc, String> {
+    let path = path.as_ref();
+    if !path.exists() && double_sided {
+        new_double_sided_disc(Some(path))
+    }
+    else {
+        open_disc(path, false)
+    }
+}
+
+impl AnyDisc {
+    /// The number of sides of the disc
+    pub fn nb_heads(&self) -> u8 {
+        match self {
+            AnyDisc::Edsk(edsk) => edsk.nb_heads(),
+            #[cfg(feature = "hfe")]
+            AnyDisc::Hfe(hfe) => hfe.nb_heads()
+        }
+    }
+
+    /// Returns `side` (0 or 1) as a head of this disc, or an error message
+    /// when the disc has no such side
+    pub fn head_for_side(&self, side: u8) -> Result<Head, String> {
+        match side {
+            0 => Ok(Head::A),
+            1 if self.nb_heads() == 2 => Ok(Head::B),
+            1 => Err("the disc is single sided: it has no side 1".to_owned()),
+            _ => Err(format!("{side} is not a side: 0 or 1 expected"))
+        }
+    }
+}
+
 #[inline]
 pub fn open_disc<P: AsRef<Utf8Path>>(path: P, fail_if_missing: bool) -> Result<AnyDisc, String> {
     let path = path.as_ref();
@@ -207,7 +293,7 @@ pub fn dsk_manager_handle(
     if let Some(sub) = matches.subcommand_matches("catalog") {
         let mut dsk = open_disc(dsk_fname, true)
             .unwrap_or_else(|_| panic!("Unable to open the file {dsk_fname}"));
-        o.emit_stderr("WIP - We assume head 0 is chosen");
+        let head = cmdline_head(sub, &dsk)?;
 
         // Import the catalog from one file in one existing disc
         if let Some(fname) = sub.get_one::<String>("IMPORT") {
@@ -224,7 +310,7 @@ pub fn dsk_manager_handle(
             }
 
             for idx in 0..4 {
-                let mut sector = dsk.sector_mut(0, 0, idx + 0xc1).expect("Wrong format");
+                let mut sector = dsk.sector_mut(head, 0, idx + 0xc1).expect("Wrong format");
                 let idx = idx as usize;
                 sector
                     .set_values(&bytes[idx * 512..(idx + 1) * 512])
@@ -256,12 +342,12 @@ pub fn dsk_manager_handle(
         else if let Some(fname) = sub.get_one::<String>("EXPORT") {
             o.emit_stderr("WIP - We assume the format of the Track 0 is similar to Amsdos one");
 
-            let manager = AmsdosManagerNonMut::new_from_disc(&dsk, 0);
+            let manager = AmsdosManagerNonMut::new_from_disc(&dsk, head);
             let bytes = manager.catalog()?.as_bytes();
             let mut f = File::create(fname)?;
             f.write_all(&bytes)?;
         } else if sub.contains_id("LIST") {
-            let manager = AmsdosManagerNonMut::new_from_disc(&dsk, 0);
+            let manager = AmsdosManagerNonMut::new_from_disc(&dsk, head);
             let catalog = manager.catalog()?;
             let entries = catalog.visible_entries().collect::<Vec<_>>();
             // TODO manage files instead of entries
@@ -312,7 +398,7 @@ pub fn dsk_manager_handle(
     else if let Some(sub) = matches.subcommand_matches("get") {
         let disc = open_disc(dsk_fname, true)
             .unwrap_or_else(|_| panic!("Unable to open the file {dsk_fname}"));
-        let head = Head::A;
+        let head = cmdline_head(sub, &disc)?;
 
         for filename in sub.get_many::<String>("OUTPUT_FILES").unwrap() {
             let ams_filename = AmsdosFileName::try_from(filename)?;
@@ -344,7 +430,7 @@ pub fn dsk_manager_handle(
         // Get the common parameters
         let is_system = sub.get_flag("SYSTEM");
         let is_read_only = sub.get_flag("READ_ONLY");
-        let head = Head::A;
+        let head = cmdline_head(sub, &disc)?;
 
         // loop over all the files to add them
         for fname in sub.get_many::<Utf8PathBuf>("INPUT_FILES").unwrap() {
@@ -426,6 +512,8 @@ pub fn dsk_manager_handle(
             match desc.as_str() {
                 "data42" => DiscConfig::single_head_data42_format(),
                 "data" => DiscConfig::single_head_data_format(),
+                "data42-ds" => DiscConfig::double_head_data42_format(),
+                "data-ds" => DiscConfig::double_head_data_format(),
                 _ => unreachable!()
             }
         }
@@ -443,6 +531,27 @@ pub fn dsk_manager_handle(
     }
 
     Ok(())
+}
+
+/// The `--side` argument of the commands that work on one side of the disc
+#[cfg(feature = "cmdline")]
+fn cmdline_side_arg() -> Arg {
+    Arg::new("DISC_SIDE")
+        .help("The side of the disc to work with: 0 or A (default), 1 or B (double sided discs only)")
+        .long("side")
+        .value_parser(["0", "1", "a", "b", "A", "B"])
+        .default_value("0")
+}
+
+/// The head asked with `--side`, checked against the disc
+#[cfg(feature = "cmdline")]
+fn cmdline_head(sub: &ArgMatches, disc: &AnyDisc) -> Result<Head, DskManagerError> {
+    let side = match sub.get_one::<String>("DISC_SIDE").map(|s| s.as_str()) {
+        Some("1" | "b" | "B") => 1,
+        _ => 0
+    };
+    disc.head_for_side(side)
+        .map_err(|msg| DskManagerError::AnyError { msg })
 }
 
 #[cfg(feature = "cmdline")]
@@ -481,7 +590,7 @@ pub fn dsk_manager_build_arg_parser() -> Command {
                                     .help("Provide the name of a format that can be used")
                                     .short('f')
                                     .long("format")
-                                    .value_parser(["data", "data42"])
+                                    .value_parser(["data", "data42", "data-ds", "data42-ds"])
                             )
                             .group(
                                 ArgGroup::new("command")
@@ -492,6 +601,7 @@ pub fn dsk_manager_build_arg_parser() -> Command {
                        .subcommand(
                            Command::new("catalog")
                            .about("Manipulate the catalog. Can only works for DSK having a Track 0 compatible with Amsdos")
+                           .arg(cmdline_side_arg())
                            .arg(
                                Arg::new("IMPORT")
                                 .help("Import an existing catalog in the dsk. All entries are thus erased")
@@ -531,6 +641,7 @@ pub fn dsk_manager_build_arg_parser() -> Command {
                        .subcommand(
                             Command::new("get")
                                 .about("Retrieve files for the disc in the Amsdos way")
+                                .arg(cmdline_side_arg())
 
                                 .arg(
                                     Arg::new("noheader")
@@ -548,6 +659,7 @@ pub fn dsk_manager_build_arg_parser() -> Command {
                        .subcommand(
                            Command::new("add")
                            .about("Add files in the disc in an Amsdos way")
+                            .arg(cmdline_side_arg())
                             .arg(
                                 Arg::new("ASCII")
                                     .help("Completely ignore header aspect. If it is present it will be an amsdos file. If it is absent, it will be an ascii file.")
