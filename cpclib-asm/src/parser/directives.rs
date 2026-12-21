@@ -1952,6 +1952,22 @@ pub(crate) fn dispatch_directive(
 ) -> ModalResult<LocatedToken, Z80ParserError> {
     //   dbg!("Directive:", unsafe{std::str::from_utf8_unchecked(word)});
 
+    // The word scanner stops at '_'. A word immediately followed by '_' is thus
+    // only a prefix of a longer identifier (e.g. `DS` in `DS_PRIVATE_X`) and must
+    // not be taken as a directive. The only legit case is the `_BACKWARD`
+    // suffix of the INCxxx directives and the
+    // `_START`/`_END` suffix of RELOCATE.
+    let rest = input.as_bstr();
+    let adjacent = std::ptr::eq(word[word.len()..].as_ptr(), rest.as_ptr());
+    if adjacent
+        && rest.first() == Some(&b'_')
+        && !(word.len() == 6 && word[..3].eq_ignore_ascii_case(b"INC"))
+        && !word.eq_ignore_ascii_case(b"RELOCATE")
+    {
+        input.reset(input_start);
+        return Err(ErrMode::Backtrack(Z80ParserError::from_input(input)));
+    }
+
     let token: LocatedTokenInner = match word.len() {
         2 => parse_directive_of_size_2(input, input_start, is_orgams, within_struct, word),
         3 => parse_directive_of_size_3(input, input_start, is_orgams, within_struct, word),
