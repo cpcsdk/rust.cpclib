@@ -152,6 +152,15 @@ impl CprAssembler {
     pub fn reset_written_bytes(&mut self) {
         self.pages.reset_written_bytes();
     }
+
+    /// Properly set the pages for a new pass, as the snapshot's and the free banks' ones: without it, the delayed
+    /// commands of every pass were kept (a failed `assert` of a pass where a label had not its final value yet,
+    /// the `print`s repeated), and so were the first pass's start addresses and limits.
+    pub fn new_pass(&mut self) {
+        // (the selected page stays: the output is still the cartridge when the pass starts, and its next `bank`
+        // selects again)
+        self.pages.pages.iter_mut().for_each(|page| page.1.new_pass());
+    }
 }
 
 impl CprAssembler {

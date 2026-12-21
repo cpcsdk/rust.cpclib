@@ -1252,7 +1252,22 @@ impl Env {
                 self.symbols_mut().set_symbol_to_value(label, value)?;
                 Ok(())
             },
-            (true, AssemblingPass::SecondPass(_) | AssemblingPass::ListingPass) => {
+            (true, AssemblingPass::SecondPass(_)) => {
+                // A label that moves in this pass (e.g. after an `if` whose test used a symbol defined later: it was
+                // false in the first pass) has already been used with its old value by the code before it in this
+                // pass: one more pass is needed for that code to get its new value.
+                let moved = self
+                    .symbols()
+                    .any_value(label)?
+                    .map(|old| !same_symbol_value(old.value(), value.value()))
+                    .unwrap_or(false);
+                if moved {
+                    *self.request_additional_pass.write().unwrap() = true;
+                }
+                self.symbols_mut().update_symbol_to_value(label, value)?;
+                Ok(())
+            },
+            (true, AssemblingPass::ListingPass) => {
                 self.symbols_mut().update_symbol_to_value(label, value)?;
                 Ok(())
             },
@@ -1275,6 +1290,20 @@ impl Env {
         Ok(())
     }
 }
+/// Do two values of a symbol mean the same (an address with its bank, a number)? Values that cannot be compared
+/// so (macros, structures, strings...) are taken as the same: they do not move the code.
+fn same_symbol_value(old: &Value, new: &Value) -> bool {
+    match (old.address(), new.address()) {
+        (Some(a), Some(b)) => a == b,
+        _ => {
+            match (old.integer(), new.integer()) {
+                (Some(a), Some(b)) => a == b,
+                _ => true
+            }
+        }
+    }
+}
+
 /// Report handling
 impl Env {
     pub fn report(&self, start: &Instant) -> Report<'_> {
@@ -1531,7 +1560,8 @@ impl Env {
 
             self.sna.reset_written_bytes();
             if let Some(cpr) = self.cpr.as_mut() {
-                cpr.reset_written_bytes()
+                cpr.reset_written_bytes();
+                cpr.new_pass();
             }
             self.free_banks.reset_written_bytes();
 

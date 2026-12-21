@@ -1,0 +1,4 @@
+	org 0
+	nop
+	jp 4
+	ret
