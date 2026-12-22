@@ -231,10 +231,13 @@ impl Cpr {
 
         let mut banks = Vec::new();
         let mut extra = Vec::new();
+        // the bytes of the chunks left out (`fmt `): the header's length counts them
+        let mut skipped = 0;
         while !file_content.is_empty() {
             let chunk = RiffChunk::from_buffer(&mut file_content);
             let code = chunk.code().to_string();
             if code.as_bytes() == b"fmt " {
+                skipped += chunk.code().len() as u32 + chunk.len().len() as u32 + chunk.len().value();
                 continue;
             }
             if !code.starts_with("cb") {
@@ -250,7 +253,7 @@ impl Cpr {
         let cpr = Cpr { banks, extra };
 
         assert!(file_content.is_empty());
-        if length.value() != cpr.len().value() {
+        if length.value() != cpr.len().value() + skipped {
             assert!(length.value() > cpr.len().value());
             eprintln!(
                 "CPR indicates a length of {} whereas current length is {}.",
