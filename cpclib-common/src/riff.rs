@@ -149,22 +149,33 @@ impl RiffChunk {
         Ok(())
     }
 
+    /// The chunk at the start of `file_content`, taken out of it. Panics when the bytes are not a
+    /// whole chunk: [`Self::try_from_buffer`] says so instead.
     pub fn from_buffer(file_content: &mut Vec<u8>) -> Self {
-        // get the code and length
-        let ckid: RiffCode = file_content.drain(0..4).as_slice().into();
-        let cksz: RiffLen = file_content.drain(0..4).as_slice().into();
+        Self::try_from_buffer(file_content).unwrap()
+    }
 
-        // read the appropriate number of bytes
-        let data = if cksz.value() > 0 {
-            file_content.drain(0..cksz.value() as _).as_slice().to_vec()
+    /// The chunk at the start of `file_content`, taken out of it, or why the bytes are not a whole
+    /// chunk (a header or data cut short: a truncated file). `file_content` is left as it was then.
+    pub fn try_from_buffer(file_content: &mut Vec<u8>) -> Result<Self, String> {
+        if file_content.len() < 8 {
+            return Err(format!(
+                "a RIFF chunk header cut short ({} bytes instead of 8)",
+                file_content.len()
+            ));
         }
-        else {
-            Vec::with_capacity(0)
-        };
-
-        assert_eq!(data.len(), cksz.value() as usize);
-
-        Self { ckid, cksz, data }
+        let ckid: RiffCode = file_content[0..4].into();
+        let cksz: RiffLen = file_content[4..8].into();
+        let size = cksz.value() as usize;
+        if file_content.len() - 8 < size {
+            return Err(format!(
+                "the RIFF chunk {ckid} cut short ({} bytes instead of {size})",
+                file_content.len() - 8
+            ));
+        }
+        let data = file_content[8..8 + size].to_vec();
+        file_content.drain(0..8 + size);
+        Ok(Self { ckid, cksz, data })
     }
 
     pub fn new<C: Into<RiffCode>>(code: C, data: Vec<u8>) -> Self {

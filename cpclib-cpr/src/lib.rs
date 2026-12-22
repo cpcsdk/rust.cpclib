@@ -208,6 +208,13 @@ impl Cpr {
     }
 
     pub fn from_buffer(mut file_content: Vec<u8>) -> Result<Self, String> {
+        // RIFF, its length, AMS!: a file shorter is no cartridge (an error, not a panic)
+        if file_content.len() < 12 {
+            return Err(format!(
+                "{} bytes: too short for a CPR (RIFF header and AMS!)",
+                file_content.len()
+            ));
+        }
         let tag: RiffCode = file_content.drain(0..4).as_slice().into();
         if tag != "RIFF".into() {
             return Err(format!("{tag:?} found instead of RIFF"));
@@ -234,7 +241,13 @@ impl Cpr {
         // the bytes of the chunks left out (`fmt `): the header's length counts them
         let mut skipped = 0;
         while !file_content.is_empty() {
-            let chunk = RiffChunk::from_buffer(&mut file_content);
+            let chunk = RiffChunk::try_from_buffer(&mut file_content)?;
+            // RIFF pads a chunk of odd size to an even one: the pad byte, when the file has it
+            // (what is left then is odd), is no chunk
+            if chunk.len().value() % 2 == 1 && file_content.len() % 2 == 1 {
+                file_content.remove(0);
+                skipped += 1;
+            }
             let code = chunk.code().to_string();
             if code.as_bytes() == b"fmt " {
                 skipped += chunk.code().len() as u32 + chunk.len().len() as u32 + chunk.len().value();
@@ -252,9 +265,7 @@ impl Cpr {
 
         let cpr = Cpr { banks, extra };
 
-        assert!(file_content.is_empty());
         if length.value() != cpr.len().value() + skipped {
-            assert!(length.value() > cpr.len().value());
             eprintln!(
                 "CPR indicates a length of {} whereas current length is {}.",
                 length.value(),
