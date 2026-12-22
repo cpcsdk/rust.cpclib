@@ -860,7 +860,8 @@ impl Snapshot {
             return None;
         }
 
-        let chunk = RiffChunk::from_buffer(file_content);
+        // a chunk cut short (a truncated file): the chunks end there, no panic
+        let chunk = RiffChunk::try_from_buffer(file_content).ok()?;
 
         let chunk: SnapshotChunk = match chunk.code().deref() {
             [b'M', b'E', b'M', _] => MemoryChunk::from(chunk).into(), //
