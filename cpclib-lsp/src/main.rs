@@ -10,7 +10,7 @@ use cpclib_lsp::config::{
 use tower_lsp::{LspService, Server};
 
 #[derive(Parser, Debug)]
-#[command(name = "cpclib-lsp")]
+#[command(name = "cpclib-lsp", version)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
