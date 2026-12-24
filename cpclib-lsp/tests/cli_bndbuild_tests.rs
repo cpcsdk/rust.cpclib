@@ -82,3 +82,17 @@ fn without_the_subcommand_the_binary_does_not_try_to_act_as_bndbuild() {
         "stderr: {stderr}"
     );
 }
+
+/// Tools that download the server try it with `--version`.
+#[test]
+fn the_server_says_its_version() {
+    let output = Command::new(cpclib_lsp_bin())
+        .arg("--version")
+        .output()
+        .expect("cannot run cpclib-lsp");
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        concat!("cpclib-lsp ", env!("CARGO_PKG_VERSION"))
+    );
+}
