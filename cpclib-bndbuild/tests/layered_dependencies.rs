@@ -122,3 +122,28 @@ fn test_layered_dependencies_for_specific_target() {
         }
     }
 }
+
+/// A rule with no dependency, on which nothing depends: built when its target
+/// is missing.
+#[test]
+fn a_rule_alone_is_built() {
+    use cpclib_bndbuild::app::WatchState;
+
+    let dir = camino_tempfile::tempdir().unwrap();
+    let target = dir.path().join("alone.txt");
+    let target = target.as_str().replace('\\', "/");
+    let project = dir.path().join("bndbuild.yml");
+    std::fs::write(
+        &project,
+        format!(
+            "- tgt: {target}\n  cmd: -mkdir {target}\n- tgt: other\n  phony: true\n  cmd: echo hi\n"
+        )
+    )
+    .unwrap();
+    let (_, builder) = BndBuilder::from_path(&project, false).unwrap();
+
+    assert!(builder.outdated(&WatchState::NoWatch, &target).unwrap());
+    builder.execute(&target).unwrap();
+    assert!(std::path::Path::new(&target).exists());
+    assert!(!builder.outdated(&WatchState::NoWatch, &target).unwrap());
+}
