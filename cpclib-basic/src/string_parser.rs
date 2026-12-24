@@ -357,8 +357,9 @@ pub fn parse_instruction<'src>(input: &mut &'src str) -> BasicSeveralTokensResul
                 parse_border,
                 parse_pen,
                 parse_paper,
-                parse_window,
-                parse_window_swap
+                // (before WINDOW, which takes SWAP for its first argument)
+                parse_window_swap,
+                parse_window
             )),
             alt((parse_cursor, parse_tagoff, parse_tag))
         )),
@@ -433,8 +434,9 @@ pub fn parse_instruction<'src>(input: &mut &'src str) -> BasicSeveralTokensResul
             )),
             alt((
                 parse_troff,
-                parse_symbol,
+                // (before SYMBOL, which takes AFTER for its first argument)
                 parse_symbol_after,
+                parse_symbol,
                 parse_speed_ink,
                 parse_speed_write,
                 parse_speed_key
@@ -534,8 +536,10 @@ pub fn parse_rem<'src>(input: &mut &'src str) -> BasicOneTokenResult<'src> {
 pub fn parse_rsx<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
     '|'.parse_next(input)?;
     let name: &str = cut_err(
-        take_while(1.., |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-            .context(StrContext::Label("RSX name expected"))
+        take_while(1.., |c: char| {
+            c.is_ascii_alphanumeric() || c == '_' || c == '.'
+        })
+        .context(StrContext::Label("RSX name expected"))
     )
     .parse_next(input)?;
 
@@ -592,26 +596,13 @@ pub fn parse_quote<'src>(input: &mut &'src str) -> BasicOneTokenResult<'src> {
 }
 
 pub fn parse_canal<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
-    (
-        '#'.value(BasicToken::SimpleToken('#'.into())),
-        one_of('0'..='9').map(|c| {
-            BasicToken::SimpleToken(match c {
-                '0' => BasicTokenNoPrefix::ConstantNumber0,
-                '1' => BasicTokenNoPrefix::ConstantNumber1,
-                '2' => BasicTokenNoPrefix::ConstantNumber2,
-                '3' => BasicTokenNoPrefix::ConstantNumber3,
-                '4' => BasicTokenNoPrefix::ConstantNumber4,
-                '5' => BasicTokenNoPrefix::ConstantNumber5,
-                '6' => BasicTokenNoPrefix::ConstantNumber6,
-                '7' => BasicTokenNoPrefix::ConstantNumber7,
-                '8' => BasicTokenNoPrefix::ConstantNumber8,
-                '9' => BasicTokenNoPrefix::ConstantNumber9,
-                _ => unreachable!()
-            })
-        })
-    )
-        .map(|(a, b)| vec![a, b])
-        .parse_next(input)
+    let mut tokens = vec![
+        '#'.value(BasicToken::SimpleToken('#'.into()))
+            .parse_next(input)?,
+    ];
+    // a constant, or any expression (a variable)
+    tokens.append(&mut parse_command_numeric_argument.parse_next(input)?);
+    Ok(tokens)
 }
 
 pub fn parse_quoted_string<'src>(
@@ -789,11 +780,8 @@ pub fn parse_string_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensR
         tokens.append(&mut first_index);
 
         // Additional indices
-        while let Ok((mut comma, mut next_index)) = (
-            parse_comma,
-            parse_variable_argument(is_fn)
-        )
-            .parse_next(input)
+        while let Ok((mut comma, mut next_index)) =
+            (parse_comma, parse_variable_argument(is_fn)).parse_next(input)
         {
             tokens.append(&mut comma);
             tokens.append(&mut next_index);
@@ -825,11 +813,8 @@ pub fn parse_integer_variable<'src>(input: &mut &'src str) -> BasicSeveralTokens
         tokens.append(&mut first_index);
 
         // Additional indices
-        while let Ok((mut comma, mut next_index)) = (
-            parse_comma,
-            parse_variable_argument(is_fn)
-        )
-            .parse_next(input)
+        while let Ok((mut comma, mut next_index)) =
+            (parse_comma, parse_variable_argument(is_fn)).parse_next(input)
         {
             tokens.append(&mut comma);
             tokens.append(&mut next_index);
@@ -863,11 +848,8 @@ pub fn parse_float_variable<'src>(input: &mut &'src str) -> BasicSeveralTokensRe
         tokens.append(&mut first_index);
 
         // Additional indices
-        while let Ok((mut comma, mut next_index)) = (
-            parse_comma,
-            parse_variable_argument(is_fn)
-        )
-            .parse_next(input)
+        while let Ok((mut comma, mut next_index)) =
+            (parse_comma, parse_variable_argument(is_fn)).parse_next(input)
         {
             tokens.append(&mut comma);
             tokens.append(&mut next_index);
@@ -1058,6 +1040,20 @@ pub fn parse_print<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
     let canal = opt(parse_canal).parse_next(input)?;
     if let Some(mut canal) = canal {
         tokens.append(&mut canal);
+        // `PRINT #8` alone is a new line sent to the stream
+        if peek((
+            parse_basic_space0,
+            alt((
+                one_of([':', '\'', '\r', '\n']).void(),
+                Caseless("ELSE").void(),
+                eof.void()
+            ))
+        ))
+        .parse_next(input)
+        .is_ok()
+        {
+            return Ok(tokens);
+        }
         let mut comma = parse_comma.parse_next(input)?;
         tokens.append(&mut comma);
     }
@@ -1371,14 +1367,14 @@ keyword_expr_parser!(
     parse_error,
     "ERROR",
     Error,
-    NumericExpressionConstraint::Integer,
+    NumericExpressionConstraint::None,
     "Error code expected"
 );
 keyword_expr_parser!(
     parse_call,
     "CALL",
     Call,
-    NumericExpressionConstraint::Integer,
+    NumericExpressionConstraint::None,
     "Address expected"
 );
 // FILL ink - had no parser at all, so any use of it was an unparseable
@@ -1395,11 +1391,16 @@ keyword_expr_parser!(
 /// Numeric argument of a command that the ROM accepts as any numeric expression
 /// (variables, functions, operators...). A bare integer literal keeps the strict
 /// `Integer` tokenisation; anything more complex falls back to the general form.
+/// A numeric argument of a statement: the ROM evaluates any numeric expression
+/// there and rounds it, so a real variable is as good as an integer constant.
 fn parse_command_numeric_argument<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
     let checkpoint = input.checkpoint();
     if let Ok(tokens) = terminated(
         parse_numeric_expression(NumericExpressionConstraint::Integer),
-        peek(alt((one_of([',', ' ', '\t', ':', '\r', '\n']).void(), eof.void())))
+        peek(alt((
+            one_of([',', ' ', '\t', ':', '\r', '\n']).void(),
+            eof.void()
+        )))
     )
     .parse_next(input)
     {
@@ -1413,19 +1414,10 @@ pub fn parse_ink<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> 
     let (_, space_a, pen, comma1, color1, opt_color2) = (
         Caseless("INK"),
         parse_basic_space1,
-        cut_err(
-            parse_command_numeric_argument
-                .context(StrContext::Label("Pen number expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Pen number expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_command_numeric_argument
-                .context(StrContext::Label("Color expected"))
-        ),
-        opt((
-            parse_comma,
-            parse_command_numeric_argument
-        ))
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Color expected"))),
+        opt((parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
@@ -1832,10 +1824,7 @@ pub fn parse_draw<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
             opt(parse_numeric_expression(
                 NumericExpressionConstraint::Integer
             )),
-            opt((
-                parse_comma,
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-            ))
+            opt((parse_comma, parse_command_numeric_argument))
         ))
     )
         .parse_next(input)?;
@@ -1884,10 +1873,7 @@ pub fn parse_drawr<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
             opt(parse_numeric_expression(
                 NumericExpressionConstraint::Integer
             )),
-            opt((
-                parse_comma,
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-            ))
+            opt((parse_comma, parse_command_numeric_argument))
         ))
     )
         .parse_next(input)?;
@@ -1936,10 +1922,7 @@ pub fn parse_move<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
             opt(parse_numeric_expression(
                 NumericExpressionConstraint::Integer
             )),
-            opt((
-                parse_comma,
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-            ))
+            opt((parse_comma, parse_command_numeric_argument))
         ))
     )
         .parse_next(input)?;
@@ -1986,10 +1969,7 @@ pub fn parse_mover<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
             opt(parse_numeric_expression(
                 NumericExpressionConstraint::Integer
             )),
-            opt((
-                parse_comma,
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-            ))
+            opt((parse_comma, parse_command_numeric_argument))
         ))
     )
         .parse_next(input)?;
@@ -2084,10 +2064,7 @@ pub fn parse_plotr<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
             opt(parse_numeric_expression(
                 NumericExpressionConstraint::Integer
             )),
-            opt((
-                parse_comma,
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-            ))
+            opt((parse_comma, parse_command_numeric_argument))
         ))
     )
         .parse_next(input)?;
@@ -2270,15 +2247,9 @@ pub fn parse_poke<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
     let (_, space_a, address, comma, value) = (
         Caseless("POKE"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Address expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Address expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Value expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Value expected")))
     )
         .parse_next(input)?;
 
@@ -2317,10 +2288,7 @@ pub fn parse_load<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
         Caseless("LOAD"),
         parse_basic_space0,
         cut_err(parse_quoted_string(true).context(StrContext::Label("Filename expected"))),
-        opt((
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        ))
+        opt((parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
@@ -2386,7 +2354,8 @@ pub fn parse_randomize<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<
     ))
 }
 
-/// SOUND channel, period, duration [, volume [, envelope [, ...]]]
+/// SOUND channel, period, duration [, volume [, volume envelope [, tone
+/// envelope [, noise period]]]]
 pub fn parse_sound<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
     let _ = Caseless("SOUND").parse_next(input)?;
     peek(alt((
@@ -2401,20 +2370,11 @@ pub fn parse_sound<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
 
     let (space_a, channel, comma1, period, comma2, duration) = (
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Channel expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Channel expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Period expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Period expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Duration expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Duration expected")))
     )
         .parse_next(input)?;
 
@@ -2428,34 +2388,33 @@ pub fn parse_sound<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
         duration
     );
     // Optional 4th parameter: volume
-    if let Ok((mut comma3, mut volume)) = (
-        parse_comma,
-        parse_numeric_expression(NumericExpressionConstraint::Integer)
-    )
-        .parse_next(input)
+    if let Ok((mut comma3, mut volume)) =
+        (parse_comma, parse_command_numeric_argument).parse_next(input)
     {
         res.append(&mut comma3);
         res.append(&mut volume);
 
         // Optional 5th parameter: volume_envelope
-        if let Ok((mut comma4, mut vol_env)) = (
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        )
-            .parse_next(input)
+        if let Ok((mut comma4, mut vol_env)) =
+            (parse_comma, parse_command_numeric_argument).parse_next(input)
         {
             res.append(&mut comma4);
             res.append(&mut vol_env);
 
             // Optional 6th parameter: tone_envelope
-            if let Ok((mut comma5, mut tone_env)) = (
-                parse_comma,
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-            )
-                .parse_next(input)
+            if let Ok((mut comma5, mut tone_env)) =
+                (parse_comma, parse_command_numeric_argument).parse_next(input)
             {
                 res.append(&mut comma5);
                 res.append(&mut tone_env);
+
+                // Optional 7th parameter: noise period
+                if let Ok((mut comma6, mut noise)) =
+                    (parse_comma, parse_command_numeric_argument).parse_next(input)
+                {
+                    res.append(&mut comma6);
+                    res.append(&mut noise);
+                }
             }
         }
     }
@@ -2539,7 +2498,9 @@ pub fn parse_on_error_goto<'src>(input: &mut &'src str) -> BasicSeveralTokensRes
 
     let off: Option<&str> = opt(terminated("0", peek_keyword_end)).parse_next(input)?;
     if off.is_some() {
-        return Ok(vec![BasicToken::SimpleToken(BasicTokenNoPrefix::OnErrorGoto)]);
+        return Ok(vec![BasicToken::SimpleToken(
+            BasicTokenNoPrefix::OnErrorGoto
+        )]);
     }
     let line_num =
         cut_err(parse_line_number_expression.context(StrContext::Label("Line number expected")))
@@ -2577,10 +2538,16 @@ pub fn parse_on_break<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'
             (
                 Caseless("GOSUB"),
                 parse_basic_space1,
-                cut_err(parse_line_number_expression.context(StrContext::Label("Line number expected")))
+                cut_err(
+                    parse_line_number_expression.context(StrContext::Label("Line number expected"))
+                )
             )
                 .map(|(_, space, line)| {
-                    construct_token_list!(BasicToken::SimpleToken(BasicTokenNoPrefix::Gosub), space, line)
+                    construct_token_list!(
+                        BasicToken::SimpleToken(BasicTokenNoPrefix::Gosub),
+                        space,
+                        line
+                    )
                 })
         ))
         .context(StrContext::Label("STOP, CONT or GOSUB expected"))
@@ -2599,17 +2566,11 @@ pub fn parse_speed_ink<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<
     let (_, space_a, _, space_b, period1, comma, period2) = (
         Caseless("SPEED"),
         parse_basic_space1,
-        cut_err(Caseless("INK").context(StrContext::Label("INK expected"))),
+        Caseless("INK"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Period1 expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Period1 expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Period2 expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Period2 expected")))
     )
         .parse_next(input)?;
 
@@ -2629,12 +2590,9 @@ pub fn parse_speed_write<'src>(input: &mut &'src str) -> BasicSeveralTokensResul
     let (_, space_a, _, space_b, speed) = (
         Caseless("SPEED"),
         parse_basic_space1,
-        cut_err(Caseless("WRITE").context(StrContext::Label("WRITE expected"))),
+        Caseless("WRITE"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Speed expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Speed expected")))
     )
         .parse_next(input)?;
 
@@ -2654,14 +2612,10 @@ pub fn parse_speed_key<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<
         parse_basic_space1,
         cut_err(Caseless("KEY").context(StrContext::Label("KEY expected"))),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Start delay expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Start delay expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
         cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Repeat period expected"))
+            parse_command_numeric_argument.context(StrContext::Label("Repeat period expected"))
         )
     )
         .parse_next(input)?;
@@ -2715,29 +2669,19 @@ pub fn parse_every<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
 
     let (space1, period) = (
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Period expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Period expected")))
     )
         .parse_next(input)?;
 
     // Optional timer number after comma
-    let opt_timer = opt((
-        parse_comma,
-        parse_numeric_expression(NumericExpressionConstraint::Integer)
-    ))
-    .parse_next(input)?;
+    let opt_timer = opt((parse_comma, parse_command_numeric_argument)).parse_next(input)?;
 
     // GOSUB keyword
     let (space2, _, space3, line) = (
         parse_basic_space0,
         cut_err(Caseless("GOSUB").context(StrContext::Label("GOSUB expected"))),
         parse_basic_space1,
-        cut_err(
-            parse_line_number_expression
-                .context(StrContext::Label("Line number expected"))
-        )
+        cut_err(parse_line_number_expression.context(StrContext::Label("Line number expected")))
     )
         .parse_next(input)?;
 
@@ -2772,29 +2716,19 @@ pub fn parse_after<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
 
     let (space1, time) = (
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Time expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Time expected")))
     )
         .parse_next(input)?;
 
     // Optional timer number after comma
-    let opt_timer = opt((
-        parse_comma,
-        parse_numeric_expression(NumericExpressionConstraint::Integer)
-    ))
-    .parse_next(input)?;
+    let opt_timer = opt((parse_comma, parse_command_numeric_argument)).parse_next(input)?;
 
     // GOSUB keyword
     let (space2, _, space3, line) = (
         parse_basic_space0,
         cut_err(Caseless("GOSUB").context(StrContext::Label("GOSUB expected"))),
         parse_basic_space1,
-        cut_err(
-            parse_line_number_expression
-                .context(StrContext::Label("Line number expected"))
-        )
+        cut_err(parse_line_number_expression.context(StrContext::Label("Line number expected")))
     )
         .parse_next(input)?;
 
@@ -3239,8 +3173,7 @@ pub fn parse_symbol<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     let (space_a, char_code) = (
         parse_basic_space0,
         cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Character code expected"))
+            parse_command_numeric_argument.context(StrContext::Label("Character code expected"))
         )
     )
         .parse_next(input)?;
@@ -3250,10 +3183,7 @@ pub fn parse_symbol<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     for _ in 0..8 {
         let (comma, row) = (
             cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-            cut_err(
-                parse_numeric_expression(NumericExpressionConstraint::Integer)
-                    .context(StrContext::Label("Row data expected"))
-            )
+            cut_err(parse_command_numeric_argument.context(StrContext::Label("Row data expected")))
         )
             .parse_next(input)?;
         rows.push((comma, row));
@@ -3276,12 +3206,9 @@ pub fn parse_symbol_after<'src>(input: &mut &'src str) -> BasicSeveralTokensResu
     let (_, space_a, _, mut space_b, mut expr) = (
         Caseless("SYMBOL"),
         parse_basic_space1,
-        cut_err(Caseless("AFTER").context(StrContext::Label("AFTER expected"))),
+        Caseless("AFTER"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Expression expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Expression expected")))
     )
         .parse_next(input)?;
 
@@ -3299,10 +3226,7 @@ pub fn parse_memory<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     let (_, space, address) = (
         Caseless("MEMORY"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Address expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Address expected")))
     )
         .parse_next(input)?;
 
@@ -3332,14 +3256,13 @@ pub fn parse_cursor<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     let opt_args = opt(alt((
         // Two arguments: column,row
         (
-            parse_numeric_expression(NumericExpressionConstraint::Integer),
+            parse_command_numeric_argument,
             parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
+            parse_command_numeric_argument
         )
             .map(|(col, comma, row)| (Some(col), Some(comma), Some(row))),
         // One argument: just column
-        parse_numeric_expression(NumericExpressionConstraint::Integer)
-            .map(|col| (Some(col), None, None))
+        parse_command_numeric_argument.map(|col| (Some(col), None, None))
     )))
     .parse_next(input)?;
 
@@ -3386,19 +3309,10 @@ pub fn parse_wait<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
     let (_, space_a, port, comma1, mask, opt_inv) = (
         Caseless("WAIT"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Port expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Port expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Mask expected"))
-        ),
-        opt((
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        ))
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Mask expected"))),
+        opt((parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
@@ -3430,25 +3344,13 @@ pub fn parse_window<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'sr
     let (space_a, canal, left, comma1, right, comma2, top, comma3, bottom) = (
         parse_basic_space0,
         opt((parse_canal, parse_comma)),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Left expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Left expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Right expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Right expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Top expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Top expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Bottom expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Bottom expected")))
     )
         .parse_next(input)?;
 
@@ -3487,17 +3389,11 @@ pub fn parse_window_swap<'src>(input: &mut &'src str) -> BasicSeveralTokensResul
     let (_, space_a, _, space_b, stream1, comma, stream2) = (
         Caseless("WINDOW"),
         parse_basic_space1,
-        cut_err(Caseless("SWAP").context(StrContext::Label("SWAP expected"))),
+        Caseless("SWAP"),
         parse_basic_space1,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Stream1 expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Stream1 expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Stream2 expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Stream2 expected")))
     )
         .parse_next(input)?;
 
@@ -3514,12 +3410,13 @@ pub fn parse_window_swap<'src>(input: &mut &'src str) -> BasicSeveralTokensResul
 
 /// GRAPHICS PEN [mode]
 pub fn parse_graphics_pen<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
-    let (_, space_a, _, space_b, opt_mode) = (
+    let (_, space_a, _, space_b, opt_mode, opt_background) = (
         Caseless("GRAPHICS"),
         parse_basic_space1,
-        cut_err(Caseless("PEN").context(StrContext::Label("PEN expected"))),
+        Caseless("PEN"),
         parse_basic_space0,
-        opt(parse_numeric_expression(NumericExpressionConstraint::None))
+        opt(parse_numeric_expression(NumericExpressionConstraint::None)),
+        opt((parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
@@ -3528,7 +3425,8 @@ pub fn parse_graphics_pen<'src>(input: &mut &'src str) -> BasicSeveralTokensResu
         space_a,
         vec![BasicToken::SimpleToken(BasicTokenNoPrefix::Pen)],
         space_b,
-        opt_mode
+        opt_mode,
+        opt_background
     ))
 }
 
@@ -3630,13 +3528,8 @@ pub fn parse_mask<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
 
     let (space, opt_ink1, opt_ink2) = (
         parse_basic_space0,
-        opt(parse_numeric_expression(
-            NumericExpressionConstraint::Integer
-        )),
-        opt((
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        ))
+        opt(parse_command_numeric_argument),
+        opt((parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
@@ -3656,10 +3549,7 @@ pub fn parse_chain<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
         Caseless("CHAIN"),
         parse_basic_space0,
         cut_err(parse_quoted_string(true).context(StrContext::Label("Filename expected"))),
-        opt((
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        ))
+        opt((parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
@@ -3778,22 +3668,17 @@ pub fn parse_ent<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> 
     .parse_next(input)?;
 
     let space_a = parse_basic_space0.parse_next(input)?;
-    let envelope =
-        parse_numeric_expression(NumericExpressionConstraint::Integer).parse_next(input)?;
+    let envelope = parse_command_numeric_argument.parse_next(input)?;
 
     // Parse optional additional comma-separated parameters
     let additional: Vec<Vec<BasicToken>> = repeat(
         0..,
-        (
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        )
-            .map(|(mut comma, mut val)| {
-                let mut tokens = vec![];
-                tokens.append(&mut comma);
-                tokens.append(&mut val);
-                tokens
-            })
+        (parse_comma, parse_command_numeric_argument).map(|(mut comma, mut val)| {
+            let mut tokens = vec![];
+            tokens.append(&mut comma);
+            tokens.append(&mut val);
+            tokens
+        })
     )
     .parse_next(input)?;
 
@@ -3822,22 +3707,17 @@ pub fn parse_env<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> 
     .parse_next(input)?;
 
     let space_a = parse_basic_space0.parse_next(input)?;
-    let envelope =
-        parse_numeric_expression(NumericExpressionConstraint::Integer).parse_next(input)?;
+    let envelope = parse_command_numeric_argument.parse_next(input)?;
 
     // Parse optional additional comma-separated parameters
     let additional: Vec<Vec<BasicToken>> = repeat(
         0..,
-        (
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        )
-            .map(|(mut comma, mut val)| {
-                let mut tokens = vec![];
-                tokens.append(&mut comma);
-                tokens.append(&mut val);
-                tokens
-            })
+        (parse_comma, parse_command_numeric_argument).map(|(mut comma, mut val)| {
+            let mut tokens = vec![];
+            tokens.append(&mut comma);
+            tokens.append(&mut val);
+            tokens
+        })
     )
     .parse_next(input)?;
 
@@ -3867,10 +3747,7 @@ pub fn parse_release<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'s
 
     let (space, channel) = (
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Channel expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Channel expected")))
     )
         .parse_next(input)?;
 
@@ -3883,14 +3760,12 @@ pub fn parse_release<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'s
 
 /// KEY key_number, string
 pub fn parse_key<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
-    let (_, space_a, key_num, comma) = (
+    let (_, space_a, key_num, comma, text) = (
         Caseless("KEY"),
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Key number expected"))
-        ),
-        cut_err(parse_comma.context(StrContext::Label("Comma expected")))
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Key number expected"))),
+        cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
+        cut_err(parse_string_expression.context(StrContext::Label("String expected")))
     )
         .parse_next(input)?;
 
@@ -3898,45 +3773,38 @@ pub fn parse_key<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> 
         BasicToken::SimpleToken(BasicTokenNoPrefix::Key),
         space_a,
         key_num,
-        comma
+        comma,
+        text
     ))
 }
 
-/// KEY DEF key_number, repeat, delay
+/// KEY DEF key_number, repeat [, normal [, shifted [, control]]]
 pub fn parse_key_def<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
-    let (_, space_a, _, space_b, key_num, comma1, repeat, comma2, delay) = (
+    let (_, space_a, _, space_b, key_num, comma1, repeat_key, mut characters) = (
         Caseless("KEY"),
         parse_basic_space0,
-        cut_err(Caseless("DEF").context(StrContext::Label("DEF expected"))),
+        Caseless("DEF"),
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Key number expected"))
-        ),
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Key number expected"))),
         cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Repeat expected"))
-        ),
-        cut_err(parse_comma.context(StrContext::Label("Comma expected"))),
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Delay expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Repeat expected"))),
+        repeat::<_, _, Vec<_>, _, _>(0..=3, (parse_comma, parse_command_numeric_argument))
     )
         .parse_next(input)?;
 
-    Ok(construct_token_list!(
+    let mut res = construct_token_list!(
         BasicToken::SimpleToken(BasicTokenNoPrefix::Key),
         space_a,
         vec![BasicToken::SimpleToken(BasicTokenNoPrefix::Def)],
         space_b,
         key_num,
         comma1,
-        repeat,
-        comma2,
-        delay
-    ))
+        repeat_key
+    );
+    for character in characters.drain(..) {
+        AppendToTokenList::append_to(Some(character), &mut res);
+    }
+    Ok(res)
 }
 
 /// ZONE width
@@ -3944,10 +3812,7 @@ pub fn parse_zone<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src>
     let (_, space, width) = (
         Caseless("ZONE"),
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Width expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Width expected")))
     )
         .parse_next(input)?;
 
@@ -3963,10 +3828,7 @@ pub fn parse_width<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src
     let (_, space, width) = (
         Caseless("WIDTH"),
         parse_basic_space0,
-        cut_err(
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-                .context(StrContext::Label("Width expected"))
-        )
+        cut_err(parse_command_numeric_argument.context(StrContext::Label("Width expected")))
     )
         .parse_next(input)?;
 
@@ -4053,17 +3915,12 @@ pub fn parse_mid_assign<'src>(input: &mut &'src str) -> BasicSeveralTokensResult
 
     // Start position
     let start_pos = cut_err(
-        parse_numeric_expression(NumericExpressionConstraint::Integer)
-            .context(StrContext::Label("Start position expected"))
+        parse_command_numeric_argument.context(StrContext::Label("Start position expected"))
     )
     .parse_next(input)?;
 
     // Optional length after comma
-    let opt_length = opt((
-        parse_comma,
-        parse_numeric_expression(NumericExpressionConstraint::Integer)
-    ))
-    .parse_next(input)?;
+    let opt_length = opt((parse_comma, parse_command_numeric_argument)).parse_next(input)?;
 
     let (space2, close, space3, equals, space4) = (
         parse_basic_space0,
@@ -4274,12 +4131,7 @@ fn parse_parenthesized_numeric_expression<'src>(
 /// This is like parse_numeric_expression but stops at AND/OR/XOR
 fn parse_numeric_term<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
     // Handle optional unary +/- at the start
-    let unary = parse_unary_operator(input)?;
-
-    let mut res = Vec::new();
-    if let Some(op) = unary {
-        res.push(op);
-    }
+    let mut res = parse_unary_operators(input)?;
 
     // Parse the first value (number, variable, function call, or parenthesized expression)
     let mut value_tokens = alt((
@@ -4356,6 +4208,7 @@ fn parse_numeric_term<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'
             // Parse optional space after operator
             let mut space_after = parse_basic_space0.parse_next(input).unwrap_or_default();
             res.append(&mut space_after);
+            res.append(&mut parse_unary_operators(input)?);
 
             // Parse next value
             if let Ok(mut next_value) = alt((
@@ -4494,16 +4347,32 @@ pub enum NumericExpressionConstraint {
 }
 
 /// Parse an optional unary +/- operator
-fn parse_unary_operator(
-    input: &mut &str
-) -> ModalResult<Option<BasicToken>, ContextError<StrContext>> {
-    opt(alt((
-        (Caseless("NOT"), alt((' ', '\t', '(')))
-            .map(|_| BasicToken::SimpleToken(BasicTokenNoPrefix::Not)),
-        '-'.map(|_| BasicToken::SimpleToken(BasicTokenNoPrefix::SubstractionOrUnaryMinus)),
-        '+'.map(|_| BasicToken::SimpleToken(BasicTokenNoPrefix::Addition))
-    )))
-    .parse_next(input)
+/// The signs and the `NOT`s before a value, with the spaces that follow them.
+fn parse_unary_operators<'src>(input: &mut &'src str) -> BasicSeveralTokensResult<'src> {
+    let mut res = Vec::new();
+    loop {
+        let operator = opt(alt((
+            (
+                Caseless("NOT"),
+                peek(alt((
+                    one_of([' ', '\t', '(', '-', '+', '&']),
+                    one_of('0'..='9')
+                )))
+            )
+                .value(BasicToken::SimpleToken(BasicTokenNoPrefix::Not)),
+            '-'.value(BasicToken::SimpleToken(
+                BasicTokenNoPrefix::SubstractionOrUnaryMinus
+            )),
+            '+'.value(BasicToken::SimpleToken(BasicTokenNoPrefix::Addition))
+        )))
+        .parse_next(input)?;
+        let Some(operator) = operator
+        else {
+            return Ok(res);
+        };
+        res.push(operator);
+        res.append(&mut parse_basic_space0.parse_next(input)?);
+    }
 }
 
 /// TODO check that some generated functions do not generate strings even if they consume numbers
@@ -4513,12 +4382,7 @@ pub fn parse_numeric_expression<'code>(
     // XXX Functions must be parsed first
     move |input: &mut &'code str| {
         // Handle optional unary +/- at the start
-        let unary = parse_unary_operator(input)?;
-
-        let mut res = Vec::new();
-        if let Some(op) = unary {
-            res.push(op);
-        }
+        let mut res = parse_unary_operators(input)?;
 
         let mut value_tokens = match constraint {
             NumericExpressionConstraint::None => {
@@ -4639,6 +4503,7 @@ pub fn parse_numeric_expression<'code>(
             // Parse optional trailing space
             let mut space2 = parse_basic_space0.parse_next(input)?;
             res.append(&mut space2);
+            res.append(&mut parse_unary_operators(input)?);
 
             // Parse the right-hand side
             let mut rhs = match constraint {
@@ -5039,11 +4904,7 @@ fn parse_number_to_string_with_width<'src>(
         .parse_next(input)?;
 
         // Optional second parameter: width
-        let opt_width = opt((
-            parse_comma,
-            parse_numeric_expression(NumericExpressionConstraint::Integer)
-        ))
-        .parse_next(input)?;
+        let opt_width = opt((parse_comma, parse_command_numeric_argument)).parse_next(input)?;
 
         let close = cut_err(')'.context(StrContext::Label("Missing ')'"))).parse_next(input)?;
 
@@ -5500,7 +5361,13 @@ pub fn parse_floating_point<'src>(input: &mut &'src str) -> BasicOneTokenResult<
     // literal (equivalent to "0.9"), not just "0.9" itself. An exponent
     // (`1E3`, `1.5E-3`, `.5E2`) always makes a float, even for an integral
     // value: the ROM stores `PRINT 1E3` as `1F 00 00 00 7A 8A`.
-    let exponent = || (one_of(['e', 'E']), opt(one_of(['+', '-'])), take_while(1.., '0'..='9'));
+    let exponent = || {
+        (
+            one_of(['e', 'E']),
+            opt(one_of(['+', '-'])),
+            take_while(1.., '0'..='9')
+        )
+    };
     let float_str = (
         opt('-'),
         alt((
@@ -5742,6 +5609,109 @@ mod test {
         }
     }
 
+    #[test]
+    fn a_stream_alone_is_printed_to() {
+        for code in [
+            "10 PRINT #8\n",
+            "10 PRINT #8:PRINT 1\n",
+            "10 PRINT #8 \n",
+            "10 PRINT #8' end\n",
+            "10 IF a THEN PRINT #8 ELSE END\n"
+        ] {
+            check_line_tokenisation(code);
+        }
+        assert!(parse_basic_line.parse("10 PRINT #8 1\n").is_err());
+    }
+
+    /// Any numeric expression goes where a statement wants an integer.
+    #[test]
+    fn statements_take_real_variables() {
+        let mut refused = Vec::new();
+        for statement in [
+            "SOUND 1,note,20",
+            "SOUND 1,note*2,ln/3,vol,ev,et,no",
+            "SOUND c(i),p(i),d(i)",
+            "POKE ad+i,v",
+            "WAIT p,m,x",
+            "MEMORY top",
+            "WINDOW #1,x,x+w,y,y+h",
+            "WINDOW SWAP a,b",
+            "SYMBOL n,a,b,c,d,e,f,g,h",
+            "SYMBOL AFTER n",
+            "SPEED INK a,b",
+            "SPEED KEY a,b",
+            "SPEED WRITE a",
+            "GRAPHICS PEN p,b",
+            "GRAPHICS PAPER p",
+            "KEY k,a$",
+            "KEY DEF k,r,n,s,c",
+            "LOCATE #w,x,y",
+            "FILL p",
+            "CURSOR a,b",
+            "PLOT x,y,p,m",
+            "ORIGIN x,y,l,r,t,b",
+            "OUT p,v",
+            "ERROR e",
+            "CALL ad",
+            "PRINT #w,x",
+            "KEY 139,\"run\"+CHR$(13)",
+            "TAG #c",
+            "BORDER a,b",
+            "INK p,a,b",
+            "EVERY d,n GOSUB 100",
+            "AFTER d*50 GOSUB 100",
+            "ENV n,a,b,c",
+            "ENT n,a,b,c",
+            "KEY DEF k,r",
+            "ZONE z",
+            "WIDTH w",
+            "MASK m",
+            "RELEASE c"
+        ] {
+            let code = format!("10 {statement}\n");
+            if parse_basic_line.parse(code.as_str()).is_err() {
+                refused.push(statement);
+            }
+        }
+        assert!(refused.is_empty(), "{refused:?}");
+    }
+
+    /// `NOT` keeps the parenthesis and the spaces that follow it.
+    #[test]
+    fn signs_and_nots_before_a_value() {
+        let text = |code: &str| {
+            let line = parse_basic_line
+                .parse(code)
+                .unwrap_or_else(|e| panic!("{code}: {e:?}"));
+            line.tokens()
+                .iter()
+                .map(|token| token.to_string())
+                .collect::<String>()
+        };
+        for expression in [
+            "NOT(b)",
+            "NOT b",
+            "NOT -b",
+            "-NOT b",
+            "- b",
+            "1+NOT b",
+            "c*-b",
+            "NOT(b=1) AND c",
+            "NOT NOT b"
+        ] {
+            assert_eq!(
+                text(&format!("10 a={expression}\n")).trim_start(),
+                format!("a={expression}")
+            );
+        }
+        for condition in ["NOT(b=1) THEN 20", "NOT b=1 AND NOT(c=2) THEN 20"] {
+            assert_eq!(
+                text(&format!("10 IF {condition}\n")).trim_start(),
+                format!("IF {condition}")
+            );
+        }
+    }
+
     fn check_line_tokenisation(code: &str) -> BasicLine {
         let res = parse_basic_line.parse(code);
         match res {
@@ -5938,8 +5908,8 @@ mod test {
 
         // Input/Output - TODO: Some need more complex parsing
         // check_line_tokenisation("10 LINE INPUT A$\n");
-        // check_line_tokenisation("10 KEY 1,\"TEST\"\n");
-        // check_line_tokenisation("10 KEY DEF 0,1,50\n");
+        check_line_tokenisation("10 KEY 1,\"TEST\"\n");
+        check_line_tokenisation("10 KEY DEF 0,1,50\n");
         check_line_tokenisation("10 ZONE 10\n");
         check_line_tokenisation("10 WIDTH 40\n");
         check_line_tokenisation("10 WRITE A,B,C\n");
