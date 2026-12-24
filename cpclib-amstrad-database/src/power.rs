@@ -411,6 +411,23 @@ fn text_of(element: ElementRef<'_>) -> String {
     clean(&element.text().collect::<String>())
 }
 
+/// The name of a sheet in a list, its other names between brackets: a line each
+/// on the page.
+fn title_of(link: ElementRef<'_>) -> String {
+    let mut names = vec![String::new()];
+    for node in link.descendants() {
+        match node.value() {
+            Node::Text(text) => names.last_mut().unwrap().push_str(text),
+            Node::Element(element) if element.name() == "br" => names.push(String::new()),
+            _ => {}
+        }
+    }
+    let mut names = names.iter().map(|name| clean(name)).filter(|name| !name.is_empty());
+    let title = names.next().unwrap_or_default();
+    let others = names.collect::<Vec<_>>().join(", ");
+    if others.is_empty() { title } else { format!("{title} ({others})") }
+}
+
 fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -435,7 +452,7 @@ fn parse_list(html: &str, base: &url::Url) -> ParsedList {
         else {
             continue;
         };
-        let title = text_of(a);
+        let title = title_of(a);
         if title.is_empty() {
             continue;
         }
@@ -660,6 +677,13 @@ mod tests {
         assert_eq!(first.authors, "_PROTOTYPE_");
         assert_eq!(first.date, "1989");
         assert_eq!(first.kind, "DEMO -> Graphisme");
+    }
+
+    #[test]
+    fn the_other_names_of_a_title() {
+        let html = r#"<div class="listingcart"><div class="listingcarttitre"><a href="index.php?page=detail&amp;num=1989"> <font class="surligne">Sorcery</font>+<br /><span><font class="surligne">Sorcery</font> Plus<br /></span></a></div></div>"#;
+        let list = parse_list(html, &base("index.php?page=database"));
+        assert_eq!(list.entries[0].title, "Sorcery+ (Sorcery Plus)");
     }
 
     #[test]

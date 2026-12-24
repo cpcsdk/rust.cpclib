@@ -14,7 +14,9 @@ use cpclib_disc::open_disc;
 fn basm(dir: &cpclib_common::camino::Utf8Path, name: &str, code: &str, options: &[&str]) -> Result<(), String> {
     let dsk = dir.join("out.dsk");
     let src = dir.join(name);
-    std::fs::write(&src, code.replace("{DSK}", dsk.as_str())).unwrap();
+    // the separators of Windows would be escape sequences in the source's string
+    let dsk = dsk.as_str().replace('\\', "/");
+    std::fs::write(&src, code.replace("{DSK}", &dsk)).unwrap();
 
     let mut args = vec!["basm", src.as_str()];
     args.extend_from_slice(options);

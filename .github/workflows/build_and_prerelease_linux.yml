@@ -3,6 +3,10 @@ name: Linux build
 on:
   push:
     branches: [ master ]
+  # a change of this file is tried before it is merged (nothing is published)
+  pull_request:
+    paths:
+      - '.github/workflows/build_and_prerelease_linux.yml'
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,11 +16,12 @@ env:
 jobs:
   build-linux:
 
-    runs-on: ubuntu-latest
+    # not ubuntu-latest: the programs need the glibc of the system that builds them, or a later one
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v4
     - name: Dependencies
-      run: sudo apt update && sudo apt install libgtk-3-dev libcogl-pango-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libspeechd-dev libxkbcommon-dev libssl-dev libxdo-dev libwebkit2gtk-4.1-dev  curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev libgbm-dev libasound2-dev
+      run: sudo apt update && sudo apt install libgtk-3-dev libcogl-pango-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libspeechd-dev libxkbcommon-dev libssl-dev libxdo-dev libwebkit2gtk-4.1-dev  curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev libgbm-dev libasound2-dev liblzma-dev
     
     - name: Remove unnecessary directories to free up space
       run: |
@@ -60,6 +65,7 @@ jobs:
 #    - name: build tauri
 #      run: cd cpclib-bndbuild-tauri && cargo +nightly tauri build
     - uses: ncipollo/release-action@v1
+      if: github.event_name == 'push'
       with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           allowUpdates: true
@@ -69,6 +75,6 @@ jobs:
           tag: latest
           name: "Development Build"
           generateReleaseNotes: false
-          artifacts: "target/release/basm, target/release/bdasm, target/release/bndbuild-gui, target/release/bndbuild, target/release/cpclib-bndbuild-ratatui, target/release/catalog,  target/release/cpc2img, target/release/cpclib-visual-bndbuild, target/release/visual-basm,  target/release/hideur, target/release/imgconverter, target/release/snapshot, target/release/cpclib-cslcli, target/release/zik2cpc"
+          artifacts: "target/release/basm, target/release/bdasm, target/release/bndbuild-gui, target/release/bndbuild, target/release/cpclib-bndbuild-ratatui, target/release/catalog,  target/release/cpc2img, target/release/cpclib-visual-bndbuild, target/release/visual-basm,  target/release/hideur, target/release/imgconverter, target/release/snapshot, target/release/cpclib-cslcli, target/release/zik2cpc, target/release/cpclib-lsp"
     - name: "cleanup after build"
       run: "cargo +nightly clean"

@@ -197,6 +197,12 @@ impl<'r> Graph<'r> {
                 res.push(TaskTargetsForLayer::new(tasks));
             }
         }
+        // a rule with no dependency, on which nothing depends, is not in the
+        // graph: it is its own only layer
+        if res.is_empty() && self.node2tracked.contains_key(p) {
+            res.push(TaskTargetsForLayer::new(vec![TaskTargets::new(vec![p])]));
+        }
+
         LayeredDependenciesByTask {
             layers: res.into_iter().filter(|l| !l.is_empty()).collect_vec()
         }

@@ -8,11 +8,16 @@ use super::BuildFileAnalyzer;
 use crate::common::document::Document;
 
 // Reuse the same token type indices as the basm module (same SemanticTokensLegend)
-pub(super) const TT_KEYWORD: u32 = 0;
+pub(super) const TT_KEYWORD: u32 = 0; // Jinja keywords, YAML booleans
+pub(super) const TT_MACRO: u32 = 1; // options of a command
+pub(super) const TT_FUNCTION: u32 = 2; // commands, Jinja functions and filters
+pub(super) const TT_VARIABLE: u32 = 4; // `$@`, `$<`, Jinja names
+pub(super) const TT_NUMBER: u32 = 5;
 pub(super) const TT_STRING: u32 = 6;
 pub(super) const TT_COMMENT: u32 = 7;
 pub(super) const TT_OPERATOR: u32 = 8;
-pub(super) const TT_ENUM_MEMBER: u32 = 9;
+pub(super) const TT_ENUM_MEMBER: u32 = 9; // keys
+pub(super) const TT_LABEL: u32 = 10; // targets and dependencies
 pub(super) const MOD_DECLARATION: u32 = 1 << 0;
 
 /// All accepted rule-level key names (canonical + aliases).

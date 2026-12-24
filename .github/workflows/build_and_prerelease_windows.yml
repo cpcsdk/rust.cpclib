@@ -3,6 +3,10 @@ name: Windows build
 on:
   push:
     branches: [ master ]
+  # a change of this file is tried before it is merged (nothing is published)
+  pull_request:
+    paths:
+      - '.github/workflows/build_and_prerelease_windows.yml'
 
 env:
   CARGO_TERM_COLOR: always
@@ -33,6 +37,7 @@ jobs:
 #    - name: build tauri
 #      run: cd cpclib-bndbuild-tauri && cargo tauri build
     - uses: ncipollo/release-action@v1
+      if: github.event_name == 'push'
       with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           allowUpdates: true

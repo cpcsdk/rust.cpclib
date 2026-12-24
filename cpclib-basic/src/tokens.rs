@@ -290,10 +290,10 @@ pub enum BasicTokenNoPrefix {
     Power,
     IntegerDivision,
     And,
-    Not,
     Mod,
     Or,
     Xor,
+    Not,
     AdditionalTokenMarker
 }
 
@@ -651,17 +651,7 @@ impl fmt::Display for BasicTokenNoPrefix {
             Self::Mod => write!(f, "MOD"),
             Self::Or => write!(f, "OR"),
             Self::Xor => write!(f, "XOR"),
-            // `NOT` is not the same shape as the four above: it is parsed
-            // as a unary prefix (`parse_not`-equivalent, matching
-            // `(Caseless("NOT"), alt((' ', '\t', '(')))`), which only peeks
-            // at the following character to disambiguate the keyword from
-            // an identifier starting with "not" - it does not keep that
-            // character as a stored token the way `AND`/`OR`/`XOR`/`MOD`'s
-            // own space-capturing does. Removing this token's own trailing
-            // space the same way turned `NOT a` into `NOTa` (caught by
-            // `roundtrip_and_or_xor_mod_not_do_not_double_space`) - kept
-            // here, deliberately not touched to match the other four.
-            Self::Not => write!(f, "NOT "),
+            Self::Not => write!(f, "NOT"),
 
             Self::SymbolQuote => write!(f, "'"),
             Self::StatementSeparator => write!(f, ":"),
@@ -903,7 +893,7 @@ impl fmt::Display for BasicTokenPrefixed {
             Self::LowerDollar => "LOWER$",
             Self::Peek => "PEEK",
             Self::Remain => "REMAIN",
-            Self::Sign => "SIGN",
+            Self::Sign => "SGN",
             Self::Sin => "SIN",
             Self::SpaceDollar => "SPACE$",
             Self::Sq => "SQ",
@@ -935,7 +925,7 @@ impl fmt::Display for BasicTokenPrefixed {
             Self::Round => "ROUND",
             Self::StringDollar => "STRING$",
             Self::Test => "TEST",
-            Self::Teststr => "TESTSTR",
+            Self::Teststr => "TESTR",
             Self::CopycharDollar => "COPYCHR$",
             Self::Vpos => "VPOS"
         };
@@ -1505,6 +1495,188 @@ mod test {
     use std::convert::TryInto;
 
     use crate::tokens::*;
+
+    /// The keywords and their tokens as the ROM of BASIC 1.1 lists them (its
+    /// table at &E44C, and the one of the functions, that follow an &FF).
+    #[test]
+    fn the_tokens_are_the_roms() {
+        const KEYWORDS: &[(u8, &str)] = &[
+            (0x80, "AFTER"),
+            (0x81, "AUTO"),
+            (0x82, "BORDER"),
+            (0x83, "CALL"),
+            (0x84, "CAT"),
+            (0x85, "CHAIN"),
+            (0x86, "CLEAR"),
+            (0x87, "CLG"),
+            (0x88, "CLOSEIN"),
+            (0x89, "CLOSEOUT"),
+            (0x8A, "CLS"),
+            (0x8B, "CONT"),
+            (0x8C, "DATA"),
+            (0x8D, "DEF"),
+            (0x8E, "DEFINT"),
+            (0x8F, "DEFREAL"),
+            (0x90, "DEFSTR"),
+            (0x91, "DEG"),
+            (0x92, "DELETE"),
+            (0x93, "DIM"),
+            (0x94, "DRAW"),
+            (0x95, "DRAWR"),
+            (0x96, "EDIT"),
+            (0x97, "ELSE"),
+            (0x98, "END"),
+            (0x99, "ENT"),
+            (0x9A, "ENV"),
+            (0x9B, "ERASE"),
+            (0x9C, "ERROR"),
+            (0x9D, "EVERY"),
+            (0x9E, "FOR"),
+            (0x9F, "GOSUB"),
+            (0xA0, "GOTO"),
+            (0xA1, "IF"),
+            (0xA2, "INK"),
+            (0xA3, "INPUT"),
+            (0xA4, "KEY"),
+            (0xA5, "LET"),
+            (0xA6, "LINE"),
+            (0xA7, "LIST"),
+            (0xA8, "LOAD"),
+            (0xA9, "LOCATE"),
+            (0xAA, "MEMORY"),
+            (0xAB, "MERGE"),
+            (0xAC, "MID$"),
+            (0xAD, "MODE"),
+            (0xAE, "MOVE"),
+            (0xAF, "MOVER"),
+            (0xB0, "NEXT"),
+            (0xB1, "NEW"),
+            (0xB2, "ON"),
+            (0xB3, "ON BREAK"),
+            (0xB6, "OPENIN"),
+            (0xB7, "OPENOUT"),
+            (0xB8, "ORIGIN"),
+            (0xB9, "OUT"),
+            (0xBA, "PAPER"),
+            (0xBB, "PEN"),
+            (0xBC, "PLOT"),
+            (0xBD, "PLOTR"),
+            (0xBE, "POKE"),
+            (0xBF, "PRINT"),
+            (0xC1, "RAD"),
+            (0xC2, "RANDOMIZE"),
+            (0xC3, "READ"),
+            (0xC4, "RELEASE"),
+            (0xC5, "REM"),
+            (0xC6, "RENUM"),
+            (0xC7, "RESTORE"),
+            (0xC8, "RESUME"),
+            (0xC9, "RETURN"),
+            (0xCA, "RUN"),
+            (0xCB, "SAVE"),
+            (0xCC, "SOUND"),
+            (0xCD, "SPEED"),
+            (0xCE, "STOP"),
+            (0xCF, "SYMBOL"),
+            (0xD0, "TAG"),
+            (0xD1, "TAGOFF"),
+            (0xD2, "TROFF"),
+            (0xD3, "TRON"),
+            (0xD4, "WAIT"),
+            (0xD5, "WEND"),
+            (0xD6, "WHILE"),
+            (0xD7, "WIDTH"),
+            (0xD8, "WINDOW"),
+            (0xD9, "WRITE"),
+            (0xDA, "ZONE"),
+            (0xDB, "DI"),
+            (0xDC, "EI"),
+            (0xDD, "FILL"),
+            (0xDE, "GRAPHICS"),
+            (0xDF, "MASK"),
+            (0xE0, "FRAME"),
+            (0xE1, "CURSOR"),
+            (0xE3, "ERL"),
+            (0xE4, "FN"),
+            (0xE5, "SPC"),
+            (0xE6, "STEP"),
+            (0xE7, "SWAP"),
+            (0xEA, "TAB"),
+            (0xEB, "THEN"),
+            (0xEC, "TO"),
+            (0xED, "USING"),
+            (0xFA, "AND"),
+            (0xFB, "MOD"),
+            (0xFC, "OR"),
+            (0xFD, "XOR"),
+            (0xFE, "NOT")
+        ];
+        const FUNCTIONS: &[(u8, &str)] = &[
+            (0x00, "ABS"),
+            (0x01, "ASC"),
+            (0x02, "ATN"),
+            (0x03, "CHR$"),
+            (0x04, "CINT"),
+            (0x05, "COS"),
+            (0x06, "CREAL"),
+            (0x07, "EXP"),
+            (0x08, "FIX"),
+            (0x09, "FRE"),
+            (0x0A, "INKEY"),
+            (0x0B, "INP"),
+            (0x0C, "INT"),
+            (0x0D, "JOY"),
+            (0x0E, "LEN"),
+            (0x0F, "LOG"),
+            (0x10, "LOG10"),
+            (0x11, "LOWER$"),
+            (0x12, "PEEK"),
+            (0x13, "REMAIN"),
+            (0x14, "SGN"),
+            (0x15, "SIN"),
+            (0x16, "SPACE$"),
+            (0x17, "SQ"),
+            (0x18, "SQR"),
+            (0x19, "STR$"),
+            (0x1A, "TAN"),
+            (0x1B, "UNT"),
+            (0x1C, "UPPER$"),
+            (0x1D, "VAL"),
+            (0x40, "EOF"),
+            (0x41, "ERR"),
+            (0x42, "HIMEM"),
+            (0x43, "INKEY$"),
+            (0x44, "PI"),
+            (0x45, "RND"),
+            (0x46, "TIME"),
+            (0x47, "XPOS"),
+            (0x48, "YPOS"),
+            (0x49, "DERR"),
+            (0x71, "BIN$"),
+            (0x72, "DEC$"),
+            (0x73, "HEX$"),
+            (0x74, "INSTR"),
+            (0x75, "LEFT$"),
+            (0x76, "MAX"),
+            (0x77, "MIN"),
+            (0x78, "POS"),
+            (0x79, "RIGHT$"),
+            (0x7A, "ROUND"),
+            (0x7B, "STRING$"),
+            (0x7C, "TEST"),
+            (0x7D, "TESTR"),
+            (0x7E, "COPYCHR$"),
+            (0x7F, "VPOS")
+        ];
+        for &(value, word) in KEYWORDS {
+            let token = BasicTokenNoPrefix::try_from(value).unwrap();
+            assert_eq!(token.to_string(), word, "&{value:02X}");
+        }
+        for &(value, word) in FUNCTIONS {
+            let token = BasicTokenPrefixed::try_from(value).unwrap();
+            assert_eq!(token.to_string(), word, "&FF &{value:02X}");
+        }
+    }
 
     #[test]
     fn test_conversion() {

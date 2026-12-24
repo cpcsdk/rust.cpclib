@@ -185,6 +185,41 @@
         }
       },
       {
+        "language": "bndbuild",
+        "scopes": {
+          "keyword": [
+            "keyword.control.bndbuild"
+          ],
+          "macro": [
+            "variable.parameter.option.bndbuild"
+          ],
+          "function": [
+            "support.function.bndbuild"
+          ],
+          "variable": [
+            "variable.other.bndbuild"
+          ],
+          "number": [
+            "constant.numeric.bndbuild"
+          ],
+          "string": [
+            "string.quoted.bndbuild"
+          ],
+          "comment": [
+            "comment.bndbuild"
+          ],
+          "operator": [
+            "keyword.operator.bndbuild"
+          ],
+          "enumMember": [
+            "entity.name.tag.yaml"
+          ],
+          "type": [
+            "entity.name.function.target.bndbuild"
+          ]
+        }
+      },
+      {
         "language": "locomotive-basic",
         "scopes": {
           "keyword": [

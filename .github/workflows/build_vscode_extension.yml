@@ -24,7 +24,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
+          # not ubuntu-latest: the program needs the glibc of the system that builds it, or a later one
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             binary_name: cpclib-lsp
             artifact_name: cpclib-lsp-linux
@@ -41,9 +42,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install ALSA development library
+      - name: Install the development libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libasound2-dev
+        run: sudo apt-get update && sudo apt-get install --yes libasound2-dev liblzma-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -176,6 +177,15 @@ jobs:
         with:
           name: cpclib-vscode-extension
 
+      # the Linux and Windows workflows publish theirs
+      - name: Download macOS binary
+        uses: actions/download-artifact@v4
+        with:
+          name: cpclib-lsp-macos
+          path: macos
+
+      - run: mv macos/cpclib-lsp cpclib-lsp-macos
+
       - uses: ncipollo/release-action@v1
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
@@ -186,7 +196,7 @@ jobs:
           tag: latest
           name: "Development Build"
           generateReleaseNotes: false
-          artifacts: "cpclib-vscode.vsix"
+          artifacts: "cpclib-vscode.vsix, cpclib-lsp-macos"
 
   # Publish to VSCode Marketplace and Open VSX (only on tag push)
   publish-extension:
