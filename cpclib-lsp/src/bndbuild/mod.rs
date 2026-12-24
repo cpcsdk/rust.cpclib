@@ -19,6 +19,7 @@ pub mod command;
 pub mod definition;
 pub mod delegated_help;
 pub mod diagnostics;
+mod highlight;
 pub mod hover;
 pub mod internal_commands;
 pub mod jinja;
