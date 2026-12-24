@@ -3,6 +3,10 @@ name: Linux build
 on:
   push:
     branches: [ master ]
+  # a change of this file is tried before it is merged (nothing is published)
+  pull_request:
+    paths:
+      - '.github/workflows/build_and_prerelease_linux.yml'
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,7 +16,8 @@ env:
 jobs:
   build-linux:
 
-    runs-on: ubuntu-latest
+    # not ubuntu-latest: the programs need the glibc of the system that builds them, or a later one
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v4
     - name: Dependencies
@@ -60,6 +65,7 @@ jobs:
 #    - name: build tauri
 #      run: cd cpclib-bndbuild-tauri && cargo +nightly tauri build
     - uses: ncipollo/release-action@v1
+      if: github.event_name == 'push'
       with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           allowUpdates: true
@@ -69,6 +75,6 @@ jobs:
           tag: latest
           name: "Development Build"
           generateReleaseNotes: false
-          artifacts: "target/release/basm, target/release/bdasm, target/release/bndbuild-gui, target/release/bndbuild, target/release/cpclib-bndbuild-ratatui, target/release/catalog,  target/release/cpc2img, target/release/cpclib-visual-bndbuild, target/release/visual-basm,  target/release/hideur, target/release/imgconverter, target/release/snapshot, target/release/cpclib-cslcli, target/release/zik2cpc"
+          artifacts: "target/release/basm, target/release/bdasm, target/release/bndbuild-gui, target/release/bndbuild, target/release/cpclib-bndbuild-ratatui, target/release/catalog,  target/release/cpc2img, target/release/cpclib-visual-bndbuild, target/release/visual-basm,  target/release/hideur, target/release/imgconverter, target/release/snapshot, target/release/cpclib-cslcli, target/release/zik2cpc, target/release/cpclib-lsp"
     - name: "cleanup after build"
       run: "cargo +nightly clean"

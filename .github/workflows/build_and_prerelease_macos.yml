@@ -1,0 +1,46 @@
+name: macOS build
+
+on:
+  push:
+    branches: [ master ]
+  # a change of this file is tried before it is merged (nothing is published)
+  pull_request:
+    paths:
+      - '.github/workflows/build_and_prerelease_macos.yml'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # cpclib-lsp for macOS comes from build_vscode_extension.yml
+  build-macos:
+
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: nightly-2026-07-31
+        # Rosetta runs it on Apple silicon
+        targets: x86_64-apple-darwin
+    - uses: Swatinem/rust-cache@v2
+    - name: Build bndbuild
+      run: cargo build --release -p cpclib-bndbuild --bin bndbuild --target x86_64-apple-darwin
+    - name: Try it
+      run: |
+        mv target/x86_64-apple-darwin/release/bndbuild bndbuild-macos
+        ./bndbuild-macos --version
+    - uses: ncipollo/release-action@v1
+      if: github.event_name == 'push'
+      with:
+        token: "${{ secrets.GITHUB_TOKEN }}"
+        allowUpdates: true
+        removeArtifacts: false
+        prerelease: true
+        draft: false
+        tag: latest
+        name: "Development Build"
+        generateReleaseNotes: false
+        artifacts: "bndbuild-macos"
