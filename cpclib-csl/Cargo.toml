@@ -8,6 +8,7 @@ repository.workspace = true
 homepage.workspace = true
 
 description = "CSL (CPC Script Language) parser and types for Amstrad CPC emulator control"
+include = ["/src"]
 
 [dependencies]
 cpclib-common.workspace = true

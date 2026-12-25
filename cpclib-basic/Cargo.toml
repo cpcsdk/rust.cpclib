@@ -10,7 +10,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-
+include = ["/src", "/build.rs", "/README.MD"]
 
 [package.metadata.workspaces]
 independent = true

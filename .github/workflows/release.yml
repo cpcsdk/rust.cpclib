@@ -13,7 +13,7 @@ on:
       - '.github/scripts/release.py'
       - '.github/release.md'
       - 'CHANGELOG.md'
-      - 'Cargo.toml'
+      - '**/Cargo.toml'
       - 'cpclib-vscode/package.json'
 
 permissions:
@@ -29,6 +29,14 @@ jobs:
     - uses: actions/checkout@v4
     - name: One version everywhere, and the tag's
       run: .github/scripts/release.py check ${TAG:+"$TAG"}
+    - name: What goes on crates.io
+      # nothing is published: the crates are ordered and packaged, not compiled
+      shell: bash
+      run: |
+        .github/scripts/release.py crates
+        cargo package --workspace --no-verify 2>&1 | tee package.log
+        # a program whose source is not in the package's `include`
+        if grep "ignoring \(binary\|library\)" package.log; then exit 1; fi
     - name: The release's page
       if: env.TAG != ''
       run: .github/scripts/release.py notes "$TAG" | tee notes.md

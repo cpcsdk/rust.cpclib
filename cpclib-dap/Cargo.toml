@@ -8,6 +8,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+include = ["/src", "/assets"]
 
 [[bin]]
 name = "cpclib-dap"

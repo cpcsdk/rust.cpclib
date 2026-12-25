@@ -1,6 +1,7 @@
 [package]
 name = "cpclib-python"
 version.workspace = true
+publish = false
 edition.workspace = true
 description = "Python wrappers for cpclib components using pyo3"
 license.workspace = true

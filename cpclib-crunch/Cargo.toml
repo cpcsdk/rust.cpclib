@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 description= "Cruncher for Amstrad CPC projects."
-
+include = ["/src", "/build.rs"]
 
 [dependencies]
 cpclib-common = {workspace = true, features = ["cmdline"]}

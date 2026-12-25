@@ -1,6 +1,7 @@
 [package]
 name = "cpclib-rasm-basm-tests"
 version.workspace = true
+publish = false
 edition.workspace = true
 
 [dependencies]

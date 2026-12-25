@@ -1,11 +1,13 @@
 [package]
 name = "cpclib-emucontrol"
 version.workspace = true
+description = "Control of Amstrad CPC emulators, from a command line or a CSL script"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+include = ["/src"]
 
 [dependencies]
 cpclib-runner.workspace = true
