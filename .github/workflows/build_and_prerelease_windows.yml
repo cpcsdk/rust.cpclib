@@ -22,10 +22,8 @@ jobs:
         include:
           - cpu: x86_64
             runner: windows-latest
-            suffix: ".exe"
           - cpu: aarch64
             runner: windows-11-arm
-            suffix: "-windows-aarch64.exe"
     steps:
     - uses: actions/checkout@v4
     - uses: actions-rs/toolchain@v1
@@ -51,7 +49,7 @@ jobs:
 #      run: cd cpclib-bndbuild-tauri && cargo tauri build
     - name: Archive
       shell: bash
-      run: .github/scripts/package.sh windows-${{ matrix.cpu }} target/release "${{ matrix.suffix }}"
+      run: .github/scripts/package.sh windows-${{ matrix.cpu }} target/release
     - uses: ncipollo/release-action@v1
       if: github.event_name == 'push'
       with:

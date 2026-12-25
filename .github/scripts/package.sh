@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The files of the "latest" release for one system: package.sh <system> <programs' folder> <suffix>
-#   release/cpclib-<system>.tar.gz (.zip for Windows): every program
-#   release/bndbuild<suffix>, release/cpclib-lsp<suffix>: alone, for what downloads them
-#   (bemu, `bndbuild --update self`)
+# The files of the "latest" release for one system: package.sh <system> <programs' folder>
+#   release/cpclib-<system>.tar.gz (.zip for Windows): every program, in a folder
+#   release/bndbuild-<system>.tar.gz, release/cpclib-lsp-<system>.tar.gz (.zip): the program,
+#   for who wants only it and what downloads it (bemu, `bndbuild --update self`)
+#   release/bndbuild, release/cpclib-lsp (.exe), for Linux and Windows on x86_64 only: what the
+#   programs before these archives download. To remove once nobody has them.
 set -euo pipefail
 
 system=$1
 programs=$2
-suffix=$3
 
 folder="cpclib-$system"
 rm -rf release "$folder"
@@ -22,12 +23,24 @@ esac
 "$folder/cpclib-lsp$exe" --version
 "$folder/basm$exe" --version
 
+release=$PWD/release
+# <name of the archive> <folder> <what goes in it, from there>
+archive() {
+    (
+        cd "$2"
+        case "$system" in
+            windows-*) 7z a -bd "$release/$1-$system.zip" "$3" ;;
+            *) tar -czf "$release/$1-$system.tar.gz" "$3" ;;
+        esac
+    )
+}
+
 cp README.md "$folder"
-case "$system" in
-    windows-*) 7z a -bd "release/$folder.zip" "$folder" ;;
-    *) tar -czf "release/$folder.tar.gz" "$folder" ;;
-esac
+archive cpclib . "$folder"
 for program in bndbuild cpclib-lsp; do
-    cp "$folder/$program$exe" "release/$program$suffix"
+    archive "$program" "$folder" "$program$exe"
+    case "$system" in
+        linux-x86_64 | windows-x86_64) cp "$folder/$program$exe" release ;;
+    esac
 done
 ls -l "$folder" release

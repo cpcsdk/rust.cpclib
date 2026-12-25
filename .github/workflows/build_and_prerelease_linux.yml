@@ -25,10 +25,8 @@ jobs:
         include:
           - cpu: x86_64
             runner: ubuntu-24.04
-            suffix: ""
           - cpu: aarch64
             runner: ubuntu-24.04-arm
-            suffix: "-linux-aarch64"
     steps:
     - uses: actions/checkout@v4
     - name: Dependencies
@@ -78,7 +76,7 @@ jobs:
 #    - name: build tauri
 #      run: cd cpclib-bndbuild-tauri && cargo +nightly tauri build
     - name: Archive
-      run: .github/scripts/package.sh linux-${{ matrix.cpu }} target/release "${{ matrix.suffix }}"
+      run: .github/scripts/package.sh linux-${{ matrix.cpu }} target/release
     - uses: ncipollo/release-action@v1
       if: github.event_name == 'push'
       with:
