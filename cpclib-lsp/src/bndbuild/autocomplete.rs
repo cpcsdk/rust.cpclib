@@ -33,6 +33,7 @@ impl BuildFileAnalyzer {
 
         let line_idx = position.line as usize;
         if let Some(line) = document.line(line_idx) {
+            let line = Self::without_rule_marker(&line);
             // `jinja_context_at`/`command_argv_at_cursor`/
             // `filename_prefix_at_cursor` (via `value_prefix_before_cursor`)
             // all index by `char`, while `boolean_key_value_at_cursor`
@@ -79,6 +80,12 @@ impl BuildFileAnalyzer {
                 // `phony:` takes a boolean
                 completions.extend(values);
             }
+            else if let Some(command) = self.command_name_at_cursor(&line, cursor) {
+                // The first word of a `cmd: ...` value
+                if !command.contains(char::is_whitespace) {
+                    completions.extend(self.get_task_completions());
+                }
+            }
             else {
                 // Key/task-name position: what applies depends on the schema
                 // context of this line, not on a blanket "list item" rule.
@@ -107,6 +114,31 @@ impl BuildFileAnalyzer {
             Some(key) if super::token::TASK_KEY_NAMES.contains(&key.as_str()) => ListContext::Tasks,
             Some(key) if super::token::FILE_KEY_NAMES.contains(&key.as_str()) => ListContext::Files,
             _ => ListContext::Rule
+        }
+    }
+
+    /// What a `cmd: ...` line (or one with an alias of the key) has
+    /// between its key and the cursor.
+    fn command_name_at_cursor(&self, line: &str, cursor: usize) -> Option<String> {
+        let is_item = line.trim_start().starts_with("- ");
+        (!is_item)
+            .then(|| self.value_prefix_before_cursor(line, cursor, &super::token::TASK_KEY_NAMES))
+            .flatten()
+    }
+
+    /// `line`, the `- ` of a rule that starts with its command blanked: its
+    /// value is then found where any other `cmd: ...` line has it.
+    fn without_rule_marker(line: &str) -> String {
+        let starts_rule = line
+            .trim_start()
+            .strip_prefix("- ")
+            .and_then(|item| item.split_once(':'))
+            .is_some_and(|(key, _)| super::token::TASK_KEY_NAMES.contains(&key.trim()));
+        if starts_rule {
+            line.replacen("- ", "  ", 1)
+        }
+        else {
+            line.to_string()
         }
     }
 
@@ -591,6 +623,34 @@ mod command_argv_at_cursor_tests {
                     idx
                 )
             })
+    }
+
+    #[test]
+    fn the_command_of_a_cmd_line_is_offered() {
+        let offered = |line: &str| -> Vec<String> {
+            let text = format!("- tgt: a\n{line}");
+            let document = Document::new(Url::parse("file:///bndbuild.yml").unwrap(), text, 1);
+            BuildFileAnalyzer::new()
+                .completion(&document, Position::new(1, line.chars().count() as u32))
+                .into_iter()
+                .map(|item| item.label)
+                .collect()
+        };
+        for line in ["  cmd: basm --sn", "- cmd: basm --sn"] {
+            assert!(
+                offered(line).iter().any(|label| label == "--snapshot"),
+                "{line}"
+            );
+        }
+        for line in ["  cmd: ba", "  cmd: ", "- cmd: ba"] {
+            let labels = offered(line);
+            assert!(
+                labels.iter().any(|label| label == "basm"),
+                "{line}: {labels:?}"
+            );
+            assert!(labels.iter().all(|label| label != "dep"), "{line}");
+        }
+        assert!(offered("  de").iter().any(|label| label == "dep"));
     }
 
     #[test]

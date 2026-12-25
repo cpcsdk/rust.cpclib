@@ -7,21 +7,32 @@ on:
   pull_request:
     paths:
       - '.github/workflows/build_and_prerelease_windows.yml'
+      - '.github/scripts/package.sh'
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build-windows:
-
-    runs-on: windows-latest
+    name: build-windows (${{ matrix.cpu }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: x86_64
+            runner: windows-latest
+            suffix: ".exe"
+          - cpu: aarch64
+            runner: windows-11-arm
+            suffix: "-windows-aarch64.exe"
     steps:
     - uses: actions/checkout@v4
     - uses: actions-rs/toolchain@v1
       with:
           toolchain: nightly
           profile: minimal
-          target: x86_64-pc-windows-msvc
+          target: ${{ matrix.cpu }}-pc-windows-msvc
     - uses: Swatinem/rust-cache@v2
 #    - name: install tauri cli
 #      run: cargo install tauri-cli --version "^2.0.0" --locked
@@ -30,12 +41,17 @@ jobs:
         command: build
         toolchain: nightly
         args: --bins --release --features hfe
+    # some tests run tools that exist for x86_64 only
     - uses: actions-rs/cargo@v1
+      if: matrix.cpu == 'x86_64'
       with:
         command: test
         toolchain: nightly
 #    - name: build tauri
 #      run: cd cpclib-bndbuild-tauri && cargo tauri build
+    - name: Archive
+      shell: bash
+      run: .github/scripts/package.sh windows-${{ matrix.cpu }} target/release "${{ matrix.suffix }}"
     - uses: ncipollo/release-action@v1
       if: github.event_name == 'push'
       with:
@@ -46,6 +62,7 @@ jobs:
           draft: false
           tag: latest
           name: "Development Build"
-          generateReleaseNotes: true
-          artifacts: "target/release/*.exe"
-  
+          generateReleaseNotes: false
+          bodyFile: .github/release.md
+          artifacts: "release/*"
+          artifactErrorsFailBuild: true

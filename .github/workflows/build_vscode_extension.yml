@@ -29,12 +29,22 @@ jobs:
             target: x86_64-unknown-linux-gnu
             binary_name: cpclib-lsp
             artifact_name: cpclib-lsp-linux
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            binary_name: cpclib-lsp
+            artifact_name: cpclib-lsp-linux-arm64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             binary_name: cpclib-lsp.exe
             artifact_name: cpclib-lsp-windows
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            binary_name: cpclib-lsp.exe
+            artifact_name: cpclib-lsp-windows-arm64
+          # with the Intel one in it
           - os: macos-latest
-            target: x86_64-apple-darwin
+            target: aarch64-apple-darwin
+            other_target: x86_64-apple-darwin
             binary_name: cpclib-lsp
             artifact_name: cpclib-lsp-macos
 
@@ -50,28 +60,36 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly-2026-07-31
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.other_target && format(', {0}', matrix.other_target) }}
 
       - name: Cache cargo registry
         uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo index
         uses: actions/cache@v4
         with:
           path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo build
         uses: actions/cache@v4
         with:
           path: target
-          key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build cpclib-lsp
         run: cargo build --release -p cpclib-lsp --target ${{ matrix.target }}
+
+      - name: Build cpclib-lsp for the other processor, in the same program
+        if: matrix.other_target
+        run: |
+          cargo build --release -p cpclib-lsp --target ${{ matrix.other_target }}
+          lipo -create -output cpclib-lsp-universal \
+            target/${{ matrix.target }}/release/cpclib-lsp target/${{ matrix.other_target }}/release/cpclib-lsp
+          mv cpclib-lsp-universal target/${{ matrix.target }}/release/cpclib-lsp
 
       - name: Create artifacts directory
         run: mkdir -p artifacts
@@ -123,11 +141,23 @@ jobs:
           name: cpclib-lsp-linux
           path: cpclib-vscode/bin/linux
 
+      - name: Download Linux ARM binary
+        uses: actions/download-artifact@v4
+        with:
+          name: cpclib-lsp-linux-arm64
+          path: cpclib-vscode/bin/linux-arm64
+
       - name: Download Windows binary
         uses: actions/download-artifact@v4
         with:
           name: cpclib-lsp-windows
           path: cpclib-vscode/bin/windows
+
+      - name: Download Windows ARM binary
+        uses: actions/download-artifact@v4
+        with:
+          name: cpclib-lsp-windows-arm64
+          path: cpclib-vscode/bin/windows-arm64
 
       - name: Download macOS binary
         uses: actions/download-artifact@v4
@@ -138,7 +168,7 @@ jobs:
       - name: Make binaries executable
         working-directory: cpclib-vscode
         run: |
-          chmod +x bin/linux/cpclib-lsp
+          chmod +x bin/linux/cpclib-lsp bin/linux-arm64/cpclib-lsp
           chmod +x bin/macos/cpclib-lsp
 
       - name: Compile TypeScript
@@ -162,7 +192,7 @@ jobs:
 
   # Add the multi-platform extension package (embedding the Linux, Windows and
   # macOS cpclib-lsp binaries) to the "latest" development build release, the
-  # same way the Linux and Windows build workflows do for their own artifacts.
+  # same way the build workflows of each system do for their own archives.
   publish-dev-release:
     name: Publish Dev Release
     needs: package-extension
@@ -177,15 +207,6 @@ jobs:
         with:
           name: cpclib-vscode-extension
 
-      # the Linux and Windows workflows publish theirs
-      - name: Download macOS binary
-        uses: actions/download-artifact@v4
-        with:
-          name: cpclib-lsp-macos
-          path: macos
-
-      - run: mv macos/cpclib-lsp cpclib-lsp-macos
-
       - uses: ncipollo/release-action@v1
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
@@ -196,7 +217,9 @@ jobs:
           tag: latest
           name: "Development Build"
           generateReleaseNotes: false
-          artifacts: "cpclib-vscode.vsix, cpclib-lsp-macos"
+          # the text is the build workflows'
+          omitBodyDuringUpdate: true
+          artifacts: "cpclib-vscode.vsix"
 
   # Publish to VSCode Marketplace and Open VSX (only on tag push)
   publish-extension:

@@ -1,5 +1,8 @@
 # cpclib
 
+## Download
+
+The programs of the last version of `master`, for Windows, macOS and Linux, on Intel or ARM processors, and the extension for VS Code: [the release page](https://github.com/cpcsdk/rust.cpclib/releases/tag/latest) says which file to take.
 
  ## Success stories
 

@@ -1747,6 +1747,28 @@ impl Env {
         Ok(())
     }
 
+    /// Add to the snapshot the source lines of its addresses, if they were
+    /// recorded (`AssemblingOptions::record_source_map`) and are wanted.
+    pub fn add_source_lines_to_snapshot(&mut self) {
+        use crate::assembler::listing_output::RawSourceMap;
+
+        if !self
+            .options()
+            .assemble_options()
+            .get_flag(crate::AssemblingOptionFlags::SnaSrcl)
+        {
+            return;
+        }
+        if let (Some(map), Ok(image)) = (self.source_map(), self.sna.memory_dump())
+            && !map.rows.is_empty()
+        {
+            self.sna.add_chunk(cpclib_sna::UnknownChunk::new(
+                RawSourceMap::SNAPSHOT_CHUNK,
+                map.snapshot_chunk(&image)
+            ));
+        }
+    }
+
     // Add the symbols in the snapshot
     fn handle_sna_symbols(
         &mut self,

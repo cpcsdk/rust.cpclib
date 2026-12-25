@@ -1261,9 +1261,9 @@ fn dispatch_by_doc_type<T>(
         DocumentType::Assembly => on_assembly(document),
         DocumentType::BuildFile => on_build_file(document),
         DocumentType::Basic | DocumentType::CatartBasic => on_basic(document),
-        // CSL has no hover/definition/rename support in this first cut -
-        // only diagnostics and the "▶ Run in emulator" CodeLens (handled
-        // separately, not through this generic dispatcher).
+        // CSL has no hover/definition/rename support: its diagnostics,
+        // completion, colours and "▶ Run in emulator" CodeLens are
+        // handled separately, not through this generic dispatcher.
         DocumentType::Csl | DocumentType::Unknown => unknown_default
     }
 }
@@ -4651,6 +4651,7 @@ impl LanguageServer for CpcLspBackend {
         let asm_analyzer = Arc::clone(&self.asm_analyzer);
         let build_analyzer = Arc::clone(&self.build_analyzer);
         let basic_analyzer = Arc::clone(&self.basic_analyzer);
+        let csl_analyzer = Arc::clone(&self.csl_analyzer);
         let pending_versions = Arc::clone(&self.pending_versions);
         let last_semantic_tokens = Arc::clone(&self.last_semantic_tokens);
         let cache_key = uri.clone();
@@ -4698,13 +4699,18 @@ impl LanguageServer for CpcLspBackend {
             {
                 return (*cached.value()).to_vec();
             }
-            let data = dispatch_by_doc_type(
-                &document,
-                vec![],
-                |doc| asm_analyzer.semantic_tokens(doc),
-                |doc| build_analyzer.semantic_tokens(doc),
-                |doc| basic_analyzer.semantic_tokens(doc)
-            );
+            let data = if document.doc_type == DocumentType::Csl {
+                csl_analyzer.semantic_tokens(&document)
+            }
+            else {
+                dispatch_by_doc_type(
+                    &document,
+                    vec![],
+                    |doc| asm_analyzer.semantic_tokens(doc),
+                    |doc| build_analyzer.semantic_tokens(doc),
+                    |doc| basic_analyzer.semantic_tokens(doc)
+                )
+            };
             last_semantic_tokens.insert(cache_key, Arc::new(data.clone()));
             data
         })
@@ -5950,6 +5956,35 @@ mod dispatch_by_doc_type_tests {
             Some(SemanticTokensResult::Tokens(tokens)) => {
                 assert!(!tokens.data.is_empty(), "{tokens:?}");
             },
+            other => panic!("expected semantic tokens, got {other:?}")
+        }
+    }
+
+    #[tokio::test]
+    async fn semantic_tokens_full_dispatches_to_the_csl_analyzer() {
+        let (service, _socket) = LspService::build(CpcLspBackend::new).finish();
+        let backend = service.inner();
+        let uri = crate::test_support::file_uri("t.csl");
+        backend
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: "csl".into(),
+                    version: 1,
+                    text: "reset\nnot_an_instruction 1\n".into()
+                }
+            })
+            .await;
+        let response = backend
+            .semantic_tokens_full(SemanticTokensParams {
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                text_document: TextDocumentIdentifier { uri }
+            })
+            .await
+            .unwrap();
+        match response {
+            Some(SemanticTokensResult::Tokens(tokens)) => assert_eq!(tokens.data.len(), 2),
             other => panic!("expected semantic tokens, got {other:?}")
         }
     }

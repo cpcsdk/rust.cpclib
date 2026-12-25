@@ -36,9 +36,9 @@ This places `cpclib-lsp` in `~/.cargo/bin`, which the extension will automatical
 #### Option B: Download pre-built binary
 
 Download the latest release for your platform:
-- [Linux](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp)
-- [Windows](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp.exe)
-- [macOS](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-macos)
+- Linux: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-linux-aarch64)
+- Windows: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp.exe), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-windows-aarch64.exe)
+- macOS: [Apple silicon and Intel](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-macos)
 
 Make it executable and place it in your `PATH`:
 

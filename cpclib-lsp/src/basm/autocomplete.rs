@@ -203,11 +203,61 @@ fn byte_offset_for_col(line: &str, col: usize) -> usize {
         .unwrap_or(line.len())
 }
 
+/// The statement being typed at the end of `before` (a line up to the
+/// cursor): what follows the last `:` separator, a label with no colon at
+/// the start of the line left out. `None` in a comment.
+fn current_statement(before: &str) -> Option<&str> {
+    let mut start = 0;
+    let mut quote = None;
+    let mut last = '\n';
+    for (at, c) in before.char_indices() {
+        match (quote, c) {
+            (Some(open), _) if c == open => quote = None,
+            (Some(_), _) => {},
+            // the quote of `AF'` opens nothing
+            (None, '\'') if last.is_ascii_alphanumeric() => {},
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ';') => return None,
+            (None, '/') if last == '/' => return None,
+            (None, ':') => start = at + 1,
+            _ => {}
+        }
+        last = c;
+    }
+    let statement = &before[start..];
+    if start > 0 || statement.starts_with(char::is_whitespace) {
+        return Some(statement);
+    }
+    let (word, rest) = split_first_word(statement);
+    let is_label = word.len() < statement.len() && !is_mnemonic_or_directive(word);
+    Some(if is_label { rest } else { statement })
+}
+
+/// The identifier `s` starts with.
+fn first_word(s: &str) -> &str {
+    let end = s
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+fn is_mnemonic_or_directive(word: &str) -> bool {
+    [
+        cpclib_asm::lsp::Z80_INSTRUCTIONS,
+        cpclib_asm::lsp::ASSEMBLER_DIRECTIVES_STANDALONE,
+        cpclib_asm::lsp::ASSEMBLER_DIRECTIVES_START,
+        cpclib_asm::lsp::ASSEMBLER_DIRECTIVES_END
+    ]
+    .iter()
+    .flat_map(|words| words.iter())
+    .any(|known| known.eq_ignore_ascii_case(word))
+}
+
 /// Analyse the current line up to `col` and return the completion context.
 pub fn analyze_context(line: &str, col: usize) -> CompletionContext {
     let before = &line[..byte_offset_for_col(line, col)];
 
-    let trimmed = before.trim_start();
+    let trimmed = current_statement(before).unwrap_or_default().trim_start();
     // Check for a label definition at start of line (word + ':' + optional whitespace)
     let stmt = skip_label_definition(trimmed);
 
@@ -561,6 +611,34 @@ mod tests {
     }
 
     #[test]
+    fn the_statement_being_typed_is_the_last_one() {
+        for (before, statement) in [
+            (" or a : re", Some(" re")),
+            (" ld a,':' : l", Some(" l")),
+            (" ex af,af' : l", Some(" l")),
+            ("start: ld a,", Some(" ld a,")),
+            ("start ld a,", Some("ld a,")),
+            ("ld a,", Some("ld a,")),
+            ("star", Some("star")),
+            (" macro_call a", Some(" macro_call a")),
+            (" ld a,1 ; l", None),
+            (" nop // l", None),
+            (" db \"; l", Some(" db \"; l"))
+        ] {
+            assert_eq!(current_statement(before), statement, "{before}");
+        }
+        let line = " ld a,b : ld h";
+        assert!(matches!(
+            ctx(line, line.len()),
+            CompletionContext::InstructionOperand { mnemonic, arg_index: 0 } if mnemonic == "LD"
+        ));
+        assert_eq!(
+            typed_operands_before(" cp 1 : ld h,", 13),
+            typed_operands_before(" ld h,", 6)
+        );
+    }
+
+    #[test]
     fn typed_operands_before_does_not_panic_on_non_ascii_prefix() {
         let line = "; café\nld a,b";
         typed_operands_before(line, line.chars().count());
@@ -591,11 +669,12 @@ include!(concat!(env!("OUT_DIR"), "/snippets_generated.rs"));
 pub(super) enum CasePref {
     /// Prefix starts with a lowercase letter → complete in lowercase.
     Lower,
-    /// Prefix starts with an uppercase letter, or nothing typed yet.
+    /// Prefix starts with an uppercase letter, or no letter typed yet.
     Upper
 }
 
-/// Look at the identifier characters just before `col` and decide the case.
+/// Look at the identifier characters just before `col` and decide the case;
+/// with none typed yet, at the last letter before them (the mnemonic's).
 pub(super) fn case_pref_at(line: &str, col: usize) -> CasePref {
     let bytes = line.as_bytes();
     let col = col.min(bytes.len());
@@ -603,7 +682,9 @@ pub(super) fn case_pref_at(line: &str, col: usize) -> CasePref {
     while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
         start -= 1;
     }
-    match bytes[start..col].iter().find(|b| b.is_ascii_alphabetic()) {
+    let letter = |b: &&u8| b.is_ascii_alphabetic();
+    let typed = bytes[start..col].iter().find(letter);
+    match typed.or_else(|| bytes[..start].iter().rfind(letter)) {
         Some(b) if b.is_ascii_lowercase() => CasePref::Lower,
         _ => CasePref::Upper
     }
@@ -847,7 +928,7 @@ pub(super) fn form_slot_candidates(
 /// cursor) at top-level commas. The last element is the in-progress operand.
 pub(super) fn typed_operands_before(line: &str, col: usize) -> Vec<String> {
     let before = &line[..byte_offset_for_col(line, col)];
-    let trimmed = before.trim_start();
+    let trimmed = current_statement(before).unwrap_or_default().trim_start();
 
     // Skip an optional label definition.
     let stmt = {
@@ -931,6 +1012,10 @@ impl AssemblyAnalyzer {
     ) -> Vec<CompletionItem> {
         let line = document.line(position.line as usize).unwrap_or_default();
         let col = position.character as usize;
+        if current_statement(&line[..byte_offset_for_col(&line, col)]).is_none() {
+            // nothing is offered in a comment
+            return Vec::new();
+        }
         let ctx = analyze_context(&line, col);
         let case = case_pref_at(&line, col);
         // Whether the identifier currently being typed itself starts with
@@ -1463,9 +1548,17 @@ fn collect_symbols_by_text(document: &Document) -> Vec<(String, String)> {
         let rest = trimmed[i..].trim_start();
 
         let is_label = trimmed[i..].starts_with(':') && !trimmed[i..].starts_with("::")
-            || (indent == 0 && (rest.is_empty() || rest.starts_with(';')));
-        let is_equ = rest.len() >= 3
-            && rest[..3].eq_ignore_ascii_case("equ")
+            || (indent == 0 && (rest.is_empty() || rest.starts_with(';')))
+            // `message db "Hello"`: a label with no colon before a statement
+            || (indent == 0
+                && i < bytes.len()
+                && bytes[i].is_ascii_whitespace()
+                && !is_mnemonic_or_directive(name)
+                && is_mnemonic_or_directive(first_word(rest))
+                && !first_word(rest).eq_ignore_ascii_case("equ"));
+        let is_equ = rest
+            .get(..3)
+            .is_some_and(|word| word.eq_ignore_ascii_case("equ"))
             && !rest.as_bytes().get(3).is_some_and(|&b| is_ident_byte(b));
         let is_assign = rest.starts_with('=') && !rest.starts_with("==");
 
@@ -2331,6 +2424,19 @@ mod snaset_and_section_tests {
         let doc = Document::new(uri, text.to_string(), 1);
         let syms = collect_symbols_by_text(&doc);
         assert!(syms.iter().any(|(n, _)| n == "MY_SECTION"), "{syms:?}");
+    }
+
+    #[test]
+    fn text_fallback_finds_a_label_with_no_colon_before_a_statement() {
+        let uri = Url::parse("file:///t.asm").unwrap();
+        let text = "message db 1\nsize equ 2\nld a,1\n indented db 1\na_macro b\nx\u{e9} \u{e9}\u{e9}\n\tld a,\n";
+        let doc = Document::new(uri, text.to_string(), 1);
+        let syms = collect_symbols_by_text(&doc);
+        assert_eq!(
+            syms,
+            [("message", "label"), ("size", "constant")]
+                .map(|(n, d)| (n.to_string(), d.to_string()))
+        );
     }
 
     #[test]

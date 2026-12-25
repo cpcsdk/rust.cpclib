@@ -406,7 +406,9 @@ pub fn assemble(
     // the whole output builder, collector and all, so asking for the map first
     // loses it. Asking second means both are wanted and both come out - the
     // text through the real writer, the map alongside it.
-    if matches.get_one::<String>("SOURCE_MAP_OUTPUT").is_some() && !dry_run {
+    let lines_in_snapshot =
+        matches.get_flag("SNAPSHOT") && assemble_options.get_flag(AssemblingOptionFlags::SnaSrcl);
+    if (matches.get_one::<String>("SOURCE_MAP_OUTPUT").is_some() || lines_in_snapshot) && !dry_run {
         assemble_options.record_source_map();
     }
 
@@ -487,6 +489,10 @@ pub fn assemble(
         && !dry_run
     {
         save_source_map(dest, &env, matches)?;
+    }
+
+    if lines_in_snapshot && !dry_run {
+        env.add_source_lines_to_snapshot();
     }
 
     Ok(env)
@@ -1108,7 +1114,7 @@ If a placeholder appears multiple times in the template, only the first occurren
                             .long("nochunk")
                             .value_delimiter(',')
                             .value_names(["CODE"])
-                            .value_parser(["BRKC", "BRKS", "REMU", "SYMB"])
+                            .value_parser(["BRKC", "BRKS", "REMU", "SRCL", "SYMB"])
                     )
 					.arg(
 						Arg::new("CASE_INSENSITIVE")
