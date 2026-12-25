@@ -7,7 +7,7 @@ include!(concat!(env!("OUT_DIR"), "/built.rs"));
 #[command(
     name = "borgams",
     about = "Benediction orgams manipulation",
-    version = "0.11.0"
+    version
 )]
 struct BndOrgams {
     /// Input file (disc or tape image)

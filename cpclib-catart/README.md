@@ -15,7 +15,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cpclib-catart = "0.11.0"
+cpclib-catart = "0.12.0"
 ```
 
 ## License

@@ -27,126 +27,126 @@ cpclib is a large Cargo workspace containing 40+ crates organized into several f
 
 ### Foundation Layer
 
-- **`cpclib-common`** (v0.11.0)
+- **`cpclib-common`**
   - Shared types, utilities, and event system
   - Used by almost all other crates
   - Provides: logging, paths, itertools re-exports
 
-- **`cpclib-macros`** (v0.11.0)
+- **`cpclib-macros`**
   - Procedural macros for code generation
   - Derive macros for common patterns
 
-- **`cpclib-tokens`** (v0.11.0)
+- **`cpclib-tokens`**
   - Symbol table and token management
   - Expression evaluation
   - Used by assembler and parser
 
 ### File Format Crates
 
-- **`cpclib-sna`** (v0.11.0)
+- **`cpclib-sna`**
   - Snapshot (.SNA) file reading/writing
   - Chunk-based format support
   - Memory state serialization
 
-- **`cpclib-disc`** (v0.11.0)
+- **`cpclib-disc`**
   - DSK file manipulation
   - Format, read, write operations
   - Compatible with iDSK/dskmanager
 
-- **`cpclib-cpr`** (v0.11.0)
+- **`cpclib-cpr`**
   - Cartridge (.CPR) file handling
   - GX4000 cartridge format
 
-- **`cpclib-cprcli`** (v0.11.0)
+- **`cpclib-cprcli`**
   - Command-line tool for CPR manipulation
   - Create and inspect cartridge files
 
-- **`cpclib-basic`** (v0.11.0)
+- **`cpclib-basic`**
   - BASIC tokenization and parsing
   - Source to token conversion
   - Round-trip encode/decode support
 
-- **`cpclib-locomotive`** (v0.11.0)
+- **`cpclib-locomotive`**
   - Locomotive BASIC manipulation tool
   - ASCII ↔ binary BASIC conversion
   - Integrated into bndbuild
 
-- **`cpclib-files`** (v0.11.0)
+- **`cpclib-files`**
   - Generic file utilities
 
 ### Assembly & Disassembly
 
-- **`cpclib-asm`** (v0.11.0)
+- **`cpclib-asm`**
   - Core assembler engine
   - Z80 instruction set support
   - Expression parser and evaluator
 
-- **`cpclib-basm`** (v0.11.0)
+- **`cpclib-basm`**
   - Command-line assembler binary
   - Multiple pass assembly
   - Macro system
   - **Primary assembler for the toolchain**
 
-- **`cpclib-bdasm`** (v0.11.0)
+- **`cpclib-bdasm`**
   - Disassembler binary
   - Z80 code to assembly conversion
 
-- **`cpclib-basmdoc`** (v0.11.0)
+- **`cpclib-basmdoc`**
   - Documentation generator for assembly source
 
-- **`cpclib-z80emu`** (v0.11.0)
+- **`cpclib-z80emu`**
   - Basic Z80 emulator
   - Used for instruction validation
 
-- **`cpclib-orgams-ascii`** (v0.11.0)
+- **`cpclib-orgams-ascii`**
   - Orgams ASCII format support
   - On-CPC assembler compatibility
 
-- **`cpclib-borgams`** (v0.11.0)
+- **`cpclib-borgams`**
   - Borgams tool for Orgams integration
   - Converts between Orgams formats
 
 ### Graphics & Image Processing
 
-- **`cpclib-image`** (v0.11.0)
+- **`cpclib-image`**
   - CPC image format representation
   - Mode 0, 1, 2 support
   - Palette management
 
-- **`cpclib-imgconverter`** (v0.11.0)
+- **`cpclib-imgconverter`**
   - Image conversion to CPC formats
   - Multiple dithering algorithms
   - Command-line tool
 
-- **`cpclib-sprite-compiler`** (v0.11.0)
+- **`cpclib-sprite-compiler`**
   - Sprite data compilation
   - Optimized sprite generation
 
 ### Compression
 
-- **`cpclib-crunch`** (v0.11.0)
+- **`cpclib-crunch`**
   - Compression interface
   - Z80-targeted crunchers
 
-- **`cpclib-crunchers`** (v0.11.0)
+- **`cpclib-crunchers`**
   - Multiple compression algorithms
   - Exomizer, ZX0, LZSA support
   - Includes native C implementations
 
 ### Build & Automation
 
-- **`cpclib-bndbuild`** (v0.11.0)
+- **`cpclib-bndbuild`**
   - Build automation tool (Make alternative)
   - YAML-based project files
   - Task orchestration
   - **Central build system for demo projects**
 
-- **`cpclib-bndbuild-ratatui`** (v0.11.0)
+- **`cpclib-bndbuild-ratatui`**
   - Terminal UI (TUI) frontend for bndbuild
   - Interactive build monitoring
   - Built with ratatui library
 
-- **`cpclib-runner`** (v0.11.0)
+- **`cpclib-runner`**
   - External tool management
   - Emulator control
   - Download and cache external tools
@@ -154,37 +154,37 @@ cpclib is a large Cargo workspace containing 40+ crates organized into several f
 
 ### Hardware Communication
 
-- **`cpclib-xfer`** (v0.11.0)
+- **`cpclib-xfer`**
   - Library for cpcwifi/M4 communication
   - File transfer protocols
 
-- **`cpclib-xfertool`** (v0.11.0)
+- **`cpclib-xfertool`**
   - Command-line tool for hardware transfers
   - Interactive REPL mode
 
 ### Emulator Control
 
-- **`cpclib-emucontrol`** (v0.11.0)
+- **`cpclib-emucontrol`**
   - Emulator remote control
   - Script automation
 
-- **`cpclib-csl`** (v0.11.0)
+- **`cpclib-csl`**
   - CSL (CPC Script Language) parser
   - Emulator scripting language types
   - AST and evaluation
 
-- **`cpclib-cslcli`** (v0.11.0)
+- **`cpclib-cslcli`**
   - CSL command-line tool
   - Execute CSL scripts
 
 ### GUI Applications
 
-- **`cpclib-visual-basm`** (v0.11.0)
+- **`cpclib-visual-basm`**
   - GUI frontend for assembler
   - Syntax highlighting
   - Build integration
 
-- **`cpclib-visual-bndbuild`** (v0.11.0)
+- **`cpclib-visual-bndbuild`**
   - GUI frontend for build system
   - Project visualization
 
@@ -194,30 +194,30 @@ cpclib is a large Cargo workspace containing 40+ crates organized into several f
 
 ### Language Bindings
 
-- **`cpclib-wasm`** (v0.11.0)
+- **`cpclib-wasm`**
   - WebAssembly bindings
   - Browser-based tooling
   - Website at https://cpcsdk.github.io/rust.cpclib/
 
-- **`cpclib-python`** (v0.11.0)
+- **`cpclib-python`**
   - Python bindings via PyO3
   - Python API for toolchain
 
 ### Demo & Catalog Tools
 
-- **`cpclib-catart`** (v0.11.0)
+- **`cpclib-catart`**
   - Catart-related functionality
   - Demo catalog generation
   - Amstrad CPC demo scene tools
 
-- **`cpclib-catalog`** (v0.11.0)
+- **`cpclib-catalog`**
   - Amsdos catalog manipulation
   - Directory listing utilities
   - DSK catalog operations
 
 ### Main Integration Crate
 
-- **`cpclib`** (v0.11.0)
+- **`cpclib`**
   - Umbrella crate combining most functionality
   - Re-exports from other crates
   - Unified API surface
@@ -360,7 +360,7 @@ Run: `bndbuild` in project directory
 - Generated via `mkdocs` from `docs/` directory
 - API docs: `cargo doc --open`
 
-## Recent Improvements (v0.11.0)
+## Recent Improvements
 
 - **BASIC Support**: Added `cpclib-locomotive` for BASIC ↔ binary conversion
   - Fixed round-trip encoding/decoding bugs in `cpclib-basic`
