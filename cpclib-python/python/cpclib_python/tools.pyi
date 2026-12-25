@@ -244,6 +244,20 @@ def koncepcja(
 ) -> dict[str, str] | None:
     """Run in konCePCja emulator."""
 
+def drawncpc(
+    *args: str,
+    on_output: OutputCallback | None = None,
+    capture: bool = False,
+) -> dict[str, str] | None:
+    """Run in DrawnCPC emulator."""
+
+def DrawnCPC(
+    *args: str,
+    on_output: OutputCallback | None = None,
+    capture: bool = False,
+) -> dict[str, str] | None:
+    """Run in DrawnCPC emulator (alias of `drawncpc`)."""
+
 def tuxape(
     *args: str,
     on_output: OutputCallback | None = None,

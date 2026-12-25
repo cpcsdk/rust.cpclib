@@ -1,11 +1,13 @@
 [package]
 name = "cpclib-bndbuild-ratatui"
 version.workspace = true
+description = "Terminal interface of bndbuild"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+include = ["/src"]
 
 [dependencies]
 ratatui.workspace = true

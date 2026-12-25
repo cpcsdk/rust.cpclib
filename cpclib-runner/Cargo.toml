@@ -9,6 +9,7 @@ homepage.workspace = true
 
 resolver = "2"
 description = "Dependency for various cpclib crates to help running external applications (mostly assemblers or emulators)"
+include = ["/src", "/assets", "/roms"]
 
 [dependencies]
 # Opening a URL is not three lines of `cfg!`: WSL, snap-confined browsers and

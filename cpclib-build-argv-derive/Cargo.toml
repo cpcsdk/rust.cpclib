@@ -1,8 +1,13 @@
 [package]
 name = "cpclib-build-argv-derive"
 version.workspace = true
+description = "Derive macro that turns command line arguments back into the arguments' list"
+authors.workspace = true
 edition = "2021"
-publish = false
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
 
 [lib]
 proc-macro = true

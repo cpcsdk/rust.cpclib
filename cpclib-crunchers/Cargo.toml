@@ -9,6 +9,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+include = ["/src", "/build.rs", "/README.md", "/extra", "/CRUNCHER_LICENSES.md", "!/extra/**/*.gch", "!/extra/**/*.obj"]
 
 [package.metadata.workspaces]
 independent = true

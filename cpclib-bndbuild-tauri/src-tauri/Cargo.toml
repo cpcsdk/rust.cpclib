@@ -1,6 +1,7 @@
 [package]
 name = "cpclib-bndbuild-tauri"
 version.workspace = true
+publish = false
 description = "Tauri GUI of bndbuild"
 
 
