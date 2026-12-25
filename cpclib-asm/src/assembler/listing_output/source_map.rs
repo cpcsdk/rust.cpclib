@@ -211,8 +211,28 @@ impl RawSourceMap {
     }
 }
 
-/// `files` from the folder that has them all.
+/// `files` from the folder that has them all. A folder may be named in two
+/// ways (a link, Windows' short names): its real name is tried too, and kept
+/// when it leaves less of the paths.
 fn relative_paths(files: &[String]) -> Vec<String> {
+    let named = from_shared_folder(files);
+    let real: Option<Vec<String>> = files
+        .iter()
+        .map(|file| {
+            let file = std::path::Path::new(file);
+            let folder = file.parent().filter(|_| file.is_absolute())?;
+            let real = folder.canonicalize().ok()?.join(file.file_name()?);
+            Some(real.to_string_lossy().into_owned())
+        })
+        .collect();
+    let length = |files: &[String]| files.iter().map(String::len).sum::<usize>();
+    real.map(|files| from_shared_folder(&files))
+        .filter(|real| length(real) < length(&named))
+        .unwrap_or(named)
+}
+
+/// `files` without the folders at their start that all have, as written.
+fn from_shared_folder(files: &[String]) -> Vec<String> {
     let split: Vec<Vec<&str>> = files
         .iter()
         .map(|file| {
@@ -490,6 +510,24 @@ impl SourceMapCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder may have two names: a link's, or the short one Windows gives
+    /// (`RUNNER~1`). The files in it still share it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_two_names_is_shared() {
+        let folder = std::env::temp_dir().join(format!("source-map-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("real/lib")).unwrap();
+        std::os::unix::fs::symlink(folder.join("real"), folder.join("link")).unwrap();
+        for file in ["real/main.asm", "real/lib/end.asm"] {
+            std::fs::write(folder.join(file), "").unwrap();
+        }
+        let named = |file: &str| folder.join(file).to_string_lossy().into_owned();
+        let files = [named("link/main.asm"), named("real/lib/end.asm")];
+        let relative = relative_paths(&files);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(relative, ["main.asm", "lib/end.asm"]);
+    }
 
     #[test]
     fn a_macro_context_yields_the_file_it_is_written_in() {
