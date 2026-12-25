@@ -233,6 +233,14 @@ fn current_statement(before: &str) -> Option<&str> {
     Some(if is_label { rest } else { statement })
 }
 
+/// The identifier `s` starts with.
+fn first_word(s: &str) -> &str {
+    let end = s
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
 fn is_mnemonic_or_directive(word: &str) -> bool {
     [
         cpclib_asm::lsp::Z80_INSTRUCTIONS,
@@ -1540,9 +1548,17 @@ fn collect_symbols_by_text(document: &Document) -> Vec<(String, String)> {
         let rest = trimmed[i..].trim_start();
 
         let is_label = trimmed[i..].starts_with(':') && !trimmed[i..].starts_with("::")
-            || (indent == 0 && (rest.is_empty() || rest.starts_with(';')));
-        let is_equ = rest.len() >= 3
-            && rest[..3].eq_ignore_ascii_case("equ")
+            || (indent == 0 && (rest.is_empty() || rest.starts_with(';')))
+            // `message db "Hello"`: a label with no colon before a statement
+            || (indent == 0
+                && i < bytes.len()
+                && bytes[i].is_ascii_whitespace()
+                && !is_mnemonic_or_directive(name)
+                && is_mnemonic_or_directive(first_word(rest))
+                && !first_word(rest).eq_ignore_ascii_case("equ"));
+        let is_equ = rest
+            .get(..3)
+            .is_some_and(|word| word.eq_ignore_ascii_case("equ"))
             && !rest.as_bytes().get(3).is_some_and(|&b| is_ident_byte(b));
         let is_assign = rest.starts_with('=') && !rest.starts_with("==");
 
@@ -2408,6 +2424,19 @@ mod snaset_and_section_tests {
         let doc = Document::new(uri, text.to_string(), 1);
         let syms = collect_symbols_by_text(&doc);
         assert!(syms.iter().any(|(n, _)| n == "MY_SECTION"), "{syms:?}");
+    }
+
+    #[test]
+    fn text_fallback_finds_a_label_with_no_colon_before_a_statement() {
+        let uri = Url::parse("file:///t.asm").unwrap();
+        let text = "message db 1\nsize equ 2\nld a,1\n indented db 1\na_macro b\nx\u{e9} \u{e9}\u{e9}\n\tld a,\n";
+        let doc = Document::new(uri, text.to_string(), 1);
+        let syms = collect_symbols_by_text(&doc);
+        assert_eq!(
+            syms,
+            [("message", "label"), ("size", "constant")]
+                .map(|(n, d)| (n.to_string(), d.to_string()))
+        );
     }
 
     #[test]
