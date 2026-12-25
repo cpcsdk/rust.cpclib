@@ -28,7 +28,7 @@ Options:
       --binary                         Request a binary header
       --cartridge                      Generate a CPR
       --snapshot                       Generate a snapshot
-      --nochunk <CODE>                 Deactivate some snapshot chunks (comma separated) [possible values: BRKC, BRKS, REMU, SYMB]
+      --nochunk <CODE>                 Deactivate some snapshot chunks (comma separated) [possible values: BRKC, BRKS, REMU, SRCL, SYMB]
   -i, --case-insensitive               Configure the assembler to be case insensitive.
       --disable-warnings               Do not generate warnings
   -d, --directives-prefixed-by-dot     Expect directives to by prefixed with a dot

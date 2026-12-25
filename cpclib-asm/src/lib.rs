@@ -53,6 +53,9 @@ pub enum AssemblingOptionFlags {
     SnaBrkc,
     // Set to include REMU in sna chunks
     SnaRemu,
+    /// Set to include SRCL in sna chunks: the source lines of the addresses
+    /// (see `RawSourceMap::snapshot_chunk`)
+    SnaSrcl,
     // Save remu chunk in a file
     RemuInFile,
     // Save wabp chunck in a file
@@ -72,6 +75,7 @@ impl AssemblingOptionFlags {
             "BRKS" => Some(Self::SnaBrks),
             "BRKC" => Some(Self::SnaBrkc),
             "REMU" => Some(Self::SnaRemu),
+            "SRCL" => Some(Self::SnaSrcl),
             _ => None
         }
     }
@@ -128,6 +132,7 @@ impl Default for AssemblingOptions {
                 | AssemblingOptionFlags::SnaBrks
                 | AssemblingOptionFlags::SnaSymb
                 | AssemblingOptionFlags::SnaRemu
+                | AssemblingOptionFlags::SnaSrcl
                 | AssemblingOptionFlags::BrkLabels,
             symbols: cpclib_tokens::symbols::SymbolsTable::default(),
             output_builder: None,

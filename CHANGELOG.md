@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `basm` the snapshots it makes say the source line of each address, for an emulator to show the source of what it runs: the `SRCL` chunk (format: `RawSourceMap::snapshot_chunk`), packed with LZ4 when that makes it shorter; `--nochunk SRCL` leaves it out
 - `basm` the `SIDE` argument of `SAVE "file", start, size, DSK, "disc.dsk", SIDE` selects the side of a double sided disc (0 or 1; it was parsed and ignored), and the `--double-sided-disc` option makes the discs built by `SAVE` double sided
 - `cpclib-disc`, `dskmanager` double sided discs made of two AMSDOS sides: the `data-ds` and `data42-ds` formats, the `--side` option of `catalog`, `get` and `add`
 - `cpclib-chunks` add this crate: the debug information emulators read - REMU, ACE (`BRKC`, `SYMB`) and WinAPE (`BRKS`) chunks, WABP breakpoints - moved out of `cpclib-sna` (which re-exports them). `cpclib-cpr` uses it for its REMU chunk instead of depending on `cpclib-sna`

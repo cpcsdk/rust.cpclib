@@ -219,6 +219,7 @@ itertools = "0.14"
 libc = "0.2.189"
 minijinja = "2.21.0"
 log = "0.4.34"
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
 memchr = "2"
 minus = { version = "5.7.2", features = ["static_output"] }
 notify = "8.2.0"

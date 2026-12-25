@@ -66,6 +66,8 @@ rust-embed = { workspace = true, features = ["compression", "debug-embed"] }
 serde = { workspace = true, features = ["derive"] }
 # Already in the lockfile via cpclib-dap; used to write/read `--sourcemap`.
 serde_json.workspace = true
+# the source lines of a snapshot are packed
+lz4_flex.workspace = true
 smallvec = {workspace = true}
 #smartstring.workspace = true
 substring.workspace = true

@@ -149,6 +149,103 @@ pub struct RawSourceMap {
     pub rows: Vec<SourceMapRow>
 }
 
+impl RawSourceMap {
+    /// The snapshot chunk that says which source line each address comes from.
+    pub const SNAPSHOT_CHUNK: &'static str = "SRCL";
+
+    /// The data of a [`Self::SNAPSHOT_CHUNK`], for an emulator to show the
+    /// source of the instruction it is at. `image` is the memory of the
+    /// snapshot, by physical address.
+    ///
+    /// The version (a byte, 1), the packing (a byte), then the content: as it
+    /// is (0), or its length (u32) and itself as a LZ4 block (1), whichever is
+    /// shorter. The content, little endian: the number of files (u16), each a
+    /// length (u16) and its UTF-8 path; the number of rows (u32), then their
+    /// columns one after the other: the files (u16), the lines from 1 (u32),
+    /// the addresses (u16), the lengths (u16), the pages (u8), the first byte
+    /// assembled there (u8: another one there now, and the program is not in
+    /// memory any more). A line and an address are the difference with the row
+    /// before, modulo their size.
+    ///
+    /// The paths are from the folder that has all the files, `/` between their
+    /// names: a snapshot is given to others, the folders of its author are not.
+    pub fn snapshot_chunk(&self, image: &[u8]) -> Vec<u8> {
+        let rows: Vec<&SourceMapRow> = self.rows.iter().filter(|row| row.len > 0).collect();
+        let files = relative_paths(&self.files);
+        let mut content = Vec::new();
+        content.extend((files.len() as u16).to_le_bytes());
+        for file in &files {
+            content.extend((file.len() as u16).to_le_bytes());
+            content.extend(file.as_bytes());
+        }
+        content.extend((rows.len() as u32).to_le_bytes());
+        content.extend(rows.iter().flat_map(|row| row.file.to_le_bytes()));
+        let mut before = 0;
+        content.extend(rows.iter().flat_map(|row| {
+            row.line
+                .wrapping_sub(std::mem::replace(&mut before, row.line))
+                .to_le_bytes()
+        }));
+        let mut before = 0;
+        content.extend(rows.iter().flat_map(|row| {
+            let address = row.logical as u16;
+            address
+                .wrapping_sub(std::mem::replace(&mut before, address))
+                .to_le_bytes()
+        }));
+        content.extend(rows.iter().flat_map(|row| row.len.to_le_bytes()));
+        content.extend(rows.iter().map(|row| row.page));
+        content.extend(
+            rows.iter()
+                .map(|row| image.get(row.physical as usize).copied().unwrap_or(0))
+        );
+
+        let packed = lz4_flex::block::compress_prepend_size(&content);
+        let (packing, content) = if packed.len() < content.len() {
+            (1, packed)
+        }
+        else {
+            (0, content)
+        };
+        [vec![1, packing], content].concat()
+    }
+}
+
+/// `files` from the folder that has them all.
+fn relative_paths(files: &[String]) -> Vec<String> {
+    let split: Vec<Vec<&str>> = files
+        .iter()
+        .map(|file| {
+            file.split(['/', '\\'])
+                .enumerate()
+                // the first one empty: an absolute path
+                .filter(|(at, name)| *name != "." && (*at == 0 || !name.is_empty()))
+                .map(|(_, name)| name)
+                .collect()
+        })
+        .collect();
+    let absolute = |path: &Vec<&str>| {
+        path.first()
+            .is_some_and(|name| name.is_empty() || name.ends_with(':'))
+    };
+    // a relative path and an absolute one have no folder to share: names only
+    if split.iter().any(absolute) && !split.iter().all(absolute) {
+        return split
+            .iter()
+            .map(|path| path.last().copied().unwrap_or_default().to_owned())
+            .collect();
+    }
+    let shared = (0..)
+        .take_while(|&at| {
+            split
+                .iter()
+                .all(|path| at + 1 < path.len() && path[at] == split[0][at])
+        })
+        .take(files.first().map_or(0, String::len))
+        .count();
+    split.iter().map(|path| path[shared..].join("/")).collect()
+}
+
 /// A source map as a file: the map itself, and the symbol table a debugger
 /// needs beside it to turn a label into an address.
 ///
