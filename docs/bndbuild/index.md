@@ -36,12 +36,13 @@ The user base being quite small, lots of bugs can remain. Do note hesitate to fi
 
 Prefer to compile yourself `bndbuild`. But you can still download latest versions here:
 
-- [Command line version for Windows](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild.exe)
-- [Command line version for Linux](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild)
-- [Graphical version for Windows](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-gui.exe)
-- [Graphical version for Linux](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-gui)
-- [Installer for the experimental new graphical version for Windows](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-tauri_0.1.0_x64-setup.exe)
-- [Installer for the experimental new graphical version for Linux](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-tauri_0.1.0_amd64.AppImage)
+| System | Intel, AMD | ARM |
+|---|---|---|
+| Windows | [bndbuild.exe](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild.exe) | [bndbuild-windows-aarch64.exe](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-windows-aarch64.exe) |
+| Linux (glibc 2.39 or later) | [bndbuild](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild) | [bndbuild-linux-aarch64](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-linux-aarch64) |
+| macOS | [bndbuild-macos](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-macos) | [the same](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/bndbuild-macos) |
+
+On Linux and macOS, make it executable first (`chmod +x bndbuild`). `bndbuild --update self` then replaces it with the latest version. The [release page](https://github.com/cpcsdk/rust.cpclib/releases/tag/latest) also has every program of the project in one archive per system. The graphical versions are no longer released: compile them.
 
 Windows antivirus tend to flag `rust` programs as virus. Sadly it is the case for `bndbuild`.
 

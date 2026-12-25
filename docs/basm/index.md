@@ -52,13 +52,11 @@ BASM is available as a standalone `basm` binary but can also be used within [Bnd
 
 Prefer to compile yourself `basm`. But you can still download latest versions here:
 
- - [Linux](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/basm) 
- - [Windows](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/basm.exe) 
+`basm` is in the archive of each system, with the other programs of the project:
 
-
-!!! failure Wrong files
-
-    Continuous delivery system for Linux is broken. The executables are outdated of few years...
+- Windows: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-windows-x86_64.zip), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-windows-aarch64.zip)
+- Linux (glibc 2.39 or later): [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-linux-x86_64.tar.gz), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-linux-aarch64.tar.gz)
+- macOS: [Apple silicon and Intel](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-macos-universal.tar.gz)
 
 
 ## Differences with RASM
