@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { workspace, ExtensionContext } from 'vscode';
+import { bundledFolder } from './bundled';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -72,21 +73,7 @@ export function resolveServerPath(configured: string, extensionPath: string): st
 
     const exeName = process.platform === 'win32' ? 'cpclib-lsp.exe' : 'cpclib-lsp';
 
-    // Determine platform-specific subdirectory
-    let platformDir: string;
-    switch (process.platform) {
-        case 'win32':
-            platformDir = 'windows';
-            break;
-        case 'darwin':
-            platformDir = 'macos';
-            break;
-        case 'linux':
-            platformDir = 'linux';
-            break;
-        default:
-            platformDir = 'linux'; // fallback
-    }
+    const platformDir = bundledFolder(process.platform, process.arch);
 
     // 1. Check for bundled binary first (highest priority)
     const bundledBinary = path.join(extensionPath, 'bin', platformDir, exeName);

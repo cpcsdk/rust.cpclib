@@ -50,6 +50,26 @@ pub struct BndBuilderApp {
     force_serial: bool
 }
 
+/// The file of the release that has `program` alone, for a system and a processor.
+/// `program` may be named as in the release.
+#[cfg(feature = "self-update")]
+fn release_file(program: &str, os: &str, arch: &str) -> Option<String> {
+    let program = ["-macos", "-linux-aarch64", "-windows-aarch64"]
+        .iter()
+        .find_map(|suffix| program.strip_suffix(suffix))
+        .unwrap_or(program);
+    let suffix = match (os, arch) {
+        ("linux", "x86_64") => "",
+        ("linux", "aarch64") => "-linux-aarch64",
+        ("windows", "x86_64") => ".exe",
+        ("windows", "aarch64") => "-windows-aarch64.exe",
+        // one program for both processors
+        ("macos", _) => "-macos",
+        _ => return None
+    };
+    Some(format!("{program}{suffix}"))
+}
+
 #[derive(Debug, Clone)]
 pub enum WatchState {
     NoWatch,
@@ -840,16 +860,16 @@ Usage: 2CDT [arguments] <input filename> <.cdt image>
                 .and_then(|s| s.into_string().ok())
                 .unwrap_or_else(|| "bndbuild".to_string());
             observers.emit_stdout(&format!("> Update {binary_name}\n"));
-            let asset_url = if cfg!(target_os = "windows") {
-                format!(
-                    "https://github.com/cpcsdk/rust.cpclib/releases/download/latest/{binary_name}.exe"
-                )
-            }
-            else {
-                format!(
-                    "https://github.com/cpcsdk/rust.cpclib/releases/download/latest/{binary_name}"
-                )
-            };
+            let file = release_file(&binary_name, std::env::consts::OS, std::env::consts::ARCH)
+                .ok_or_else(|| {
+                    BndBuilderError::UpdateError(format!(
+                        "no {binary_name} is released for {} on {}",
+                        std::env::consts::OS,
+                        std::env::consts::ARCH
+                    ))
+                })?;
+            let asset_url =
+                format!("https://github.com/cpcsdk/rust.cpclib/releases/download/latest/{file}");
             let mut tmp_exec_path = camino_tempfile::Builder::new()
                 .prefix("self_update")
                 .tempfile()
@@ -1391,6 +1411,26 @@ fn serialize_direct_args<'a>(
 #[cfg(test)]
 mod direct_args_tests {
     use super::serialize_direct_args;
+
+    #[cfg(feature = "self-update")]
+    #[test]
+    fn an_update_gets_the_program_of_its_system() {
+        let of = |program, os, arch| super::release_file(program, os, arch);
+        let file = |name: &str| Some(name.to_owned());
+        assert_eq!(of("bndbuild", "linux", "x86_64"), file("bndbuild"));
+        assert_eq!(of("bndbuild", "windows", "x86_64"), file("bndbuild.exe"));
+        assert_eq!(of("bndbuild", "macos", "aarch64"), file("bndbuild-macos"));
+        assert_eq!(of("bndbuild-macos", "macos", "x86_64"), file("bndbuild-macos"));
+        assert_eq!(
+            of("cpclib-lsp", "linux", "aarch64"),
+            file("cpclib-lsp-linux-aarch64")
+        );
+        assert_eq!(
+            of("bndbuild-windows-aarch64", "windows", "aarch64"),
+            file("bndbuild-windows-aarch64.exe")
+        );
+        assert_eq!(of("bndbuild", "freebsd", "x86_64"), None);
+    }
 
     #[test]
     fn direct_args_keep_pipeline_and_redirection_operators_unquoted() {
