@@ -276,14 +276,13 @@ jobs:
       
       - name: Install cpclib
         run: |
-          wget https://github.com/cpcsdk/rust.cpclib/releases/latest/download/locomotive
-          chmod +x locomotive
+          wget -qO- https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-linux-x86_64.tar.gz | tar xz
           
       - name: Build BASIC files
         run: |
           for txt in src/*.txt; do
             bas="build/$(basename ${txt%.txt}.bas)"
-            ./locomotive encode -i "$txt" -o "$bas"
+            ./cpclib-linux-x86_64/cpclib-locomotive encode -i "$txt" -o "$bas"
           done
           
       - name: Upload artifacts

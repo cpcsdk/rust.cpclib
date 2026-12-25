@@ -300,9 +300,9 @@ fn run_as_emu_list() -> ! {
     std::process::exit(0);
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let cli = Cli::parse();
+    // Outside of the runtime: what they download blocks, which it forbids.
     if let Some(Command::Bndbuild { args }) = cli.command {
         run_as_bndbuild(args);
     }
@@ -320,6 +320,11 @@ async fn main() {
         }
         std::process::exit(0);
     }
+    serve(cli);
+}
+
+#[tokio::main]
+async fn serve(cli: Cli) {
     if let Some(dir) = cli.init_config {
         let path = dir.join(CONFIG_FILE_NAME);
         if path.exists() {

@@ -50,11 +50,11 @@ pub struct BndBuilderApp {
     force_serial: bool
 }
 
-/// The file of the release that has `program` alone, for a system and a processor.
-/// `program` is the name it has here: as in the release, or with something added by who
-/// downloaded it (`bndbuild (1)`). `None` too for a program the release does not have alone.
+/// The archive of the release that has only `program`, for a system and a processor, and the
+/// program's name in it. `program` is the name it has here, maybe with something added by who
+/// downloaded it (`bndbuild (1)`). `None` too for a program that has no archive of its own.
 #[cfg(feature = "self-update")]
-fn release_file(program: &str, os: &str, arch: &str) -> Option<String> {
+fn release_archive(program: &str, os: &str, arch: &str) -> Option<(String, String)> {
     let program = ["bndbuild", "cpclib-lsp"].into_iter().find(|known| {
         program
             .strip_prefix(known)
@@ -65,16 +65,39 @@ fn release_file(program: &str, os: &str, arch: &str) -> Option<String> {
                     .any(|other| added.starts_with(other))
             })
     })?;
-    let suffix = match (os, arch) {
-        ("linux", "x86_64") => "",
-        ("linux", "aarch64") => "-linux-aarch64",
-        ("windows", "x86_64") => ".exe",
-        ("windows", "aarch64") => "-windows-aarch64.exe",
+    let (system, exe) = match (os, arch) {
+        ("linux", "x86_64" | "aarch64") => (format!("{os}-{arch}.tar.gz"), ""),
+        ("windows", "x86_64" | "aarch64") => (format!("{os}-{arch}.zip"), ".exe"),
         // one program for both processors
-        ("macos", _) => "-macos",
+        ("macos", _) => ("macos-universal.tar.gz".to_owned(), ""),
         _ => return None
     };
-    Some(format!("{program}{suffix}"))
+    Some((format!("{program}-{system}"), format!("{program}{exe}")))
+}
+
+/// The file `program` of the archive `name`, whose content is `archive`.
+#[cfg(feature = "self-update")]
+fn unpack_program(name: &str, archive: &[u8], program: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+
+    let mut content = Vec::new();
+    if name.ends_with(".zip") {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
+        zip.by_name(program)?.read_to_end(&mut content)?;
+        return Ok(content);
+    }
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        if entry.path()?.file_name().is_some_and(|name| name == program) {
+            entry.read_to_end(&mut content)?;
+            return Ok(content);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("{name} has no {program}")
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -867,7 +890,7 @@ Usage: 2CDT [arguments] <input filename> <.cdt image>
                 .and_then(|s| s.into_string().ok())
                 .unwrap_or_else(|| "bndbuild".to_string());
             observers.emit_stdout(&format!("> Update {binary_name}\n"));
-            let file = release_file(&binary_name, std::env::consts::OS, std::env::consts::ARCH)
+            let (archive, program) = release_archive(&binary_name, std::env::consts::OS, std::env::consts::ARCH)
                 .ok_or_else(|| {
                     BndBuilderError::UpdateError(format!(
                         "no {binary_name} is released for {} on {}",
@@ -876,14 +899,16 @@ Usage: 2CDT [arguments] <input filename> <.cdt image>
                     ))
                 })?;
             let asset_url =
-                format!("https://github.com/cpcsdk/rust.cpclib/releases/download/latest/{file}");
+                format!("https://github.com/cpcsdk/rust.cpclib/releases/download/latest/{archive}");
             let mut tmp_exec_path = camino_tempfile::Builder::new()
                 .prefix("self_update")
                 .tempfile()
                 .map_err(|e| BndBuilderError::AnyError(format!("Temporary file error. {e}")))?;
-            let tmp_exec = tmp_exec_path.as_file_mut();
-
-            self_update::Download::from_url(&asset_url).download_to(tmp_exec)?;
+            let mut content = Vec::new();
+            self_update::Download::from_url(&asset_url).download_to(&mut content)?;
+            unpack_program(&archive, &content, &program)
+                .and_then(|program| tmp_exec_path.as_file_mut().write_all(&program))
+                .map_err(|e| BndBuilderError::UpdateError(format!("{asset_url}: {e}")))?;
             self_replace::self_replace(tmp_exec_path).map_err(|e| {
                 BndBuilderError::UpdateError(format!("Failed to replace binary: {e}"))
             })?;
@@ -1422,28 +1447,52 @@ mod direct_args_tests {
     #[cfg(feature = "self-update")]
     #[test]
     fn an_update_gets_the_program_of_its_system() {
-        let of = |program, os, arch| super::release_file(program, os, arch);
-        let file = |name: &str| Some(name.to_owned());
-        assert_eq!(of("bndbuild", "linux", "x86_64"), file("bndbuild"));
-        assert_eq!(of("bndbuild", "windows", "x86_64"), file("bndbuild.exe"));
-        assert_eq!(of("bndbuild", "macos", "aarch64"), file("bndbuild-macos"));
-        assert_eq!(of("bndbuild-macos", "macos", "x86_64"), file("bndbuild-macos"));
+        let of = |program, os, arch| super::release_archive(program, os, arch);
+        let file = |archive: &str, program: &str| Some((archive.to_owned(), program.to_owned()));
+        let linux = file("bndbuild-linux-x86_64.tar.gz", "bndbuild");
+        let macos = file("bndbuild-macos-universal.tar.gz", "bndbuild");
+        assert_eq!(of("bndbuild", "linux", "x86_64"), linux);
+        assert_eq!(of("bndbuild", "macos", "aarch64"), macos);
+        assert_eq!(of("bndbuild", "macos", "x86_64"), macos);
         assert_eq!(
-            of("cpclib-lsp", "linux", "aarch64"),
-            file("cpclib-lsp-linux-aarch64")
+            of("cpclib-lsp", "windows", "aarch64"),
+            file("cpclib-lsp-windows-aarch64.zip", "cpclib-lsp.exe")
         );
-        assert_eq!(
-            of("bndbuild-windows-aarch64", "windows", "aarch64"),
-            file("bndbuild-windows-aarch64.exe")
-        );
-        assert_eq!(of("bndbuild", "freebsd", "x86_64"), None);
+        // renamed
+        assert_eq!(of("bndbuild-macos", "macos", "x86_64"), macos);
         assert_eq!(
             of("bndbuild (1)", "windows", "x86_64"),
-            file("bndbuild.exe")
+            file("bndbuild-windows-x86_64.zip", "bndbuild.exe")
         );
-        assert_eq!(of("bndbuild-old", "linux", "x86_64"), file("bndbuild"));
+        // not alone in the release, or not for this system
         assert_eq!(of("bndbuild-ratatui", "linux", "x86_64"), None);
         assert_eq!(of("zik2cpc", "linux", "x86_64"), None);
+        assert_eq!(of("bndbuild", "freebsd", "x86_64"), None);
+    }
+
+    #[cfg(feature = "self-update")]
+    #[test]
+    fn a_program_is_taken_from_its_archive() {
+        use std::io::Write;
+
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("bndbuild.exe", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"windows").unwrap();
+        let zip = zip.finish().unwrap().into_inner();
+        assert_eq!(super::unpack_program("a.zip", &zip, "bndbuild.exe").unwrap(), b"windows");
+        assert!(super::unpack_program("a.zip", &zip, "bndbuild").is_err());
+
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_cksum();
+        tar.append_data(&mut header, "./bndbuild", &b"linux"[..]).unwrap();
+        let tar = tar.into_inner().unwrap().finish().unwrap();
+        assert_eq!(super::unpack_program("a.tar.gz", &tar, "bndbuild").unwrap(), b"linux");
+        assert!(super::unpack_program("a.tar.gz", &tar, "basm").is_err());
+        assert!(super::unpack_program("a.tar.gz", b"no archive", "bndbuild").is_err());
     }
 
     #[test]

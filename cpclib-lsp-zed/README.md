@@ -36,15 +36,15 @@ This places `cpclib-lsp` in `~/.cargo/bin`, which the extension will automatical
 #### Option B: Download pre-built binary
 
 Download the latest release for your platform:
-- Linux: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-linux-aarch64)
-- Windows: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp.exe), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-windows-aarch64.exe)
-- macOS: [Apple silicon and Intel](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-macos)
+- Linux: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-linux-x86_64.tar.gz), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-linux-aarch64.tar.gz)
+- Windows: [Intel, AMD](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-windows-x86_64.zip), [ARM](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-windows-aarch64.zip)
+- macOS: [Apple silicon and Intel](https://github.com/cpcsdk/rust.cpclib/releases/download/latest/cpclib-lsp-macos-universal.tar.gz)
 
-Make it executable and place it in your `PATH`:
+Extract it and place it in your `PATH`:
 
 ```bash
 # Linux/macOS
-chmod +x cpclib-lsp
+tar xzf cpclib-lsp-*.tar.gz
 sudo mv cpclib-lsp /usr/local/bin/
 
 # Or add to ~/.cargo/bin if you prefer
