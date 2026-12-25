@@ -9,6 +9,7 @@ use cpclib_csl::lsp::{self, ArgShape, INSTRUCTION_SPECS};
 use tower_lsp::lsp_types::*;
 
 use super::CslAnalyzer;
+use super::token::SPECIAL_KEYS;
 use crate::common::document::Document;
 
 /// Splits `line` into whitespace-delimited tokens, treating a `'...'` span
@@ -80,6 +81,13 @@ fn value_item(label: impl Into<String>, detail: Option<&str>) -> CompletionItem 
         insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
         ..Default::default()
     }
+}
+
+fn special_key_items() -> Vec<CompletionItem> {
+    SPECIAL_KEYS
+        .iter()
+        .map(|key| value_item(key.escape_sequence(), Some(&format!("The key {key:?}"))))
+        .collect()
 }
 
 /// One-line human description of what a keyword's arguments look like -
@@ -191,6 +199,18 @@ impl CslAnalyzer {
         let tokens = tokenize(&line);
         let index = token_index_at_cursor(&tokens, byte_cursor);
 
+        // Nothing is offered in a comment (a `;` in a `'...'` string starts none).
+        let commented = tokens.iter().any(|&(start, end)| {
+            let token = &line[start..end];
+            !token.starts_with('\'')
+                && token
+                    .find(';')
+                    .is_some_and(|semicolon| start + semicolon < byte_cursor)
+        });
+        if commented {
+            return Vec::new();
+        }
+
         if index == 0 {
             let current_version = self
                 .parse_document(document)
@@ -216,7 +236,28 @@ impl CslAnalyzer {
             return Vec::new();
         };
 
-        argument_completions(spec.args, index)
+        match spec.args {
+            // the keys a text can hold, once its quote is typed
+            ArgShape::KeyboardOutput => {
+                let typing = tokens.get(index).is_some_and(|&(start, _)| {
+                    line[start..].starts_with('\'') && start < byte_cursor
+                });
+                if typing {
+                    special_key_items()
+                }
+                else {
+                    Vec::new()
+                }
+            },
+            // `0,right,up` is one token here, but several arguments
+            ArgShape::Joystick => {
+                let commas = line[kw_end..byte_cursor.max(kw_end).min(line.len())]
+                    .matches(',')
+                    .count();
+                argument_completions(spec.args, index + commas)
+            },
+            shape => argument_completions(shape, index)
+        }
     }
 }
 
@@ -252,6 +293,32 @@ mod tests {
         assert!(names.contains(&"disk_insert"));
         assert!(names.contains(&"memory_exp"));
         assert!(names.contains(&"keyboard_write"));
+    }
+
+    #[test]
+    fn joystick_directions_are_offered_after_a_comma_too() {
+        for line in ["joystick 0,", "joystick 0,up,r", "joystick 0 up r"] {
+            let items = CslAnalyzer::new().completion(&doc(line), pos(0, line.len() as u32));
+            assert!(items.iter().any(|item| item.label == "right"), "{line}");
+        }
+        let items = CslAnalyzer::new().completion(&doc("joystick "), pos(0, 9));
+        assert!(items.iter().all(|item| item.label != "right"));
+    }
+
+    #[test]
+    fn the_keys_are_offered_in_a_text_and_nothing_in_a_comment() {
+        let offered = |line: &str| -> Vec<String> {
+            CslAnalyzer::new()
+                .completion(&doc(line), pos(0, line.len() as u32))
+                .into_iter()
+                .map(|item| item.label)
+                .collect()
+        };
+        assert!(offered(r"key_output 'RUN;\(R").contains(&r"\(RET)".to_string()));
+        assert!(offered("key_output ").is_empty());
+        for line in ["; res", ";res", "reset ; s", "reset;s"] {
+            assert!(offered(line).is_empty(), "{line}");
+        }
     }
 
     #[test]
@@ -293,7 +360,7 @@ mod tests {
             ("1.3", (false, false, false)),
             ("1.4", (true, false, false)),
             ("1.5", (true, true, false)),
-            ("1.6", (true, true, true)),
+            ("1.6", (true, true, true))
         ] {
             let document = doc(&format!("csl_version {version}\n"));
             let items = CslAnalyzer::new().completion(&document, pos(1, 0));

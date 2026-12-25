@@ -19,6 +19,8 @@ pub mod autocomplete;
 pub mod command;
 pub mod diagnostics;
 pub mod run;
+pub mod semantic_tokens;
+mod token;
 
 /// `parse_cache`'s value: `(document version, parse result)` - both the
 /// `Ok` (clean parse) and `Err` (parse error, but still useful for

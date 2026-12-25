@@ -108,6 +108,10 @@ reset, ...). Support added this session:
 
 - **Diagnostics** — a parse error is reported at the real offending line/token (not a
   placeholder), via `cpclib_csl`'s own rich-error path
+- **Colours** (semantic tokens) — instructions, numbers, strings with their `\(KEY)` escapes,
+  comments; read line by line, so a script with an error keeps them
+- **Completion** — the instructions of the script's `csl_version`, the values their arguments
+  take, the keys of a `key_output` text
 - **"▶ Run in emulator" CodeLens** (`cpclib.runCsl`) — and a matching **file-explorer
   right-click → "Run CSL script in emulator"** entry (`cpclib.runCslFile` client-side command, VS
   Code only for now — see [Editor integrations](#editor-integrations))
@@ -252,7 +256,7 @@ visible stderr (a GUI launch has nowhere to show it).
 
 ## Known gaps
 
-- CSL: no hover/completion/symbols/semantic-tokens; the non-native-emulator interpreter only
+- CSL: no hover/symbols; the non-native-emulator interpreter only
   executes leading disk/snapshot instructions plus `key_output`/`wait*` — a mid-script
   media/reset/config change on a non-native emulator is reported as unsupported, not executed
   (see the CSL section above for why).
