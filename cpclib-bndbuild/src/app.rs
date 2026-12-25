@@ -51,13 +51,20 @@ pub struct BndBuilderApp {
 }
 
 /// The file of the release that has `program` alone, for a system and a processor.
-/// `program` may be named as in the release.
+/// `program` is the name it has here: as in the release, or with something added by who
+/// downloaded it (`bndbuild (1)`). `None` too for a program the release does not have alone.
 #[cfg(feature = "self-update")]
 fn release_file(program: &str, os: &str, arch: &str) -> Option<String> {
-    let program = ["-macos", "-linux-aarch64", "-windows-aarch64"]
-        .iter()
-        .find_map(|suffix| program.strip_suffix(suffix))
-        .unwrap_or(program);
+    let program = ["bndbuild", "cpclib-lsp"].into_iter().find(|known| {
+        program
+            .strip_prefix(known)
+            // another program: bndbuild-gui, bndbuild-ratatui...
+            .is_some_and(|added| {
+                !["-gui", "-ratatui", "-tauri", "-tui"]
+                    .iter()
+                    .any(|other| added.starts_with(other))
+            })
+    })?;
     let suffix = match (os, arch) {
         ("linux", "x86_64") => "",
         ("linux", "aarch64") => "-linux-aarch64",
@@ -1430,6 +1437,13 @@ mod direct_args_tests {
             file("bndbuild-windows-aarch64.exe")
         );
         assert_eq!(of("bndbuild", "freebsd", "x86_64"), None);
+        assert_eq!(
+            of("bndbuild (1)", "windows", "x86_64"),
+            file("bndbuild.exe")
+        );
+        assert_eq!(of("bndbuild-old", "linux", "x86_64"), file("bndbuild"));
+        assert_eq!(of("bndbuild-ratatui", "linux", "x86_64"), None);
+        assert_eq!(of("zik2cpc", "linux", "x86_64"), None);
     }
 
     #[test]
