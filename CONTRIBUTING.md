@@ -175,6 +175,15 @@ export CXX=o64-clang++
 
 Releases are managed by project maintainers. Version numbers follow semantic versioning.
 
+1. `.github/scripts/release.py set 0.13.0` writes the version in the workspace and in the VS Code extension.
+2. In `CHANGELOG.md`, give the changes a section of that version: it is the text of the release's page.
+3. Merge that into master, and wait for its CI.
+4. Tag the commit and push the tag: `v0.13.0-rc1` for a candidate, then `v0.13.0`.
+
+The `Release` workflow refuses a tag that is not the version. It builds and tests every system, then publishes the
+release: a candidate as a pre-release, a release also on the VS Code Marketplace and Open VSX, when their secrets are
+set. The `latest` development build goes on with each change of master.
+
 ## Getting Help
 
 - Open an issue for bugs or questions

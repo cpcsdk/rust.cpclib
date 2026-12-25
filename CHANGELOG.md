@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
 ### Added
 - `basm` the snapshots it makes say the source line of each address, for an emulator to show the source of what it runs: the `SRCL` chunk (format: `RawSourceMap::snapshot_chunk`), packed with LZ4 when that makes it shorter; `--nochunk SRCL` leaves it out
 - `basm` the `SIDE` argument of `SAVE "file", start, size, DSK, "disc.dsk", SIDE` selects the side of a double sided disc (0 or 1; it was parsed and ignored), and the `--double-sided-disc` option makes the discs built by `SAVE` double sided
@@ -109,5 +111,5 @@ See git history for detailed changes in earlier versions.
 - **0.5.0**: WASM bindings
 - **0.1.0**: Initial releases for newer crates
 
-[Unreleased]: https://github.com/cpcsdk/rust.cpclib/compare/v0.11.0...HEAD
-[0.11.0]: https://github.com/cpcsdk/rust.cpclib/releases/tag/v0.11.0
+[Unreleased]: https://github.com/cpcsdk/rust.cpclib/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/cpcsdk/rust.cpclib/releases/tag/v0.12.0

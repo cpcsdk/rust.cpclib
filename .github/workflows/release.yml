@@ -1,0 +1,138 @@
+# A release: a tag v1.2.3, or v1.2.3-rc4 for a candidate (a pre-release). It is published once the
+# programs of every system and the VS Code extension are built and tested, not before.
+# CONTRIBUTING.md, "Release Process", says how to make one.
+name: Release
+
+on:
+  push:
+    tags: [ 'v[0-9]*' ]
+  # a change of these files is tried before it is merged (nothing is built nor published)
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/scripts/release.py'
+      - '.github/release.md'
+      - 'CHANGELOG.md'
+      - 'Cargo.toml'
+      - 'cpclib-vscode/package.json'
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Version and notes
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: One version everywhere, and the tag's
+      run: .github/scripts/release.py check ${TAG:+"$TAG"}
+    - name: The release's page
+      if: env.TAG != ''
+      run: .github/scripts/release.py notes "$TAG" | tee notes.md
+    - uses: actions/upload-artifact@v4
+      if: env.TAG != ''
+      with:
+        name: notes
+        path: notes.md
+        if-no-files-found: error
+
+  linux:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/build_and_prerelease_linux.yml
+  macos:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/build_and_prerelease_macos.yml
+  windows:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/build_and_prerelease_windows.yml
+  vscode:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/build_vscode_extension.yml
+
+  publish:
+    name: Publish the release
+    needs: [check, linux, macos, windows, vscode]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: release-*
+        path: release
+        merge-multiple: true
+    - uses: actions/download-artifact@v4
+      with:
+        name: cpclib-vscode-extension
+        path: release
+    - uses: actions/download-artifact@v4
+      with:
+        name: notes
+    - name: Without the loose programs, for the updates of the development builds only
+      run: |
+        rm -f release/bndbuild release/bndbuild.exe release/cpclib-lsp release/cpclib-lsp.exe
+        ls -l release
+        # three archives for each of the five systems, and the extension
+        test "$(ls release | wc -l)" = 16
+    - uses: ncipollo/release-action@v1
+      with:
+        token: "${{ secrets.GITHUB_TOKEN }}"
+        allowUpdates: true
+        prerelease: ${{ contains(github.ref_name, '-rc') }}
+        draft: false
+        bodyFile: notes.md
+        artifacts: "release/*"
+        artifactErrorsFailBuild: true
+
+  # Publish to VSCode Marketplace and Open VSX (not a release candidate)
+  publish-extension:
+    name: Publish Extension
+    needs: publish
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc')
+
+    steps:
+      - name: Download extension artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cpclib-vscode-extension
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install vsce
+        run: npm install -g @vscode/vsce
+
+      - name: Publish to VSCode Marketplace (Azure AD)
+        if: env.AZURE_CLIENT_ID != '' && env.AZURE_TENANT_ID != '' && env.AZURE_CLIENT_SECRET != ''
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          # Modern Azure AD service principal authentication
+          vsce publish --packagePath cpclib-vscode.vsix \
+            --azure-credential \
+            --azureTenantId $AZURE_TENANT_ID
+
+      - name: Publish to VSCode Marketplace (Legacy PAT)
+        if: env.VSCE_PAT != '' && (env.AZURE_CLIENT_ID == '' || env.AZURE_TENANT_ID == '' || env.AZURE_CLIENT_SECRET == '')
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: vsce publish --packagePath cpclib-vscode.vsix -p $VSCE_PAT
+
+      - name: Publish to Open VSX Registry
+        if: env.OVSX_PAT != ''
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          npm install -g ovsx
+          ovsx publish cpclib-vscode.vsix -p $OVSX_PAT
