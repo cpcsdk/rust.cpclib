@@ -19,7 +19,7 @@ use crate::runner::exec::{ExternRunner, RunInDir, Runner, TaskStdin, TaskStdout}
 
 static GITHUB_URL: &str = "https://github.com";
 
-/// From the full release url page, get the url for the given release
+/// From the release pages of the project, get the url of the assets of the given release
 pub fn github_get_assets_for_version_url<GI: GithubInformation>(
     info: &GI
 ) -> Result<String, String> {
@@ -29,35 +29,51 @@ pub fn github_get_assets_for_version_url<GI: GithubInformation>(
         info.project()
     );
 
-    // obtain the base dowload page
-    let mut content = network::download(&url)?;
-    let mut html = String::new();
-    content
-        .read_to_string(&mut html)
-        .map_err(|e| e.to_string())?;
-    let document = Html::parse_document(&html);
+    let assets = find_release(info.version_name(), |page| {
+        let mut html = String::new();
+        network::download(&format!("{url}?page={page}"))?
+            .read_to_string(&mut html)
+            .map_err(|e| e.to_string())?;
+        Ok(html)
+    })?;
+    assets.ok_or_else(|| format!("No download link found for {info}"))
+}
 
-    let selector = Selector::parse("a.Link--primary.Link")
-        .map_err(|e| e.to_string())
-        .map_err(|e| e.to_string())?;
+/// Search the release in the pages, the most recent releases first. A page has ten of them: an
+/// older release is on one of the next ones. The page after the last one has none.
+fn find_release(
+    version: &str,
+    mut page: impl FnMut(usize) -> Result<String, String>
+) -> Result<Option<String>, String> {
+    let selector = Selector::parse("a.Link--primary.Link").map_err(|e| e.to_string())?;
 
-    // search for the title link such as
-    // <a href="/EdouardBERGE/rasm/releases/tag/v2.3.6" data-view-component="true" class="Link--primary Link">Rasm 2.3.6 - Beacon 2025</a>
-    for link in document.select(&selector) {
-        if let Some(href) = link.attr("href") {
-            let content = link.inner_html();
+    for number in 1..=100 {
+        let document = Html::parse_document(&page(number)?);
+        let mut releases = false;
+
+        // search for the title link such as
+        // <a href="/EdouardBERGE/rasm/releases/tag/v2.3.6" data-view-component="true" class="Link--primary Link">Rasm 2.3.6 - Beacon 2025</a>
+        for link in document.select(&selector) {
+            let Some(href) = link.attr("href").filter(|href| href.contains("/releases/tag/"))
+            else {
+                continue;
+            };
+            releases = true;
             // the release's title names the version (Rasm 2.3.6), or its tag is the version
             // (DrawnCPC 1.0.18 is tagged v1.0.18)
-            let tagged = href.ends_with(&format!("/tag/{}", info.version_name()));
-            if (content.contains(info.version_name()) && href.contains("/tag/")) || tagged {
-                return Ok(
+            if link.inner_html().contains(version) || href.ends_with(&format!("/tag/{version}")) {
+                return Ok(Some(
                     format!("https://github.com{href}").replace("/tag/", "/expanded_assets/")
-                );
+                ));
             }
+        }
+
+        if !releases {
+            break;
         }
     }
 
-    Err(format!("No download link found for {info}"))
+    Ok(None)
 }
 
 #[derive(Default, bon::Builder)]
@@ -811,5 +827,62 @@ mod delegated_stdin_tests {
         );
 
         let _ = fs_err::remove_dir_all(&dest_dir);
+    }
+}
+
+#[cfg(test)]
+mod release_pages_tests {
+    use super::find_release;
+
+    /// A page of releases as GitHub's: a title, and links that are not releases.
+    fn page(releases: &[(&str, &str)]) -> String {
+        let releases = releases
+            .iter()
+            .map(|(tag, title)| {
+                format!(
+                    r#"<a href="/o/p/releases/tag/{tag}" class="Link--primary Link">{title}</a>
+                       <a href="/o/p/tree/{tag}" class="Link">{tag}</a>"#
+                )
+            })
+            .collect::<String>();
+        format!(r#"<a class="Link--primary Link" href="/o/p">p</a>{releases}"#)
+    }
+
+    fn find(version: &str, pages: &[String]) -> (Option<String>, usize) {
+        let mut read = 0;
+        let found = find_release(version, |number| {
+            read = number;
+            Ok(pages.get(number - 1).cloned().unwrap_or_else(|| page(&[])))
+        });
+        (found.unwrap(), read)
+    }
+
+    #[test]
+    fn a_release_is_found_by_its_tag_or_its_title() {
+        let pages = [page(&[("v2.0", "Second"), ("v1.0", "Rasm 1.0 - Beacon 2025")])];
+        let url = |tag: &str| Some(format!("https://github.com/o/p/releases/expanded_assets/{tag}"));
+        assert_eq!(find("v2.0", &pages), (url("v2.0"), 1));
+        assert_eq!(find("Beacon", &pages), (url("v1.0"), 1));
+    }
+
+    /// konCePCja 6.4.2 left the first page when its tenth later version was released.
+    #[test]
+    fn an_old_release_is_on_a_next_page() {
+        let pages = [page(&[("v3.0", "Third")]), page(&[("v2.0", "Second")])];
+        assert_eq!(
+            find("v2.0", &pages),
+            (Some("https://github.com/o/p/releases/expanded_assets/v2.0".into()), 2)
+        );
+    }
+
+    #[test]
+    fn a_missing_release_ends_after_the_last_page() {
+        let pages = [page(&[("v3.0", "Third")]), page(&[("v2.0", "Second")])];
+        assert_eq!(find("v1.0", &pages), (None, 3));
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_read_is_an_error() {
+        assert_eq!(find_release("v1.0", |_| Err("offline".into())), Err("offline".into()));
     }
 }
