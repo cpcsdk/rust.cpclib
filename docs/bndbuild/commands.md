@@ -414,7 +414,7 @@ Recursive bndbuild invocation for nested build configurations. For complete docu
 
 Convert binary or BASIC files to CDT tape images. 
 
-On Windows the prebuilt executable is downloaded automatically from the upstream zip. On Linux, the C source from the same zip is compiled locally using `gcc` (ensure `gcc` is installed).
+On Linux and macOS, the C sources of 2020 are downloaded and compiled (a C compiler must be installed). On Windows, the program of July 2010 is downloaded: it has no `-H`, and `-m 3` may crash.
 
 For complete documentation, see <https://cpctech.cpcwiki.de/docs/2cdt.html>.
 

@@ -111,7 +111,7 @@ exclude = [
 resolver = "2"
 
 [workspace.package]
-version = "0.12.0"
+version = "0.12.1"
 authors = ["Romain Giot <giot.romain@gmail.com>"]
 edition = "2024"
 license = "MIT"
@@ -121,54 +121,54 @@ description = "Amstrad CPC crossdev toolchain"
 
 [workspace.dependencies]
 
-cpclib = { version = "0.12.0", path = "cpclib", default-features = false }
-cpclib-asm = { version = "0.12.0", path = "cpclib-asm", default-features = false }
-cpclib-asmfmt = { version = "0.12.0", path = "cpclib-asmfmt", default-features = false }
-cpclib-asmoptim = { version = "0.12.0", path = "cpclib-asmoptim", default-features = false }
-cpclib-z80flow = { version = "0.12.0", path = "cpclib-z80flow", default-features = false }
-cpclib-z80flow-tests = { version = "0.12.0", path = "cpclib-z80flow-tests", default-features = false }
-cpclib-basic = { version = "0.12.0", path = "cpclib-basic", default-features = false }
-cpclib-basm = { version = "0.12.0", path = "cpclib-basm", default-features = false }
-cpclib-basmdoc = { version = "0.12.0", path = "cpclib-basmdoc", default-features = false }
-cpclib-basmopt = { version = "0.12.0", path = "cpclib-basmopt", default-features = false }
-cpclib-bdasm = { version = "0.12.0", path = "cpclib-bdasm", default-features = false }
-cpclib-bndbuild = { version = "0.12.0", path = "cpclib-bndbuild", default-features = false }
-cpclib-borgams = { version = "0.12.0", path = "cpclib-borgams", default-features = false }
-cpclib-build-argv-derive = { version = "0.12.0", path = "cpclib-build-argv-derive", default-features = false }
-cpclib-catart = { version = "0.12.0", path = "cpclib-catart", default-features = false }
-cpclib-catalog = { version = "0.12.0", path = "cpclib-catalog", default-features = false }
-cpclib-bndbuild-tauri = { version = "0.12.0", path = "cpclib-bndbuild-tauri/src-tauri", default-features = false }
-cpclib-common = { version = "0.12.0", path = "cpclib-common", default-features = false }
-cpclib-project = { version = "0.12.0", path = "cpclib-project", default-features = false }
-cpclib-dap = { version = "0.12.0", path = "cpclib-dap", default-features = false }
-cpclib-bemu-api = { version = "0.12.0", path = "cpclib-bemu-api" }
-cpclib-chunks = { version = "0.12.0", path = "cpclib-chunks", default-features = false }
-cpclib-amstrad-database = { version = "0.12.0", path = "cpclib-amstrad-database" }
-cpclib-ocr = { version = "0.12.0", path = "cpclib-ocr" }
-cpclib-cpr = { version = "0.12.0", path = "cpclib-cpr", default-features = false }
-cpclib-cprcli = { version = "0.12.0", path = "cpclib-cprcli", default-features = false }
-cpclib-crunch = { version = "0.12.0", path = "cpclib-crunch", default-features = false }
-cpclib-crunchers = { version = "0.12.0", path = "cpclib-crunchers", default-features = false }
-cpclib-csl = { version = "0.12.0", path = "cpclib-csl", default-features = false }
-cpclib-cslcli = { version = "0.12.0", path = "cpclib-cslcli", default-features = false }
-cpclib-disc = { version = "0.12.0", path = "cpclib-disc", default-features = false }
-cpclib-emucontrol = { version = "0.12.0", path = "cpclib-emucontrol", default-features = false }
-cpclib-files = { version = "0.12.0", path = "cpclib-files", default-features = false }
-cpclib-image = { version = "0.12.0", path = "cpclib-image", default-features = false }
-cpclib-imgconverter = { version = "0.12.0", path = "cpclib-imgconverter", default-features = false }
-cpclib-locomotive = { version = "0.12.0", path = "cpclib-locomotive", default-features = false }
-cpclib-lsp = { version = "0.12.0", path = "cpclib-lsp", default-features = false }
-cpclib-macros = { version = "0.12.0", path = "cpclib-macros", default-features = false }
-cpclib-mcp = { version = "0.12.0", path = "cpclib-mcp", default-features = false }
-cpclib-orgams-ascii = { version = "0.12.0", path = "cpclib-orgams-ascii", default-features = false }
-cpclib-runner = { version = "0.12.0", path = "cpclib-runner", default-features = false }
-cpclib-sna = { version = "0.12.0", path = "cpclib-sna", default-features = false }
-cpclib-snacli = { version = "0.12.0", path = "cpclib-snacli", default-features = false }
-cpclib-sprite-compiler = { version = "0.12.0", path = "cpclib-sprite-compiler", default-features = false }
-cpclib-tokens = { version = "0.12.0", path = "cpclib-tokens", default-features = false }
-cpclib-xfer = { version = "0.12.0", path = "cpclib-xfer", default-features = false }
-cpclib-xfertool = { version = "0.12.0", path = "cpclib-xfertool", default-features = false }
-cpclib-z80emu = { version = "0.12.0", path = "cpclib-z80emu", default-features = false }
+cpclib = { version = "0.12.1", path = "cpclib", default-features = false }
+cpclib-asm = { version = "0.12.1", path = "cpclib-asm", default-features = false }
+cpclib-asmfmt = { version = "0.12.1", path = "cpclib-asmfmt", default-features = false }
+cpclib-asmoptim = { version = "0.12.1", path = "cpclib-asmoptim", default-features = false }
+cpclib-z80flow = { version = "0.12.1", path = "cpclib-z80flow", default-features = false }
+cpclib-z80flow-tests = { version = "0.12.1", path = "cpclib-z80flow-tests", default-features = false }
+cpclib-basic = { version = "0.12.1", path = "cpclib-basic", default-features = false }
+cpclib-basm = { version = "0.12.1", path = "cpclib-basm", default-features = false }
+cpclib-basmdoc = { version = "0.12.1", path = "cpclib-basmdoc", default-features = false }
+cpclib-basmopt = { version = "0.12.1", path = "cpclib-basmopt", default-features = false }
+cpclib-bdasm = { version = "0.12.1", path = "cpclib-bdasm", default-features = false }
+cpclib-bndbuild = { version = "0.12.1", path = "cpclib-bndbuild", default-features = false }
+cpclib-borgams = { version = "0.12.1", path = "cpclib-borgams", default-features = false }
+cpclib-build-argv-derive = { version = "0.12.1", path = "cpclib-build-argv-derive", default-features = false }
+cpclib-catart = { version = "0.12.1", path = "cpclib-catart", default-features = false }
+cpclib-catalog = { version = "0.12.1", path = "cpclib-catalog", default-features = false }
+cpclib-bndbuild-tauri = { version = "0.12.1", path = "cpclib-bndbuild-tauri/src-tauri", default-features = false }
+cpclib-common = { version = "0.12.1", path = "cpclib-common", default-features = false }
+cpclib-project = { version = "0.12.1", path = "cpclib-project", default-features = false }
+cpclib-dap = { version = "0.12.1", path = "cpclib-dap", default-features = false }
+cpclib-bemu-api = { version = "0.12.1", path = "cpclib-bemu-api" }
+cpclib-chunks = { version = "0.12.1", path = "cpclib-chunks", default-features = false }
+cpclib-amstrad-database = { version = "0.12.1", path = "cpclib-amstrad-database" }
+cpclib-ocr = { version = "0.12.1", path = "cpclib-ocr" }
+cpclib-cpr = { version = "0.12.1", path = "cpclib-cpr", default-features = false }
+cpclib-cprcli = { version = "0.12.1", path = "cpclib-cprcli", default-features = false }
+cpclib-crunch = { version = "0.12.1", path = "cpclib-crunch", default-features = false }
+cpclib-crunchers = { version = "0.12.1", path = "cpclib-crunchers", default-features = false }
+cpclib-csl = { version = "0.12.1", path = "cpclib-csl", default-features = false }
+cpclib-cslcli = { version = "0.12.1", path = "cpclib-cslcli", default-features = false }
+cpclib-disc = { version = "0.12.1", path = "cpclib-disc", default-features = false }
+cpclib-emucontrol = { version = "0.12.1", path = "cpclib-emucontrol", default-features = false }
+cpclib-files = { version = "0.12.1", path = "cpclib-files", default-features = false }
+cpclib-image = { version = "0.12.1", path = "cpclib-image", default-features = false }
+cpclib-imgconverter = { version = "0.12.1", path = "cpclib-imgconverter", default-features = false }
+cpclib-locomotive = { version = "0.12.1", path = "cpclib-locomotive", default-features = false }
+cpclib-lsp = { version = "0.12.1", path = "cpclib-lsp", default-features = false }
+cpclib-macros = { version = "0.12.1", path = "cpclib-macros", default-features = false }
+cpclib-mcp = { version = "0.12.1", path = "cpclib-mcp", default-features = false }
+cpclib-orgams-ascii = { version = "0.12.1", path = "cpclib-orgams-ascii", default-features = false }
+cpclib-runner = { version = "0.12.1", path = "cpclib-runner", default-features = false }
+cpclib-sna = { version = "0.12.1", path = "cpclib-sna", default-features = false }
+cpclib-snacli = { version = "0.12.1", path = "cpclib-snacli", default-features = false }
+cpclib-sprite-compiler = { version = "0.12.1", path = "cpclib-sprite-compiler", default-features = false }
+cpclib-tokens = { version = "0.12.1", path = "cpclib-tokens", default-features = false }
+cpclib-xfer = { version = "0.12.1", path = "cpclib-xfer", default-features = false }
+cpclib-xfertool = { version = "0.12.1", path = "cpclib-xfertool", default-features = false }
+cpclib-z80emu = { version = "0.12.1", path = "cpclib-z80emu", default-features = false }
 
 ahash = "0.8"
 anyhow = "1.0.104"
