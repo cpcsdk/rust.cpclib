@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-26
+
+### Fixed
+- `cpclib-runner`, `cpclib-bndbuild` install TuxAPE again: its site only keeps the current version, which is now asked to the site
+- `cpclib-runner`, `cpclib-bndbuild` install 2cdt again: on Linux and macOS from its sources of 2020, on Windows from the archive of July 2010, the last one with a Windows program
+
 ## [0.12.0] - 2026-12-25
 
 ### Added

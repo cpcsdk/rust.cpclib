@@ -27,9 +27,7 @@ impl TwoCdtVersion {
                 .build()
         }
 
-        // The archive's Linux 2cdt is a 32-bit binary, which a 64-bit system
-        // without the i386 libraries cannot start, and there is no macOS one:
-        // both build it from the sources the archive carries.
+        // The archive's program is for Linux x86_64 only: it is built from the sources beside it.
         #[cfg(not(target_os = "windows"))]
         {
             let post_install: Box<
@@ -42,7 +40,8 @@ impl TwoCdtVersion {
 
             DelegateApplicationDescription::builder()
                 .download_fn_url(TWO_CDT_URL)
-                .folder("2cdt")
+                // not "2cdt", where the version of 2010 is already installed for some
+                .folder("2cdt-2020")
                 .archive_format(ArchiveFormat::Zip)
                 .exec_fname("2cdt")
                 .post_install(post_install)
@@ -51,13 +50,29 @@ impl TwoCdtVersion {
     }
 }
 
-/// cpctech.cpcwiki.de no longer serves 2cdt.zip; CPCRulez has the archive
-/// (2cdt by Kevin Thacker, with its sources). It sets a cookie on a first
-/// redirect and expects it back, hence ureq's `cookies` feature.
-const TWO_CDT_URL: &str = "http://cpcrulez.fr/f/14xk";
+/// 2cdt by Kevin Thacker, in its version of July 2010: the last one published with a Windows
+/// program. From <https://cpcrulez.fr/emulateurs_UTIL-CDT-samp2cdt.htm> (cpctech.cpcwiki.de no longer
+/// serves it).
+#[cfg(target_os = "windows")]
+const TWO_CDT_URL: &str = "https://cpcrulez.fr/d/1148707";
 
-/// Compile src/2cdt.c and src/tzxfile.c into `2cdt`, replacing the archive's
-/// 32-bit Linux binary.
+/// The sources of 2020, posted on the CPCWiki forum. The version of 2010 crashes with `-m 3`.
+#[cfg(not(target_os = "windows"))]
+const TWO_CDT_URL: &str =
+    "https://forum.cpcwiki.eu/uploads/short-url/tzCbDOdQDzO5SDZHGRbCRn2teCc.zip";
+
+/// Makes the sources of 2020 compile.
+#[cfg(not(target_os = "windows"))]
+fn patch_source(source: &str) -> String {
+    source
+        // the DOS/Windows header, taken when UNIX is not defined; UNIX takes sys/io.h (port I/O),
+        // which is neither needed nor available everywhere
+        .replace("#include <io.h>", "#include <unistd.h>")
+        // a note of the author, left outside a comment
+        .replace("\n;; dc,da", "\n// ;; dc,da")
+}
+
+/// Compile the sources into `2cdt`, replacing the archive's program.
 #[cfg(not(target_os = "windows"))]
 fn build_from_sources(cache_folder: &cpclib_common::camino::Utf8Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -65,14 +80,10 @@ fn build_from_sources(cache_folder: &cpclib_common::camino::Utf8Path) -> Result<
 
     let src_folder = cache_folder.join("src");
 
-    // sys/io.h (port I/O) is neither needed nor available everywhere, and
-    // io.h is the DOS/Windows header
     let source_file = src_folder.join("2cdt.c");
-    let source_content = fs_err::read_to_string(&source_file).map_err(|e| e.to_string())?;
-    let patched_content = source_content
-        .replace("#include <sys/io.h>", "/* #include <sys/io.h> */")
-        .replace("#include <io.h>", "#include <unistd.h>");
-    fs_err::write(&source_file, patched_content).map_err(|e| e.to_string())?;
+    let source = fs_err::read(&source_file).map_err(|e| e.to_string())?;
+    fs_err::write(&source_file, patch_source(&String::from_utf8_lossy(&source)))
+        .map_err(|e| e.to_string())?;
 
     // The Xcode Command Line Tools clang needs its SDK named
     #[cfg(target_os = "macos")]
@@ -93,11 +104,10 @@ fn build_from_sources(cache_folder: &cpclib_common::camino::Utf8Path) -> Result<
     let compiled_binary = cache_folder.join("2cdt.compiled");
     let mut compilation_result = Err("No C compiler found (tried cc, gcc and clang)".to_string());
     for (compiler, extra_args) in compilers {
-        // gnu89: the sources call functions they never declare, which GCC 14
-        // and recent clang refuse in later standards. getopt comes from the
-        // C library.
+        // gnu89, and no complaint about pointers: recent compilers refuse what these sources do
         let output = Command::new(compiler)
-            .args(["-std=gnu89", "-O2", "2cdt.c", "tzxfile.c", "-o"])
+            .args(["-std=gnu89", "-Wno-incompatible-pointer-types", "-O2"])
+            .args(["2cdt.c", "tzxfile.c", "opth.c", "-o"])
             .arg(compiled_binary.as_str())
             .args(*extra_args)
             .current_dir(&src_folder)
@@ -132,5 +142,19 @@ fn build_from_sources(cache_folder: &cpclib_common::camino::Utf8Path) -> Result<
 impl Display for TwoCdtVersion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "2cdt")
+    }
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod test {
+    use super::patch_source;
+
+    #[test]
+    fn the_sources_are_repaired() {
+        let source = "#ifdef UNIX\r\n#include <sys/io.h>\r\n#else\r\n#include <io.h>\r\n#endif\r\n\t\r\n;; dc,da, e2, de\r\n\tfor (;;) x;\r\n";
+        assert_eq!(
+            patch_source(source),
+            "#ifdef UNIX\r\n#include <sys/io.h>\r\n#else\r\n#include <unistd.h>\r\n#endif\r\n\t\r\n// ;; dc,da, e2, de\r\n\tfor (;;) x;\r\n"
+        );
     }
 }

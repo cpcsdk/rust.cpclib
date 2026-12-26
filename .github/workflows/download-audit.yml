@@ -17,6 +17,13 @@ on:
       - "cpclib-runner/src/delegated.rs"
       - "cpclib-runner/src/download_audit.rs"
       - ".github/workflows/download-audit.yml"
+  # before it is merged too
+  pull_request:
+    paths:
+      - "cpclib-runner/src/runner/**"
+      - "cpclib-runner/src/delegated.rs"
+      - "cpclib-runner/src/download_audit.rs"
+      - ".github/workflows/download-audit.yml"
 
 env:
   CARGO_TERM_COLOR: always
