@@ -5,9 +5,11 @@ on:
     branches: [ master ]
   # by release.yml, for a tag
   workflow_call:
-  # a change of this file is tried before it is merged (nothing is published)
+  # a change of this file, or of the downloads (tested for real here), is tried before it is merged
+  # (nothing is published)
   pull_request:
     paths:
+      - 'cpclib-runner/src/delegated.rs'
       - '.github/workflows/build_and_prerelease_linux.yml'
       - '.github/scripts/package.sh'
 

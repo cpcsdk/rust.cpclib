@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cpclib-basm` **BREAKING**: `//` is no longer a line-comment marker (only `;` is now) - `//` is exclusively the new integer-division operator
 
 ### Fixed
+- `cpclib-runner` a tool downloaded from GitHub was no longer found once ten later versions of it were released (konCePCja): the next pages of its releases are read too
 - `basm` a label moved in a later pass (after an `IF` testing a symbol defined after it) did not ask for one more pass: the code before it kept the label's old value (`jp 3` for a label at 4). And in a cartridge (`--cpr`), the pages kept the delayed commands of every pass: an `ASSERT` failed in an early pass failed the build, each `PRINT` was repeated
 - `cpclib-disc` a double sided disc was built with all the tracks of its first side before those of the second one, instead of alternating them: once saved, it was not read back as it was written
 - `cpclib-disc` (`hfe` feature) anything written to the second side of a double sided DSK whose sectors have the head 0 in their ID went to the first side: such a DSK is no more handled with hxcfe
