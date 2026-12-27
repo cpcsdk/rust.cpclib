@@ -504,13 +504,16 @@ pub fn parse_res_set_bit(
         )
         .parse_next(input)?;
 
-        // Res can copy the result in a reg
-        // not bit http://www.z80.info/z80undoc.htm
-        let hidden_arg = if res_or_set == Mnemonic::Bit {
-            None
+        // RES and SET on (IX+d) / (IY+d) can also copy the result in a register.
+        // BIT copies nothing (http://www.z80.info/z80undoc.htm), but its opcode
+        // has the same eight encodings (DD CB d 40..7F): the register selects
+        // which one is assembled, so that a disassembled program assembles
+        // back into the same bytes. Without it, the documented one is made.
+        let hidden_arg = if operand.is_indexregister_with_index() {
+            opt(preceded(parse_comma, parse_register8)).parse_next(input)?
         }
         else {
-            opt(preceded(parse_comma, parse_register8)).parse_next(input)?
+            None
         };
 
         Ok(LocatedTokenInner::OpCode(
