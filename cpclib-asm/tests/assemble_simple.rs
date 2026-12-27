@@ -54,3 +54,31 @@ fn assemble_relative_jump_too_far_is_an_error() {
     let far = format!(" org &4000\n jr after\n defs 200\nafter\n ret\n");
     assert!(cpclib_asm::assemble(&far).is_err());
 }
+
+/// A relative jump to a label known before it costs no pass: one is added
+/// only when the jump cannot be computed at the first pass.
+#[test]
+fn assemble_relative_jump_backwards_in_one_pass() {
+    fn passes(code: &str) -> usize {
+        let options = cpclib_asm::EnvOptions::default();
+        let builder = options.parse_options().clone().context_builder();
+        let tokens = cpclib_asm::parser::parse_z80_with_context_builder(code, builder).expect(code);
+        let (_, env) =
+            cpclib_asm::assembler::visit_tokens_all_passes_with_options(&tokens, options)
+                .unwrap_or_else(|_| panic!("{code}"));
+        env.pass().nb_passes().unwrap()
+    }
+    let plain = passes(" org &4000\n nop\n ret\n");
+    assert_eq!(plain, 1);
+    assert_eq!(passes(" org &4000\nbefore\n nop\n jr before\n"), plain);
+    assert_eq!(
+        passes(" org &4000\nbefore\n nop\n jr nz,before\n djnz before\n"),
+        plain
+    );
+    assert_eq!(passes(" org &4000\n jr &4010\n djnz $\n jr $+2\n"), plain);
+    // a label after the jump needs one more
+    assert_eq!(
+        passes(" org &4000\n jr after\n nop\nafter\n ret\n"),
+        plain + 1
+    );
+}
