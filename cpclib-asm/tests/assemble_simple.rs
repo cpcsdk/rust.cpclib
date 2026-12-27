@@ -82,3 +82,33 @@ fn assemble_relative_jump_backwards_in_one_pass() {
         plain + 1
     );
 }
+
+/// Every `DD CB d xx` and `FD CB d xx` disassembles into a source that
+/// assembles back into the same four bytes: the eight encodings of
+/// `BIT n,(IX+d)` are told apart.
+#[test]
+fn disassemble_indexed_bit_operations_assemble_back() {
+    fn source_of(bytes: &[u8]) -> String {
+        use cpclib_asm::preamble::ListingExt;
+        let listing = cpclib_asm::disass::disassemble(bytes);
+        listing
+            .listing()
+            .iter()
+            .map(|token| format!(" {token}\n"))
+            .collect()
+    }
+    for prefix in [0xDDu8, 0xFD] {
+        for opcode in 0..=255u8 {
+            let bytes = [prefix, 0xCB, 0x05, opcode];
+            let source = source_of(&bytes);
+            let back = cpclib_asm::assemble(&format!(" org 0\n{source}"))
+                .unwrap_or_else(|e| panic!("{bytes:02X?} {source:?}: {e}"));
+            assert_eq!(back, bytes, "{source:?}");
+        }
+    }
+    let source = source_of(&[0xDD, 0xCB, 0x05, 0x40]);
+    assert!(
+        source.to_uppercase().contains("BIT") && source.to_uppercase().trim_end().ends_with('B'),
+        "{source:?}"
+    );
+}
