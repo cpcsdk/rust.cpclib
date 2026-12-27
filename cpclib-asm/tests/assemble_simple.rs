@@ -33,3 +33,21 @@ fn assemble_bit_indexed_every_encoding() {
     assert!(cpclib_asm::assemble(" org 0\n bit 0,(hl),b\n").is_err());
     assert!(cpclib_asm::assemble(" org 0\n bit 0,c,b\n").is_err());
 }
+
+/// A relative jump too far is an error, also when everything is known at
+/// the first pass (it was assembled with a displacement of 0).
+#[test]
+fn assemble_relative_jump_too_far_is_an_error() {
+    for code in ["jr &14", "djnz &14", "jr nz,&4100", "jr &3F00", "jr $+200"] {
+        let result = cpclib_asm::assemble(&format!(" org &4000\n {code}\n"));
+        assert!(result.is_err(), "{code}: {result:?}");
+    }
+    let assemble = |code: &str| cpclib_asm::assemble(code).expect(code);
+    assert_eq!(assemble(" org &4000\n jr &4081\n"), vec![0x18, 0x7F]);
+    assert_eq!(assemble(" org &4000\n jr &3F82\n"), vec![0x18, 0x80]);
+    assert_eq!(assemble(" org &4000\n djnz $\n"), vec![0x10, 0xFE]);
+    // a forward label, known at the second pass only
+    assert_eq!(assemble(" org &4000\n jr z,after\n nop\nafter\n ret\n"), vec![0x28, 0x01, 0x00, 0xC9]);
+    let far = format!(" org &4000\n jr after\n defs 200\nafter\n ret\n");
+    assert!(cpclib_asm::assemble(&far).is_err());
+}
