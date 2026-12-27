@@ -47,7 +47,10 @@ fn assemble_relative_jump_too_far_is_an_error() {
     assert_eq!(assemble(" org &4000\n jr &3F82\n"), vec![0x18, 0x80]);
     assert_eq!(assemble(" org &4000\n djnz $\n"), vec![0x10, 0xFE]);
     // a forward label, known at the second pass only
-    assert_eq!(assemble(" org &4000\n jr z,after\n nop\nafter\n ret\n"), vec![0x28, 0x01, 0x00, 0xC9]);
+    assert_eq!(
+        assemble(" org &4000\n jr z,after\n nop\nafter\n ret\n"),
+        vec![0x28, 0x01, 0x00, 0xC9]
+    );
     let far = format!(" org &4000\n jr after\n defs 200\nafter\n ret\n");
     assert!(cpclib_asm::assemble(&far).is_err());
 }
