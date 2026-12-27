@@ -496,7 +496,9 @@ where T: ListingElement {
     // The undocumented third operand (`SLA (IX+d), B`) additionally receives
     // the result. The table has no row for these forms, but when our parser
     // produces one the extra destination must not be lost.
-    if let Some(extra) = op.arg3() {
+    // `BIT n,(IX+d), B` copies nothing: its register only tells which of the
+    // eight encodings of the opcode is meant.
+    if let Some(extra) = op.arg3().filter(|_| mnemonic != Mnemonic::Bit) {
         let extra = Reg::from(extra);
         if !effects.writes.contains(&extra) {
             effects.writes.push(extra);
@@ -545,6 +547,35 @@ mod tests {
 
     fn r8(r: Register8) -> Option<DataAccess> {
         Some(DataAccess::Register8(r))
+    }
+
+    /// The third operand of `SLA (IX+d), B` receives the result; the one of
+    /// `BIT n,(IX+d), B` only tells which encoding of the opcode is meant.
+    #[test]
+    fn the_third_operand_of_bit_is_not_written() {
+        use cpclib_tokens::{BinaryOperation, IndexRegister16};
+        let indexed = || {
+            Some(DataAccess::IndexRegister16WithIndex(
+                IndexRegister16::Ix,
+                BinaryOperation::Add,
+                5.into()
+            ))
+        };
+        let sla = Token::OpCode(Mnemonic::Sla, indexed(), None, Some(Register8::B));
+        assert!(effects(&sla).writes.contains(&Reg::B));
+        let bit = |register| {
+            Token::OpCode(
+                Mnemonic::Bit,
+                Some(DataAccess::Expression(3.into())),
+                indexed(),
+                register
+            )
+        };
+        let plain = effects(&bit(None));
+        let told = effects(&bit(Some(Register8::B)));
+        assert!(!told.writes.contains(&Reg::B), "{:?}", told.writes);
+        assert_eq!(told.writes, plain.writes);
+        assert_eq!(told.reads, plain.reads);
     }
 
     #[test]
