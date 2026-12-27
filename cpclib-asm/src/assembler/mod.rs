@@ -2707,6 +2707,11 @@ impl Env {
             Ok(value) => Ok(value),
             Err(error) => {
                 if self.pass.is_first_pass() {
+                    // The address may be one a later pass corrects (a forward
+                    // label): that pass has to be run, or a jump really too
+                    // far would be assembled with a displacement of 0 and no
+                    // error when everything else is known at the first pass.
+                    *self.can_skip_next_passes.write().unwrap() = false;
                     Ok(0)
                 }
                 else {

@@ -33,3 +33,52 @@ fn assemble_bit_indexed_every_encoding() {
     assert!(cpclib_asm::assemble(" org 0\n bit 0,(hl),b\n").is_err());
     assert!(cpclib_asm::assemble(" org 0\n bit 0,c,b\n").is_err());
 }
+
+/// A relative jump too far is an error, also when everything is known at
+/// the first pass (it was assembled with a displacement of 0).
+#[test]
+fn assemble_relative_jump_too_far_is_an_error() {
+    for code in ["jr &14", "djnz &14", "jr nz,&4100", "jr &3F00", "jr $+200"] {
+        let result = cpclib_asm::assemble(&format!(" org &4000\n {code}\n"));
+        assert!(result.is_err(), "{code}: {result:?}");
+    }
+    let assemble = |code: &str| cpclib_asm::assemble(code).expect(code);
+    assert_eq!(assemble(" org &4000\n jr &4081\n"), vec![0x18, 0x7F]);
+    assert_eq!(assemble(" org &4000\n jr &3F82\n"), vec![0x18, 0x80]);
+    assert_eq!(assemble(" org &4000\n djnz $\n"), vec![0x10, 0xFE]);
+    // a forward label, known at the second pass only
+    assert_eq!(
+        assemble(" org &4000\n jr z,after\n nop\nafter\n ret\n"),
+        vec![0x28, 0x01, 0x00, 0xC9]
+    );
+    let far = format!(" org &4000\n jr after\n defs 200\nafter\n ret\n");
+    assert!(cpclib_asm::assemble(&far).is_err());
+}
+
+/// A relative jump to a label known before it costs no pass: one is added
+/// only when the jump cannot be computed at the first pass.
+#[test]
+fn assemble_relative_jump_backwards_in_one_pass() {
+    fn passes(code: &str) -> usize {
+        let options = cpclib_asm::EnvOptions::default();
+        let builder = options.parse_options().clone().context_builder();
+        let tokens = cpclib_asm::parser::parse_z80_with_context_builder(code, builder).expect(code);
+        let (_, env) =
+            cpclib_asm::assembler::visit_tokens_all_passes_with_options(&tokens, options)
+                .unwrap_or_else(|_| panic!("{code}"));
+        env.pass().nb_passes().unwrap()
+    }
+    let plain = passes(" org &4000\n nop\n ret\n");
+    assert_eq!(plain, 1);
+    assert_eq!(passes(" org &4000\nbefore\n nop\n jr before\n"), plain);
+    assert_eq!(
+        passes(" org &4000\nbefore\n nop\n jr nz,before\n djnz before\n"),
+        plain
+    );
+    assert_eq!(passes(" org &4000\n jr &4010\n djnz $\n jr $+2\n"), plain);
+    // a label after the jump needs one more
+    assert_eq!(
+        passes(" org &4000\n jr after\n nop\nafter\n ret\n"),
+        plain + 1
+    );
+}
