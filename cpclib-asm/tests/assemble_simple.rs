@@ -135,6 +135,62 @@ fn assemble_jr_refuses_the_conditions_it_does_not_have() {
     }
 }
 
+/// The mistake is told when the source is read, on the flag, before anything
+/// is assembled. JP, CALL and JQ take the eight conditions.
+#[test]
+fn parse_jr_refuses_the_conditions_it_does_not_have() {
+    for flag in ["po", "pe", "p", "m", "PO", "Pe"] {
+        let code = format!(" org &4000\n jr {flag}, &4010\n");
+        let error = match cpclib_asm::parser::parse_z80_str(code.as_str()) {
+            Ok(_) => panic!("{code} is read without an error"),
+            Err(error) => error.to_string()
+        };
+        assert!(error.contains("JR: wrong flag"), "{code}: {error}");
+        assert!(error.contains("NZ, Z, NC or C"), "{code}: {error}");
+    }
+    for flag in ["nz", "z", "nc", "c"] {
+        let code = format!(" org &4000\n jr {flag}, &4010\n");
+        assert!(
+            cpclib_asm::parser::parse_z80_str(code.as_str()).is_ok(),
+            "{code}"
+        );
+    }
+    for mnemonic in ["jp", "call", "jq"] {
+        for flag in ["nz", "z", "nc", "c", "po", "pe", "p", "m"] {
+            let code = format!(" org &4000\n {mnemonic} {flag}, &4010\n");
+            assert!(
+                cpclib_asm::parser::parse_z80_str(code.as_str()).is_ok(),
+                "{code}"
+            );
+        }
+    }
+}
+
+/// A JR built as a token (not read from a source) is not seen by the parser:
+/// the assembler refuses it too.
+#[test]
+fn assemble_a_jr_token_refuses_the_conditions_it_does_not_have() {
+    use cpclib_asm::implementation::tokens::TokenExt;
+    use cpclib_asm::{DataAccess, Expr, FlagTest, Mnemonic, Token};
+
+    let jr = |flag| {
+        Token::OpCode(
+            Mnemonic::Jr,
+            Some(DataAccess::FlagTest(flag)),
+            Some(DataAccess::Expression(Expr::Value(0x10))),
+            None
+        )
+    };
+    for flag in [FlagTest::PO, FlagTest::PE, FlagTest::P, FlagTest::M] {
+        let result = jr(flag).to_bytes();
+        let error = result.as_ref().expect_err("refused").to_string();
+        assert!(error.contains("JR cannot take"), "{flag}: {error}");
+        assert!(jr(flag).number_of_bytes().is_err(), "{flag}");
+    }
+    assert_eq!(jr(FlagTest::NZ).to_bytes().unwrap(), vec![0x20, 0x0E]);
+    assert_eq!(jr(FlagTest::C).to_bytes().unwrap(), vec![0x38, 0x0E]);
+}
+
 /// JQ is JR when its target is near and JP otherwise. With a condition JR
 /// does not have, it can only be JP, however near the target.
 #[test]
