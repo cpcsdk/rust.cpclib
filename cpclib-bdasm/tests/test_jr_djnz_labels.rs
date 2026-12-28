@@ -67,3 +67,65 @@ fn jr_and_djnz_label_injection_is_unchanged_by_the_extraction() {
         "{disasm}"
     );
 }
+
+/// What is disassembled assembles back into the same bytes, relative jumps
+/// included: backwards and forwards, far from address 0.
+///
+/// To put a label on each target the listing is assembled, and the
+/// disassembler gives a relative jump the offset from its own address where
+/// the assembler reads an address: taken as it was, `JR -6` at &8006 was a
+/// jump to address -6, which the assembler refuses since it checks the
+/// distance (it used to assemble a displacement of 0, unnoticed).
+#[test]
+fn relative_jumps_far_from_address_0_assemble_back() {
+    let temp_dir = TempDir::new().unwrap();
+    let input_path = temp_dir.path().join("jumps.bin");
+    let output_path = temp_dir.path().join("jumps.asm");
+
+    #[rustfmt::skip]
+    let program = vec![
+        0x06, 0x10,       // 8000 LD B, &10
+        0x3C,             // 8002 INC A
+        0x10, 0xFD,       // 8003 DJNZ &8002
+        0x28, 0x04,       // 8005 JR Z, &800B
+        0x38, 0xF7,       // 8007 JR C, &8000
+        0x18, 0xFE,       // 8009 JR &8009
+        0x30, 0xF3,       // 800B JR NC, &8000
+        0x20, 0x00,       // 800D JR NZ, &800F
+        0xC9              // 800F RET
+    ];
+    fs::write(&input_path, &program).unwrap();
+
+    let cli = BdAsmCli {
+        input: Utf8PathBuf::from_path_buf(input_path).unwrap(),
+        origin: Some(0x8000),
+        data_bloc: Vec::new(),
+        label: Vec::new(),
+        skip: None,
+        length: None,
+        compress: false,
+        output: Some(Utf8PathBuf::from_path_buf(output_path.clone()).unwrap()),
+        save_control: None,
+        control: None,
+        detect_cpc_strings: false,
+        verbose: false
+    };
+
+    process(&cli, &()).unwrap();
+
+    let disasm = fs::read_to_string(&output_path).unwrap();
+    for jump in [
+        "DJNZ label_8002",
+        "JR Z, label_800b",
+        "JR C, label_8000",
+        "JR NC, label_8000",
+        "JR NZ, label_800f"
+    ] {
+        assert!(
+            disasm.lines().any(|line| line.trim() == jump),
+            "{jump}\n{disasm}"
+        );
+    }
+    let assembled = cpclib_asm::assemble(&disasm).unwrap_or_else(|e| panic!("{e}\n{disasm}"));
+    assert_eq!(assembled, program, "{disasm}");
+}

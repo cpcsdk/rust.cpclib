@@ -138,13 +138,51 @@ pub fn collect_addresses_from_expressions(
     Ok(labels)
 }
 
+/// A copy of `listing` the assembler accepts.
+///
+/// The disassembler gives a relative jump the offset from its own address,
+/// where the assembler reads an address to jump to: taken as it is, `JR -8`
+/// is a jump to address -8, too far from anywhere. Each offset is replaced by
+/// the address it stands for.
+fn with_absolute_jump_targets(listing: &Listing) -> Result<Listing> {
+    let mut listing = listing.clone();
+    let mut current_address: Option<u16> = None;
+    for current_instruction in listing.iter_mut() {
+        if let Token::Org { val1: address, .. } = current_instruction {
+            let address = address
+                .eval()
+                .map_err(|e| BdAsmError::ExprEvaluation(e.to_string()))?
+                .int_value()
+                .map_err(|e| BdAsmError::ExprEvaluation(e.to_string()))?;
+            current_address = Some(address as u16);
+            continue;
+        }
+        let nb_bytes = current_instruction
+            .number_of_bytes()
+            .map_err(|e| BdAsmError::ExprEvaluation(e.to_string()))?;
+        if let Token::OpCode(Mnemonic::Djnz, Some(DataAccess::Expression(e)), ..)
+        | Token::OpCode(Mnemonic::Jr, _, Some(DataAccess::Expression(e)), _) =
+            current_instruction
+            && let (Expr::Value(offset), Some(address)) = (&*e, current_address)
+        {
+            // (not wrapped around the memory: the assembler measures the distance)
+            *e = Expr::Value(i32::from(address) + *offset);
+        }
+        current_address = current_address.map(|address| address.wrapping_add(nb_bytes as u16));
+    }
+    Ok(listing)
+}
+
 /// Injects label names into expressions where possible.
 pub fn inject_labels_into_expressions<O: EventObserver>(
     listing: &mut Listing,
     o: &O
 ) -> Result<()> {
-    let (_bytes, table) = cpclib_asm::assemble_tokens_with_options(listing, Default::default())
-        .map_err(|e| BdAsmError::AssemblyFailed(e.to_string()))?;
+    let (_bytes, table) = cpclib_asm::assemble_tokens_with_options(
+        &with_absolute_jump_targets(listing)?,
+        Default::default()
+    )
+    .map_err(|e| BdAsmError::AssemblyFailed(e.to_string()))?;
 
     let address_to_label = {
         let mut address_to_label = HashMap::<u16, &str>::default();

@@ -45,14 +45,22 @@ pub trait TokenExt: ListingElement + Debug + Visited {
     }
 
     /// Returns the number of bytes of the instructions by assembling it
+    ///
+    /// A relative jump is the exception: assembled alone it is at address 0,
+    /// which its target may be too far from. It then has no bytes, but its
+    /// length does not depend on where it goes.
     fn number_of_bytes(&self) -> Result<usize, String> {
-        let bytes = self.to_bytes();
-        if bytes.is_ok() {
-            Ok(bytes.ok().unwrap().len())
+        match self.to_bytes() {
+            Ok(bytes) => Ok(bytes.len()),
+            Err(error) if self.is_relative_jump_too_far(&error) => Ok(2),
+            Err(_) => Err(format!("Unable to get the bytes of this token: {self:?}"))
         }
-        else {
-            Err(format!("Unable to get the bytes of this token: {self:?}"))
-        }
+    }
+
+    /// Whether `error` says that this instruction, a `JR` or a `DJNZ`, could
+    /// not be assembled for the only reason that it jumps too far.
+    fn is_relative_jump_too_far(&self, error: &AssemblerError) -> bool {
+        self.is_opcode() && matches!(error, AssemblerError::RelativeAddressUncomputable { .. })
     }
 
     /// returns the number of bytes without assembling it
@@ -60,13 +68,13 @@ pub trait TokenExt: ListingElement + Debug + Visited {
 
     /// Return the number of bytes of the token given the provided context
     fn number_of_bytes_with_context(&self, table: &mut SymbolsTable) -> Result<usize, String> {
-        let bytes = self.to_bytes_with_context(table);
-        if bytes.is_ok() {
-            Ok(bytes.ok().unwrap().len())
-        }
-        else {
-            eprintln!("{bytes:?}");
-            Err(format!("Unable to get the bytes of this token: {self:?}"))
+        match self.to_bytes_with_context(table) {
+            Ok(bytes) => Ok(bytes.len()),
+            Err(error) if self.is_relative_jump_too_far(&error) => Ok(2),
+            bytes => {
+                eprintln!("{bytes:?}");
+                Err(format!("Unable to get the bytes of this token: {self:?}"))
+            }
         }
     }
 
@@ -292,6 +300,40 @@ impl TokenExt for Token {
 #[allow(warnings)]
 mod tests {
     use crate::preamble::*;
+
+    /// A relative jump is two bytes wherever it goes. Assembled alone it is at address 0, which
+    /// its target may be too far from: that is an error for its bytes, not for its length (a
+    /// disassembler rewrites the operand as the address jumped to, then asks for the length).
+    #[test]
+    fn a_relative_jump_has_a_length_wherever_it_goes() {
+        let jump = |mnemonic, flag: Option<FlagTest>, target: i32| {
+            let target = Some(DataAccess::Expression(Expr::Value(target)));
+            match mnemonic {
+                Mnemonic::Djnz => Token::OpCode(mnemonic, target, None, None),
+                _ => Token::OpCode(mnemonic, flag.map(DataAccess::FlagTest), target, None)
+            }
+        };
+        for target in [0, 2, 0x81, 0x82, 0x8007, 0xFFFF, -126, -127, -128] {
+            for token in [
+                jump(Mnemonic::Jr, None, target),
+                jump(Mnemonic::Jr, Some(FlagTest::NZ), target),
+                jump(Mnemonic::Djnz, None, target)
+            ] {
+                assert_eq!(
+                    token.number_of_bytes(),
+                    Ok(2),
+                    "{token} ({:?})",
+                    token.to_bytes()
+                );
+            }
+        }
+        // too far from address 0: no bytes for it alone
+        assert!(jump(Mnemonic::Jr, None, 0x8007).to_bytes().is_err());
+        assert_eq!(
+            jump(Mnemonic::Jr, None, 0x10).to_bytes().unwrap(),
+            vec![0x18, 0x0E]
+        );
+    }
 
     #[test]
     fn test_timing2() {
