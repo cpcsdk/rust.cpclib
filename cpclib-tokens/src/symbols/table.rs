@@ -1474,42 +1474,56 @@ impl SymbolsTable {
                 Box::new(iter)
             };
 
-        #[cfg(all(not(target_arch = "wasm32"), feature = "rayon"))]
-        let iter = {
-            use cpclib_common::itertools::Itertools;
-            let data = iter.collect_vec();
-            data.into_par_iter()
+        let wanted = |(_k, v): &(&Symbol, &ValueAndSource)| {
+            matches!(
+                (v.value(), r#for),
+                (Value::Expr(_), SymbolFor::Number)
+                    | (Value::Expr(_), SymbolFor::Address)
+                    | (Value::Address(_), SymbolFor::Address)
+                    | (Value::Address(_), SymbolFor::Number)
+                    | (Value::Macro(_), SymbolFor::Macro)
+                    | (Value::Struct(_), SymbolFor::Struct)
+                    | (Value::Counter(_), SymbolFor::Counter)
+                    | (_, SymbolFor::Any)
+            )
+        };
+        let symbol = &symbol;
+        let distance = |symbol2: &'_ Symbol| {
+            let symbol_upper = symbol.value().to_ascii_uppercase();
+            let symbol2_upper = symbol2.value().to_ascii_uppercase();
+            let levenshtein_distance = strsim::levenshtein(symbol2.value(), symbol.value())
+                .min(strsim::levenshtein(&symbol2_upper, &symbol_upper));
+            let included = if symbol2_upper.contains(&symbol_upper) {
+                0
+            }
+            else {
+                1
+            };
+
+            (included, levenshtein_distance)
         };
 
-        Ok(iter
-            .filter(|(_k, v): &(&Symbol, &ValueAndSource)| {
-                matches!(
-                    (v.value(), r#for),
-                    (Value::Expr(_), SymbolFor::Number)
-                        | (Value::Expr(_), SymbolFor::Address)
-                        | (Value::Address(_), SymbolFor::Address)
-                        | (Value::Address(_), SymbolFor::Number)
-                        | (Value::Macro(_), SymbolFor::Macro)
-                        | (Value::Struct(_), SymbolFor::Struct)
-                        | (Value::Counter(_), SymbolFor::Counter)
-                        | (_, SymbolFor::Any)
-                )
-            })
-            .map(|(k, _v)| k)
-            .map(move |symbol2: &Symbol| {
-                let symbol_upper = symbol.value().to_ascii_uppercase();
-                let symbol2_upper = symbol2.value().to_ascii_uppercase();
-                let levenshtein_distance = strsim::levenshtein(symbol2.value(), symbol.value())
-                    .min(strsim::levenshtein(&symbol2_upper, &symbol_upper));
-                let included = if symbol2_upper.contains(&symbol_upper) {
-                    0
-                }
-                else {
-                    1
-                };
+        // The search is split among the workers of the pool only when it is
+        // asked from outside of it. A worker that asks for it may hold a lock
+        // (the tokens of a listing are prepared in parallel, each under the
+        // lock of the assembler's state): were the search split, a worker in
+        // the middle of it could take another job that waits for that lock,
+        // never come back to the search, and the lock would never be freed.
+        #[cfg(all(not(target_arch = "wasm32"), feature = "rayon"))]
+        if cpclib_common::rayon::current_thread_index().is_none() {
+            use cpclib_common::itertools::Itertools;
+            let data = iter.collect_vec();
+            return Ok(data
+                .into_par_iter()
+                .filter(wanted)
+                .map(|(symbol2, _v)| (distance(symbol2), symbol2.value()))
+                .min()
+                .map(|(_distance, symbol2)| symbol2));
+        }
 
-                ((included, levenshtein_distance), symbol2.value())
-            })
+        Ok(iter
+            .filter(wanted)
+            .map(|(symbol2, _v)| (distance(symbol2), symbol2.value()))
             .min()
             .map(|(_distance, symbol2)| symbol2))
     }
@@ -1535,6 +1549,75 @@ impl SymbolsTable {
 impl AsRef<SymbolsTable> for SymbolsTable {
     fn as_ref(&self) -> &SymbolsTable {
         self
+    }
+}
+
+#[cfg(test)]
+mod closest_symbol_tests {
+    use super::SymbolsTable;
+    use crate::ExprResult;
+    use crate::symbols::SymbolFor;
+
+    fn table() -> SymbolsTable {
+        let mut table = SymbolsTable::default();
+        for (value, name) in ["screen", "counter", "count_max", "scroller", "mix"]
+            .into_iter()
+            .enumerate()
+        {
+            table
+                .set_symbol_to_value(name, ExprResult::from(value as i32))
+                .unwrap();
+        }
+        table
+    }
+
+    #[test]
+    fn the_closest_symbol_is_found() {
+        let table = table();
+        let closest = |name: &str| table.closest_symbol(name, SymbolFor::Any).unwrap();
+        assert_eq!(closest("countr"), Some("counter"));
+        assert_eq!(closest("scrolle"), Some("scroller"));
+        assert_eq!(closest("count"), Some("counter"));
+        // a name that holds what is asked comes before a nearer spelling ("mix")
+        assert_eq!(closest("max"), Some("count_max"));
+        assert_eq!(
+            SymbolsTable::default()
+                .closest_symbol("x", SymbolFor::Macro)
+                .unwrap(),
+            None
+        );
+    }
+
+    /// Asked from a worker of the pool, the search is not split among the
+    /// workers (the worker may hold a lock that the others wait for: see
+    /// `closest_symbol`). It gives the same answers as asked from outside.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "rayon"))]
+    #[test]
+    fn the_closest_symbol_is_the_same_asked_from_a_worker() {
+        let table = table();
+        let asked = ["countr", "scrolle", "count", "nothing_like_it", "SCREEN"];
+        let answers = || {
+            asked
+                .iter()
+                .map(|name| {
+                    table
+                        .closest_symbol(*name, SymbolFor::Any)
+                        .unwrap()
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        };
+        let from_outside = answers();
+        let pool = cpclib_common::rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let from_a_worker = pool.install(|| {
+            assert!(cpclib_common::rayon::current_thread_index().is_some());
+            answers()
+        });
+        assert_eq!(from_a_worker, from_outside);
+        assert_eq!(from_outside[0].as_deref(), Some("counter"));
     }
 }
 
