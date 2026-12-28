@@ -808,8 +808,15 @@ where
         .map(|e| e.label())
         .and_then(|name| resolver.value_of_label(name))?;
 
+    // (`jq cc, label`: JR has no PO, PE, P or M, basm then assembles a JP)
+    let relative_allowed = token
+        .mnemonic_arg2()
+        .and(token.mnemonic_arg1())
+        .and_then(|flag| flag.get_flag_test())
+        .is_none_or(|flag| flag.is_for_relative_jump());
+
     let delta = target - i64::from(here) - 2;
-    Some(if (-128..=127).contains(&delta) {
+    Some(if relative_allowed && (-128..=127).contains(&delta) {
         Mnemonic::Jr
     }
     else {
@@ -1652,4 +1659,62 @@ pub fn unsupported_constraints(rule: &Rule) -> Vec<&Constraint> {
         .iter()
         .filter(|c| !constraints::SUPPORTED.contains(&c.name.as_str()))
         .collect()
+}
+
+#[cfg(test)]
+mod jq_test {
+    use cpclib_tokens::{DataAccess, Expr, FlagTest, Mnemonic, Token};
+
+    use super::{AddressResolver, resolve_jq};
+
+    /// The instruction at an address, its label worth another.
+    struct At(u16, i64);
+
+    impl AddressResolver<Token> for At {
+        fn address_of(&self, _token: &Token) -> Option<u16> {
+            Some(self.0)
+        }
+
+        fn value_of_label(&self, _name: &str) -> Option<i64> {
+            Some(self.1)
+        }
+    }
+
+    /// `JQ` is replayed as basm assembles it: `JR` for a near target, `JP`
+    /// for a far one, and `JP` however near on a condition `JR` does not
+    /// have (PO, PE, P, M).
+    #[test]
+    fn jq_is_replayed_as_basm_assembles_it() {
+        let jq = |flag: Option<FlagTest>| {
+            Token::OpCode(
+                Mnemonic::Jq,
+                flag.map(DataAccess::FlagTest),
+                Some(DataAccess::Expression(Expr::Label("there".into()))),
+                None
+            )
+        };
+        let (near, far) = (At(0x4000, 0x4010), At(0x4000, 0x8000));
+        for flag in [
+            None,
+            Some(FlagTest::NZ),
+            Some(FlagTest::Z),
+            Some(FlagTest::NC),
+            Some(FlagTest::C)
+        ] {
+            assert_eq!(resolve_jq(&jq(flag), &near), Some(Mnemonic::Jr), "{flag:?}");
+            assert_eq!(resolve_jq(&jq(flag), &far), Some(Mnemonic::Jp), "{flag:?}");
+        }
+        for flag in [FlagTest::PO, FlagTest::PE, FlagTest::P, FlagTest::M] {
+            assert_eq!(
+                resolve_jq(&jq(Some(flag)), &near),
+                Some(Mnemonic::Jp),
+                "{flag:?}"
+            );
+            assert_eq!(
+                resolve_jq(&jq(Some(flag)), &far),
+                Some(Mnemonic::Jp),
+                "{flag:?}"
+            );
+        }
+    }
 }

@@ -112,3 +112,77 @@ fn disassemble_indexed_bit_operations_assemble_back() {
         "{source:?}"
     );
 }
+
+/// JR has four conditions: NZ, Z, NC, C. The four others (PO, PE, P, M) are
+/// those of JP and CALL only. `jr po` was assembled as `jr nz` (and pe as z,
+/// p as nc, m as c): the bit that tells them apart falls on a bit that the
+/// opcode of JR already has.
+#[test]
+fn assemble_jr_refuses_the_conditions_it_does_not_have() {
+    for flag in ["po", "pe", "p", "m"] {
+        for code in [format!("jr {flag}, $"), format!("jr {flag}, &4010")] {
+            let result = cpclib_asm::assemble(&format!(" org &4000\n {code}\n"));
+            assert!(result.is_err(), "{code}: {result:?}");
+        }
+    }
+    let assemble = |code: &str| cpclib_asm::assemble(code).expect(code);
+    for (flag, opcode) in [("nz", 0x20), ("z", 0x28), ("nc", 0x30), ("c", 0x38)] {
+        assert_eq!(
+            assemble(&format!(" org &4000\n jr {flag}, &4010\n")),
+            vec![opcode, 0x0E],
+            "{flag}"
+        );
+    }
+}
+
+/// JQ is JR when its target is near and JP otherwise. With a condition JR
+/// does not have, it can only be JP, however near the target.
+#[test]
+fn assemble_jq_is_a_jp_for_the_conditions_jr_does_not_have() {
+    let assemble = |code: &str| cpclib_asm::assemble(code).expect(code);
+    for (flag, opcode) in [("po", 0xE2), ("pe", 0xEA), ("p", 0xF2), ("m", 0xFA)] {
+        assert_eq!(
+            assemble(&format!(" org &4000\n jq {flag}, &4010\n")),
+            vec![opcode, 0x10, 0x40],
+            "{flag}"
+        );
+        // backwards, forwards to a label, and too far for a JR anyway
+        assert_eq!(
+            assemble(&format!(" org &4000\nbefore\n nop\n jq {flag}, before\n")),
+            vec![0x00, opcode, 0x00, 0x40],
+            "{flag}"
+        );
+        assert_eq!(
+            assemble(&format!(
+                " org &4000\n jq {flag}, after\n nop\nafter\n ret\n"
+            )),
+            vec![opcode, 0x04, 0x40, 0x00, 0xC9],
+            "{flag}"
+        );
+        assert_eq!(
+            assemble(&format!(" org &4000\n jq {flag}, &8000\n")),
+            vec![opcode, 0x00, 0x80],
+            "{flag}"
+        );
+    }
+    // unchanged for the others: near is a JR, far a JP
+    for (flag, jr, jp) in [
+        ("nz", 0x20, 0xC2),
+        ("z", 0x28, 0xCA),
+        ("nc", 0x30, 0xD2),
+        ("c", 0x38, 0xDA)
+    ] {
+        assert_eq!(
+            assemble(&format!(" org &4000\n jq {flag}, &4010\n")),
+            vec![jr, 0x0E],
+            "{flag}"
+        );
+        assert_eq!(
+            assemble(&format!(" org &4000\n jq {flag}, &8000\n")),
+            vec![jp, 0x00, 0x80],
+            "{flag}"
+        );
+    }
+    assert_eq!(assemble(" org &4000\n jq &4010\n"), vec![0x18, 0x0E]);
+    assert_eq!(assemble(" org &4000\n jq &8000\n"), vec![0xC3, 0x00, 0x80]);
+}

@@ -200,7 +200,8 @@ Here is a subset of the possibilities.
 assemble it as a `JR` (2 bytes); if the target turns out to be too far away for a relative jump
 (more than 127 bytes forward or 128 bytes backward), it falls back to a `JP` (3 bytes) instead.
 There is no reachability analysis beyond that simple try/fallback - use `JR`/`JP` directly if you
-need a guaranteed encoding.
+need a guaranteed encoding. `JR` only has the flag tests `NZ`, `Z`, `NC` and `C`: with `PO`, `PE`,
+`P` or `M`, `JQ` is always a `JP`, and `JR` itself is an error.
 
 ```z80
     jq near_or_far_target
