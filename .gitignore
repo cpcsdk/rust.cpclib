@@ -39,3 +39,4 @@ windows_venv/
 # them is the real build output and stays tracked.
 cpclib-lsp-zed/grammars/jinja2/
 cpclib-lsp-zed/grammars/yaml/
+.kilo
