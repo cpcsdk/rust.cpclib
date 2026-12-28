@@ -9,7 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.12.1] - 2026-12-26
 
+### Added
+- `basm` every encoding of `BIT n,(IX+d)` and `BIT n,(IY+d)` can be written: the register that `RES` and `SET` take as a third operand is accepted for `BIT` too, where it only selects the encoding (`bit 0,(ix+5),b` gives `DD CB 05 40`). Without it the documented encoding is made, as before (#176)
+
 ### Fixed
+- `basm` a relative jump too far (`JR`, `DJNZ`) is an error even when every symbol is known at the first pass: it was assembled silently with a displacement of 0 (#177, #179)
+- `basm` `JR` refuses the conditions it does not have (`PO`, `PE`, `P`, `M`), when the source is read and when it is assembled: `jr po, label` was assembled as `JR NZ`. `JQ` is a `JP` for them (#181)
+- `basm` an `INCLUDE` whose file name holds a variable not known yet no longer blocks basm for ever, about one run in ten, when a listing is asked from a program built with the parallel features (#182)
+- `basm` the register given as a third operand to `RES` and `SET` is read only after `(IX+d)` or `(IY+d)`: `res 1,(hl),c` and `res 1,b,c` were accepted and the register ignored, they are syntax errors (#176)
+- `cpclib-tokens` (the opcode tables the disassemblers read) the eight encodings of `BIT n,(IX+d)` and `BIT n,(IY+d)` are told apart when disassembled, so that the listing assembles back into the same bytes (#178)
+- `cpclib-z80flow` the third operand of `BIT` is not taken as a register that is written (#178)
 - `cpclib-runner`, `cpclib-bndbuild` install TuxAPE again: its site only keeps the current version, which is now asked to the site
 - `cpclib-runner`, `cpclib-bndbuild` install 2cdt again: on Linux and macOS from its sources of 2020, on Windows from the archive of July 2010, the last one with a Windows program
 
