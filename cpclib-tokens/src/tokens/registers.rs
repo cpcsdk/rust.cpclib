@@ -260,6 +260,17 @@ pub enum FlagTest {
     M
 }
 
+impl FlagTest {
+    /// Whether a relative jump can be taken on this condition: `JR` has NZ,
+    /// Z, NC and C only; PO, PE, P and M are those of `JP`, `CALL` and `RET`.
+    pub fn is_for_relative_jump(self) -> bool {
+        matches!(
+            self,
+            FlagTest::NZ | FlagTest::Z | FlagTest::NC | FlagTest::C
+        )
+    }
+}
+
 impl fmt::Display for FlagTest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let code = match self {

@@ -8614,6 +8614,15 @@ impl Env {
 
         let flag_code = if let Some(arg1) = arg1 {
             match arg1.get_flag_test() {
+                // (its bit would fall on one the opcode of JR already has:
+                // PO would be assembled as NZ)
+                Some(test) if is_jr && !test.is_for_relative_jump() => {
+                    return Err(Box::new(AssemblerError::InvalidArgument {
+                        msg: format!(
+                            "JR cannot take {test} as flag. Expected values are C|NC|Z|NZ."
+                        )
+                    }));
+                },
                 Some(test) => Some(flag_test_to_code(test)),
                 _ => {
                     return Err(Box::new(AssemblerError::InvalidArgument {
@@ -8705,9 +8714,15 @@ impl Env {
     {
         let mut bytes = Bytes::new();
 
+        // JR has four of the eight conditions: on the others, JQ is a JP
+        // however near its target
+        let mut relative_allowed = true;
         let flag_code = if let Some(arg1) = arg1 {
             match arg1.get_flag_test() {
-                Some(test) => Some(flag_test_to_code(test)),
+                Some(test) => {
+                    relative_allowed = test.is_for_relative_jump();
+                    Some(flag_test_to_code(test))
+                },
                 _ => {
                     return Err(Box::new(AssemblerError::InvalidArgument {
                         msg: "JQ: wrong flag argument".to_owned()
@@ -8753,7 +8768,10 @@ impl Env {
             self.current_pass_discarded_errors.insert(repr);
         }
 
-        let relative = if e.is_relative() {
+        let relative = if !relative_allowed {
+            None
+        }
+        else if e.is_relative() {
             Some(address as u8)
         }
         else {

@@ -2,7 +2,7 @@
 
 use cpclib_common::winnow::ascii::{Caseless, alpha1};
 use cpclib_common::winnow::combinator::{
-    alt, cut_err, delimited, not, opt, preceded, separated, terminated
+    alt, cut_err, delimited, fail, not, opt, preceded, separated, terminated
 };
 use cpclib_common::winnow::error::{ErrMode, StrContext, StrContextValue};
 use cpclib_common::winnow::stream::{Stream, UpdateSlice};
@@ -1041,7 +1041,9 @@ pub fn parse_srl8_arg(input: &mut InnerZ80Span) -> ModalResult<LocatedTokenInner
     Ok(warning)
 }
 
-/// TODO reduce the flag space for jr"],
+/// `JR` has four of the eight flag tests (NZ, Z, NC, C): another one is
+/// refused here, where the source is read, on the flag itself. `JQ` takes the
+/// eight: with one `JR` does not have it is assembled as a `JP`.
 #[cfg_attr(not(target_arch = "wasm32"), inline)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn parse_call_jp_or_jr(
@@ -1052,13 +1054,25 @@ pub fn parse_call_jp_or_jr(
     move |input: &mut InnerZ80Span| -> ModalResult<LocatedTokenInner, Z80ParserError> {
         let _start = *input;
 
+        let before_flag = input.checkpoint();
         let flag_test = opt(parse_flag_test_located).parse_next(input)?;
 
-        if flag_test.is_some() {
+        if let Some((flag, _)) = &flag_test {
             let _ = cut_err(
                 parse_comma.context(StrContext::Expected(StrContextValue::CharLiteral(',')))
             )
             .parse_next(input)?;
+
+            // (told once the comma is read: `jr p` alone is not this mistake)
+            if matches!(call_jp_or_jr, Mnemonic::Jr) && !flag.is_for_relative_jump() {
+                input.reset(&before_flag);
+                return cut_err(fail.context(StrContext::Label("JR: wrong flag")).context(
+                    StrContext::Expected(StrContextValue::Description(
+                        "NZ, Z, NC or C (PO, PE, P and M are for JP, CALL and RET)"
+                    ))
+                ))
+                .parse_next(input);
+            }
         }
 
         let dst = cut_err(
