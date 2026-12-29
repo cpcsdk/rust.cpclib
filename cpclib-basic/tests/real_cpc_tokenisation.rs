@@ -21,8 +21,8 @@
 //! immediately - not just "does this parse", which every one of these
 //! bugs still did.
 
-use cpclib_disc::amsdos::AmsdosFileName;
-use cpclib_disc::disc::Disc;
+use cpclib_amsdos::AmsdosFileName;
+use cpclib_amsdos::AmsdosDisc as _;
 use cpclib_disc::edsk::Head;
 
 /// Splits a tokenised program's raw content bytes (i.e. without the

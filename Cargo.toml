@@ -30,7 +30,9 @@ members = [
   "cpclib-crunchers",
   "cpclib-csl",
   "cpclib-cslcli",
+  "cpclib-amsdos",
   "cpclib-disc",
+  "cpclib-parados",
   "cpclib-emucontrol",
   "cpclib-files",
   "cpclib-image",
@@ -83,7 +85,9 @@ default-members = [
   "cpclib-crunchers",
   "cpclib-csl",
   "cpclib-cslcli",
+  "cpclib-amsdos",
   "cpclib-disc",
+  "cpclib-parados",
   "cpclib-emucontrol",
   "cpclib-files",
   "cpclib-image",
@@ -151,7 +155,9 @@ cpclib-crunch = { version = "0.12.2", path = "cpclib-crunch", default-features =
 cpclib-crunchers = { version = "0.12.2", path = "cpclib-crunchers", default-features = false }
 cpclib-csl = { version = "0.12.2", path = "cpclib-csl", default-features = false }
 cpclib-cslcli = { version = "0.12.2", path = "cpclib-cslcli", default-features = false }
+cpclib-amsdos = { version = "0.12.2", path = "cpclib-amsdos", default-features = false }
 cpclib-disc = { version = "0.12.2", path = "cpclib-disc", default-features = false }
+cpclib-parados = { version = "0.12.2", path = "cpclib-parados" }
 cpclib-emucontrol = { version = "0.12.2", path = "cpclib-emucontrol", default-features = false }
 cpclib-files = { version = "0.12.2", path = "cpclib-files", default-features = false }
 cpclib-image = { version = "0.12.2", path = "cpclib-image", default-features = false }
@@ -399,7 +405,9 @@ cpclib-common = { path = "./cpclib-common/" }
 cpclib-cpr = { path = "./cpclib-cpr/" }
 cpclib-crunch = { path = "./cpclib-crunch/" }
 cpclib-crunchers = { path = "./cpclib-crunchers/" }
+cpclib-amsdos = { path = "./cpclib-amsdos/" }
 cpclib-disc = { path = "./cpclib-disc/" }
+cpclib-parados = { path = "./cpclib-parados/" }
 cpclib-files = { path = "./cpclib-files/" }
 cpclib-image = { path = "./cpclib-image/" }
 cpclib-imgconverter = { path = "./cpclib-imgconverter/" }

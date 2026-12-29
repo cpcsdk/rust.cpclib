@@ -20,6 +20,7 @@ serde_json.workspace = true
 cpclib-common =  {workspace = true, features=["cmdline"]}
 cpclib-xfer = {workspace=true, default-features=false, optional=true}
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 
 fs-err.workspace = true
 rust-ini.workspace = true
@@ -64,7 +65,7 @@ xferlib = ["cpclib-xfer"]
 indicatif = ["cpclib-asm/indicatif"]
 colored_errors = ["cpclib-asm/colored_errors"]
 rayon = ["cpclib-asm/rayon", "cpclib-common/rayon"]
-hfe = ["cpclib-disc/hfe", "cpclib-asm/hfe"]
+hfe = ["cpclib-disc/hfe", "cpclib-amsdos/hfe", "cpclib-asm/hfe"]
 rasm-autotests = []
 
 apultra = ["cpclib-asm/apultra"]

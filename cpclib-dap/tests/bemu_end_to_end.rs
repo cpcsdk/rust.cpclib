@@ -712,7 +712,7 @@ fn a_breakpoint_made_in_the_manager_stops_the_program() {
 
 /// A disc holding GAME.BIN, `ld a,#42` at #4000 then `jr $` at #4002.
 fn game_disc() -> PathBuf {
-    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
     let mut disc = cpclib_disc::builder::single_head_data_dsk();
     let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
     let file = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &[0x3e, 0x42, 0x18, 0xfe]).unwrap();

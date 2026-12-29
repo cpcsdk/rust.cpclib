@@ -6,7 +6,7 @@
 //! must be read back, side by side, once saved.
 
 use camino_tempfile::tempdir;
-use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerNonMut};
+use cpclib_amsdos::{AmsdosDisc, AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerNonMut};
 use cpclib_disc::builder::double_head_data42_dsk;
 use cpclib_disc::disc::Disc;
 use cpclib_disc::edsk::Head;

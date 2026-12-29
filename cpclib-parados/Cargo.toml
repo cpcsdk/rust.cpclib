@@ -1,0 +1,19 @@
+[package]
+
+name = "cpclib-parados"
+version.workspace = true
+description = "ParaDOS's disc formats on Amstrad CPC discs"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+cpclib-amsdos.workspace = true
+cpclib-disc.workspace = true

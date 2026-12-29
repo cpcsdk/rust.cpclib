@@ -15,7 +15,7 @@
 use std::sync::{Arc, Mutex};
 
 use cpclib_common::camino::Utf8Path;
-use cpclib_disc::amsdos::{
+use cpclib_amsdos::{
     AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosFileType, AmsdosManagerMut,
     AmsdosManagerNonMut
 };

@@ -26,6 +26,8 @@ cpclib-asm.workspace = true
 cpclib-z80emu.workspace = true
 cpclib-xfer = {workspace = true, optional= true}
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
+cpclib-parados.workspace = true
 cpclib-macros.workspace = true
 cpclib-common.workspace = true
 cpclib-image.workspace = true

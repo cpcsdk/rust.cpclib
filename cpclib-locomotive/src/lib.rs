@@ -18,7 +18,7 @@ pub use clap::{CommandFactory, Parser, Subcommand};
 use cpclib_basic::BasicProgram;
 use cpclib_common::camino::Utf8PathBuf;
 use cpclib_common::event::EventObserver;
-use cpclib_disc::amsdos::{AmsdosFileName, AmsdosHeader};
+use cpclib_amsdos::{AmsdosFileName, AmsdosHeader};
 use cpclib_files::FileAndSupport;
 use fs_err::File;
 

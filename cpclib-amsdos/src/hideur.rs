@@ -18,7 +18,7 @@ use cpclib_common::winnow::error::ContextError;
 use fs_err::File;
 
 #[cfg(feature = "cmdline")]
-use crate::amsdos::{AmsdosFile, AmsdosFileName, AmsdosFileType, AmsdosHeader};
+use crate::{AmsdosFile, AmsdosFileName, AmsdosFileType, AmsdosHeader};
 
 #[derive(Debug)]
 pub enum HideurError {

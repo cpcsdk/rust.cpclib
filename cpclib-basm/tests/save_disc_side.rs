@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use camino_tempfile::tempdir;
 use cpclib_basm::*;
-use cpclib_disc::amsdos::{AmsdosFileName, AmsdosManagerNonMut};
+use cpclib_amsdos::{AmsdosFileName, AmsdosManagerNonMut};
 use cpclib_disc::disc::Disc;
+use cpclib_amsdos::AmsdosDisc as _;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::open_disc;
 

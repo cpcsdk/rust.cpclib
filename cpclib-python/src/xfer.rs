@@ -11,7 +11,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use cpclib_common::camino::Utf8Path;
-use cpclib_disc::amsdos::AmsdosFileType;
+use cpclib_amsdos::AmsdosFileType;
 use cpclib_sna::Snapshot;
 use cpclib_xfer::{CpcXfer, XferError};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};

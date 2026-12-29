@@ -13,6 +13,7 @@ include = ["/src"]
 [dependencies]
 cpclib-basic.workspace = true
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-common = {workspace = true, features=["cmdline"]}
 cpclib-files.workspace = true
 fs-err.workspace = true

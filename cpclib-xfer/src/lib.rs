@@ -1,11 +1,10 @@
 use cpclib_common::camino::Utf8Path;
-use cpclib_disc as disc;
 use cpclib_sna as sna;
 use custom_error::custom_error;
 use fs_err as fs;
 use path_absolutize::*;
 
-use crate::disc::amsdos::AmsdosFileType;
+use cpclib_amsdos::AmsdosFileType;
 use crate::sna::{Snapshot, SnapshotVersion};
 
 custom_error! {#[allow(missing_docs)] pub XferError

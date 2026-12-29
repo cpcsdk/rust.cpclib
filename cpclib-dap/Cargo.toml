@@ -52,5 +52,6 @@ thiserror.workspace = true
 [dev-dependencies]
 camino-tempfile.workspace = true
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-bndbuild = { workspace = true, default-features = false, features = ["rayon"] }
 serial_test.workspace = true

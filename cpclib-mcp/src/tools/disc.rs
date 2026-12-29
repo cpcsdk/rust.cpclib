@@ -3,7 +3,7 @@
 //! and its Amsdos catalog manager.
 
 use base64::Engine;
-use cpclib_disc::amsdos::{
+use cpclib_amsdos::{
     AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut, AmsdosManagerNonMut
 };
 use cpclib_disc::disc::Disc;

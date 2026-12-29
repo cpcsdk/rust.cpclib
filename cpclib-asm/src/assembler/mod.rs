@@ -161,7 +161,7 @@ impl EnvOptions {
             pub fn case_sensitive(&self) -> bool;
             pub fn symbols(&self) -> &cpclib_tokens::symbols::SymbolsTable;
             pub fn symbols_mut(&mut self) -> &mut cpclib_tokens::symbols::SymbolsTable;
-            pub fn save_behavior(&self) -> cpclib_disc::amsdos::AmsdosAddBehavior;
+            pub fn save_behavior(&self) -> cpclib_amsdos::AmsdosAddBehavior;
             pub fn double_sided_disc(&self) -> bool;
             pub fn dry_run(&self) -> bool;
             pub fn set_dry_run(&mut self, dry_run: bool) -> &mut AssemblingOptions;

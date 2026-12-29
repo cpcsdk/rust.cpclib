@@ -114,25 +114,6 @@ fn well_formed_minimal_dsk_is_accepted() {
     assert!(ExtendedDsk::from_buffer(&buffer).is_ok());
 }
 
-/// A standard DSK ("MV - CPC") is read as the extended one it converts to: its track size for
-/// every track, its sectors 128 << N bytes.
-#[test]
-fn a_standard_dsk_is_read() {
-    use cpclib_disc::amsdos::AmsdosManagerNonMut;
-    use cpclib_disc::edsk::Head;
-
-    for path in ["../cpclib-basic/tests/TEST-CAT.DSK", "../cpclib-catalog/tests/discs/BLOCUS/SRC.DSK"] {
-        let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
-        assert!(bytes.starts_with(b"MV - CPC"), "{path}: a standard image");
-        let disc = ExtendedDsk::from_buffer(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let catalog = AmsdosManagerNonMut::new_from_disc(&disc, Head::A).catalog().unwrap().to_amsdos_catalog();
-        assert!(!catalog.is_empty(), "{path}: its files");
-        let first = catalog[0].file_name();
-        let file = AmsdosManagerNonMut::new_from_disc(&disc, Head::A).get_file(*first).unwrap();
-        assert!(file.is_some_and(|file| !file.header_and_content().is_empty()), "{path}: a file read");
-    }
-}
-
 /// A standard DSK's sectors, read through the conversion, are its bytes; the tracks missing
 /// from a short file are unformatted; garbage after the signature is refused, not a panic.
 #[test]

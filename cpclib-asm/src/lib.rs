@@ -30,7 +30,7 @@ use std::fmt::Debug;
 use std::io::Write;
 use std::sync::{Arc, RwLock};
 
-use cpclib_disc::amsdos::*;
+use cpclib_amsdos::*;
 use cpclib_sna::Snapshot;
 use enumflags2::{BitFlags, bitflags};
 use preamble::function::FunctionBuilder;

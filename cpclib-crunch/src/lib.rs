@@ -6,7 +6,7 @@ use cpclib_common::event::EventObserver;
 use cpclib_crunchers::CompressMethod;
 #[cfg(feature = "lzsa")]
 use cpclib_crunchers::lzsa::LzsaVersion;
-use cpclib_disc::amsdos::AmsdosAddBehavior;
+use cpclib_amsdos::AmsdosAddBehavior;
 use cpclib_files::FileAndSupport;
 
 pub mod built_info {

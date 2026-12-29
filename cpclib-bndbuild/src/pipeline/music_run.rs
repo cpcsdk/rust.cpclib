@@ -32,7 +32,7 @@
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use cpclib_disc::amsdos::{AmsdosFile, AmsdosFileName};
+use cpclib_amsdos::{AmsdosFile, AmsdosFileName};
 use cpclib_runner::runner::tracker::at3::At3Version;
 use cpclib_runner::runner::tracker::chipnsfx::ChipnsfxVersion;
 
@@ -1612,8 +1612,9 @@ mod tests {
         let dsk_path = build_music_dsk(song, "TARGHAN", &MusicOptions::default(), &observer)
             .expect("the real conversion+assemble+DSK pipeline should succeed");
         use cpclib_disc::disc::Disc;
+        use cpclib_amsdos::AmsdosDisc as _;
         let disc = cpclib_disc::open_disc(&dsk_path, true).unwrap();
-        let fname = cpclib_disc::amsdos::AmsdosFileName::try_from("TARGHAN.BIN").unwrap();
+        let fname = cpclib_amsdos::AmsdosFileName::try_from("TARGHAN.BIN").unwrap();
         let file = disc
             .get_amsdos_file(cpclib_disc::edsk::Head::A, fname)
             .unwrap();
@@ -1631,6 +1632,7 @@ mod tests {
     #[ignore]
     fn real_sid_fixture_builds_a_real_dsk() {
         use cpclib_disc::disc::Disc;
+        use cpclib_amsdos::AmsdosDisc as _;
         use cpclib_runner::delegated::InternetStaticCompiledApplication as _;
 
         let observer = Arc::new(TestObserver);
@@ -1649,7 +1651,7 @@ mod tests {
         let dsk_path = build_music_dsk(&song, "SIDTEST", &MusicOptions::default(), &observer)
             .expect("the real SID conversion+assemble+DSK pipeline should succeed");
         let disc = cpclib_disc::open_disc(&dsk_path, true).unwrap();
-        let fname = cpclib_disc::amsdos::AmsdosFileName::try_from("SIDTEST.BIN").unwrap();
+        let fname = cpclib_amsdos::AmsdosFileName::try_from("SIDTEST.BIN").unwrap();
         let file = disc
             .get_amsdos_file(cpclib_disc::edsk::Head::A, fname)
             .unwrap();

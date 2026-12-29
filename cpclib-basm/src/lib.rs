@@ -22,8 +22,9 @@ use cpclib_common::clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, ValueHi
 use cpclib_common::itertools::Itertools;
 use cpclib_common::winnow::Parser;
 use cpclib_common::winnow::combinator::alt;
-use cpclib_disc::amsdos::{AmsdosError, AmsdosFile, AmsdosFileName, AmsdosHeader};
+use cpclib_amsdos::{AmsdosError, AmsdosFile, AmsdosFileName, AmsdosHeader};
 use cpclib_disc::disc::Disc;
+use cpclib_amsdos::AmsdosDisc as _;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::open_disc;
 #[cfg(feature = "xferlib")]
@@ -275,13 +276,13 @@ pub fn assemble(
 
     if matches.get_flag("OVERRIDE") {
         assemble_options
-            .set_save_behavior(cpclib_disc::amsdos::AmsdosAddBehavior::ReplaceAndEraseIfPresent);
+            .set_save_behavior(cpclib_amsdos::AmsdosAddBehavior::ReplaceAndEraseIfPresent);
     }
     else if matches.get_flag("BACKUP") {
-        assemble_options.set_save_behavior(cpclib_disc::amsdos::AmsdosAddBehavior::BackupIfPresent);
+        assemble_options.set_save_behavior(cpclib_amsdos::AmsdosAddBehavior::BackupIfPresent);
     }
     else {
-        assemble_options.set_save_behavior(cpclib_disc::amsdos::AmsdosAddBehavior::FailIfPresent);
+        assemble_options.set_save_behavior(cpclib_amsdos::AmsdosAddBehavior::FailIfPresent);
     }
 
     if let Some(chunks) = matches.get_many::<String>("NO_SNA_CHUNK") {

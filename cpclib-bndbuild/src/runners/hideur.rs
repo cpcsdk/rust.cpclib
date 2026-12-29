@@ -1,4 +1,4 @@
-use cpclib_disc::hideur::{hideur_build_arg_parser, hideur_handle};
+use cpclib_amsdos::hideur::{hideur_build_arg_parser, hideur_handle};
 use cpclib_runner::event::EventObserver;
 #[allow(unused_imports)]
 use cpclib_runner::runner::{Runner, RunnerWithClap};

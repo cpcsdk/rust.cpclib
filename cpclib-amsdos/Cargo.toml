@@ -1,0 +1,51 @@
+[package]
+
+name = "cpclib-amsdos"
+version.workspace = true
+description = "AMSDOS's file system on Amstrad CPC discs"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src", "/exec"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+cpclib-common.workspace = true
+cpclib-tokens.workspace = true
+cpclib-disc.workspace = true
+
+arrayref.workspace = true
+custom_error.workspace = true
+delegate.workspace = true
+either.workspace = true
+fs-err.workspace = true
+thiserror.workspace = true
+clap = { workspace = true, features = ["derive"], optional = true }
+log = { workspace = true, optional = true }
+simple_logger = { workspace = true, optional = true }
+
+[dev-dependencies]
+camino-tempfile.workspace = true
+
+[features]
+default = ["dskmanager", "catalog", "hideur", "hfe"]
+dskmanager = ["cmdline"]
+catalog = ["cmdline", "log", "simple_logger", "clap"]
+hideur = ["cmdline"]
+hfe = ["cpclib-disc/hfe"]
+cmdline = ["cpclib-common/cmdline", "cpclib-disc/cmdline"]
+
+[[bin]]
+name = "dskmanager"
+path = "exec/dsk_manager.rs"
+required-features = ["dskmanager"]
+
+[[bin]]
+name = "hideur"
+path = "exec/hideur.rs"
+required-features = ["hideur"]

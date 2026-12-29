@@ -6,7 +6,7 @@ use clap::Parser;
 use cpclib_asm::{Listing, ListingExt, defb_elements, org};
 use cpclib_common::camino::Utf8PathBuf;
 use cpclib_common::event::EventObserver;
-use cpclib_disc::amsdos::AmsdosHeader;
+use cpclib_amsdos::AmsdosHeader;
 use cpclib_sna::Snapshot;
 
 mod analysis;

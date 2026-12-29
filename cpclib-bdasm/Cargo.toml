@@ -19,6 +19,7 @@ independent = true
 cpclib-common = {workspace = true, features=["cmdline"]}
 cpclib-asm = { workspace = true, features = ["embedded-files"] }
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-sna.workspace = true
 clap = {workspace = true, features = ["derive"]}
 fs-err.workspace = true
@@ -28,7 +29,7 @@ time.workspace = true
 
 [features]
 default = ["hfe"]
-hfe = ["cpclib-disc/hfe", "cpclib-asm/hfe"]
+hfe = ["cpclib-disc/hfe", "cpclib-amsdos/hfe", "cpclib-asm/hfe"]
 
 [build-dependencies]
 built.workspace = true

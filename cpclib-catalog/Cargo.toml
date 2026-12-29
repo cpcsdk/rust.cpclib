@@ -15,6 +15,7 @@ independent = true
 [dependencies]
 cpclib-common.workspace = true
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-catart.workspace = true
 cpclib-basic.workspace = true
 
