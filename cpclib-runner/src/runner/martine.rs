@@ -90,7 +90,7 @@ impl MartineVersion {
                                     .map_err(|e| e.to_string())?;
 
                                                                 let script = r#"#!/bin/sh
-MARTINE_EXEC="$(cd "$(dirname "$0")" && pwd)/binaries/martine-darwin-amd64/martine.app/Contents/MacOS/martine"
+MARTINE_EXEC="$(cd "$(dirname "$0")" && pwd)/../binaries/martine-darwin-amd64/martine.app/Contents/MacOS/martine"
 
 if [ "$(uname -m)" = "arm64" ]; then
     if /usr/bin/arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
@@ -131,7 +131,7 @@ exec "$MARTINE_EXEC" "$@"
                             .download_fn_url("https://github.com/jeromelesaux/martine/releases/download/v0.39/martine-0.39-darwin-amd64.zip")
                             .folder("martine_0_39")
                             .archive_format(ArchiveFormat::Zip)
-                            .exec_fname("martine-darwin-amd64/martine.app/Contents/MacOS/cli")
+                            .exec_fname("martine.app/Contents/MacOS/cli")
                             .build()
                     },
                 }

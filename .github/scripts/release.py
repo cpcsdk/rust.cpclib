@@ -173,8 +173,9 @@ def publish():
     if not todo:
         return
     git = ["git", "status", "--porcelain"]
-    if subprocess.run(git, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.strip():
-        fail("there are changes that are not committed")
+    changes = subprocess.run(git, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.rstrip()
+    if changes:
+        fail(f"there are changes that are not committed (commit, stash or ignore them):\n{changes}")
     tags = subprocess.run(["git", "tag", "--points-at", "HEAD"], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
     if f"v{version}" not in tags.stdout.split():
         fail(f"this commit is not the release's: git checkout v{version}")
