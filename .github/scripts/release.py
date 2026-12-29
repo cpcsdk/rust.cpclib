@@ -201,18 +201,17 @@ def publish():
 
 
 if __name__ == "__main__":
-    match sys.argv[1:]:
-        case ["set", version]:
-            write(version)
-        case ["check"]:
-            check(None)
-        case ["check", tag]:
-            check(tag)
-        case ["notes", tag]:
-            notes(tag)
-        case ["crates"]:
-            missing(workspace_version())
-        case ["publish"]:
-            publish()
-        case _:
-            sys.exit(__doc__)
+    # no `match`: the python3 of macOS is 3.9
+    command, arguments = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
+    if command == "set" and len(arguments) == 1:
+        write(arguments[0])
+    elif command == "check" and len(arguments) <= 1:
+        check(arguments[0] if arguments else None)
+    elif command == "notes" and len(arguments) == 1:
+        notes(arguments[0])
+    elif command == "crates" and not arguments:
+        missing(workspace_version())
+    elif command == "publish" and not arguments:
+        publish()
+    else:
+        sys.exit(__doc__)
