@@ -261,6 +261,7 @@ fn dispatch_token2(
         },
     }?;
 
+    let token = wrap_missing_displacement_warning(token, input);
     let token = token.into_located_token_between(input_start, *input);
     Ok(token)
 }

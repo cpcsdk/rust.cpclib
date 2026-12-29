@@ -26,8 +26,8 @@ use super::registers::{
 };
 use crate::error::WarningCategory;
 use crate::{
-    InnerZ80Span, LocatedExpr, LocatedToken, LocatedTokenInner, Z80ParserError, hashed_choice,
-    my_space0, my_space1, parse_comma, parse_flag_test_located, parse_register_a,
+    InnerZ80Span, LocatedExpr, LocatedToken, LocatedTokenInner, SourceString, Z80ParserError,
+    hashed_choice, my_space0, my_space1, parse_comma, parse_flag_test_located, parse_register_a,
     parse_register_af, parse_register_bc, parse_register_c, parse_register_ix, parse_register_ixh,
     parse_register_ixl, parse_register_iy, parse_register_iyh, parse_register_iyl, parse_value,
     parse_word
@@ -82,6 +82,49 @@ fn wrap_optional_accumulator_warning(
     }
     else if is_redundant_a && !disabled.contains(WarningCategory::RedundantAccumulatorPrefix) {
         LocatedTokenInner::WarningWrapper(Box::new(token), REDUNDANT_ACCUMULATOR_WARNING.into())
+    }
+    else {
+        token
+    }
+}
+
+/// Wrap `token` in the fake-instruction warning when one of its operands is
+/// `(IX)` or `(IY)` written without its displacement: no instruction reads
+/// the memory so but `JP (IX)`, which is parsed as another operand. It is
+/// assembled as `(IX+0)`.
+///
+/// As for the other warnings, nothing is wrapped when their category is
+/// disabled (see [`wrap_optional_accumulator_warning`]). The redundant `A,`
+/// of `ADD A,(IX)` keeps its own warning, inside this one.
+pub(super) fn wrap_missing_displacement_warning(
+    token: LocatedTokenInner,
+    input: &InnerZ80Span
+) -> LocatedTokenInner {
+    let is_missing = |arg: &Option<LocatedDataAccess>| {
+        matches!(
+            arg,
+            Some(LocatedDataAccess::IndexRegister16WithIndex(_, _, _, span))
+                if !span.as_str().contains(['+', '-'])
+        )
+    };
+    let is_already_fake = matches!(
+        &token,
+        LocatedTokenInner::WarningWrapper(_, msg) if msg.as_ref() == FAKE_INSTRUCTION_WARNING
+    );
+    let is_fake = matches!(
+        token.unwrapped(),
+        LocatedTokenInner::OpCode(_, arg1, arg2, _) if is_missing(arg1) || is_missing(arg2)
+    );
+
+    if is_fake
+        && !is_already_fake
+        && !input
+            .state
+            .options()
+            .disabled_warning_categories
+            .contains(WarningCategory::FakeInstruction)
+    {
+        LocatedTokenInner::WarningWrapper(Box::new(token), FAKE_INSTRUCTION_WARNING.into())
     }
     else {
         token
@@ -351,7 +394,6 @@ pub fn parse_ld_normal(
             alt((
                 alt((
                     parse_reg_address,
-                    parse_indexregister_address,
                     parse_indexregister_with_index,
                     parse_register_sp,
                     terminated(
@@ -400,8 +442,8 @@ fn parse_ld_normal_src(
             ))
             .parse_next(input)
         }
-        else if dst.is_address_in_register16() || dst.is_address_in_indexregister16() {
-            // by construction is t is HL/IX/IY
+        else if dst.is_address_in_register16() {
+            // by construction it is HL
             alt((parse_register8, parse_expr)).parse_next(input)
         }
         else if dst.is_register16() | dst.is_indexregister16() {
@@ -413,7 +455,6 @@ fn parse_ld_normal_src(
                 alt((
                     parse_indexregister_with_index,
                     parse_reg_address,
-                    parse_indexregister_address,
                     parse_address,
                     parse_register8,
                     parse_indexregister8,
@@ -425,7 +466,6 @@ fn parse_ld_normal_src(
             }
             else {
                 alt((
-                    parse_indexregister_address,
                     parse_indexregister_with_index,
                     parse_hl_address,
                     parse_address,
@@ -444,7 +484,6 @@ fn parse_ld_normal_src(
         }
         else if dst.is_indexregister8() {
             alt((
-                parse_indexregister_address,
                 parse_indexregister_with_index,
                 parse_hl_address,
                 parse_address,

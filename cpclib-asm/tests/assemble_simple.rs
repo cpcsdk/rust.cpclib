@@ -242,3 +242,76 @@ fn assemble_jq_is_a_jp_for_the_conditions_jr_does_not_have() {
     assert_eq!(assemble(" org &4000\n jq &4010\n"), vec![0x18, 0x0E]);
     assert_eq!(assemble(" org &4000\n jq &8000\n"), vec![0xC3, 0x00, 0x80]);
 }
+
+/// `(ix)` does not exist but in `jp (ix)`: elsewhere it is a fake instruction,
+/// assembled as `(ix+0)` with a warning. `ld l,(ix)` was assembled without the
+/// byte of the displacement (as was `ld (ix),5`), so that the Z80 took the next
+/// one for it.
+#[test]
+fn assemble_an_index_register_without_displacement() {
+    let mut codes = vec!["ld (IX), 5".to_owned(), "ld (IX), value".to_owned()];
+    for register in ["a", "b", "c", "d", "e", "h", "l"] {
+        codes.push(format!("ld {register}, (IX)"));
+        codes.push(format!("ld (IX), {register}"));
+    }
+    for mnemonic in [
+        "add a,", "adc a,", "sbc a,", "sub", "and", "xor", "or", "cp", "inc", "dec"
+    ] {
+        codes.push(format!("{mnemonic} (IX)"));
+    }
+    for mnemonic in ["rlc", "rrc", "rl", "rr", "sla", "sra", "sll", "srl"] {
+        codes.push(format!("{mnemonic} (IX)"));
+    }
+    for mnemonic in ["bit", "res", "set"] {
+        codes.push(format!("{mnemonic} 3, (IX)"));
+    }
+    let assemble = |code: &str| {
+        let source = format!("value equ 7\n org &4000\n {code}\n");
+        cpclib_asm::assemble(&source).unwrap_or_else(|e| panic!("{code}: {e}"))
+    };
+    let is_fake = |code: &str| {
+        let listing = cpclib_asm::parser::parse_z80_str(format!(" {code}\n")).expect("a source");
+        listing
+            .iter()
+            .next()
+            .expect("a token")
+            .is_fake_instruction()
+    };
+    for code in &codes {
+        for register in ["ix", "iy"] {
+            let short = code.replace("IX", register);
+            let long = code.replace("IX", &format!("{register}+0"));
+            assert_eq!(assemble(&short), assemble(&long), "{short}");
+            assert!(is_fake(&short), "{short}");
+            assert!(!is_fake(&long), "{long}");
+        }
+    }
+    assert_eq!(assemble("ld l, (ix)"), [0xDD, 0x6E, 0x00]);
+    assert_eq!(assemble("ld (iy), 5"), [0xFD, 0x36, 0x00, 0x05]);
+    // the one instruction that has no displacement
+    assert_eq!(assemble("jp (ix)"), [0xDD, 0xE9]);
+    assert!(!is_fake("jp (ix)"));
+}
+
+/// The same for the tokens that are not read from a source.
+#[test]
+fn assemble_a_ld_token_with_an_index_register_without_displacement() {
+    use cpclib_asm::preamble::*;
+    let ix = || DataAccess::MemoryIndexRegister16(IndexRegister16::Ix);
+    let assemble = |to: DataAccess, from: DataAccess| {
+        let token = Token::OpCode(Mnemonic::Ld, Some(to), Some(from), None);
+        token.to_bytes().expect("a LD")
+    };
+    assert_eq!(
+        assemble(DataAccess::Register8(Register8::L), ix()),
+        [0xDD, 0x6E, 0x00]
+    );
+    assert_eq!(
+        assemble(ix(), DataAccess::Register8(Register8::L)),
+        [0xDD, 0x75, 0x00]
+    );
+    assert_eq!(
+        assemble(ix(), DataAccess::Expression(5.into())),
+        [0xDD, 0x36, 0x00, 0x05]
+    );
+}

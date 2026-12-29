@@ -212,7 +212,7 @@ decode_bit:
     add     a,a                     ; upkr_current_byte <<= 1; // and testing if(upkr_bits_left == 0)
     jr      nz,.has_bit             ; CF=data, ZF=0 -> some bits + stop bit still available
   ; CF=1 (by stop bit)
-    ld      a,(ix)
+    ld      a,(ix+0)
     IFNDEF BACKWARDS_UNPACK : inc ix : ELSE : dec ix : ENDIF    ; upkr_current_byte = *upkr_data_ptr++;
     adc     a,a                     ; CF=data, b0=1 as new stop bit
 .has_bit:

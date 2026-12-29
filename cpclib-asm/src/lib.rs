@@ -898,6 +898,22 @@ mod test_super {
         assert_eq!(enabled_bytes, disabled_bytes);
     }
 
+    /// The same for `(ix)` written without its displacement, a fake
+    /// instruction assembled as `(ix+0)`.
+    #[test]
+    fn disabling_fake_instruction_warnings_covers_a_missing_displacement() {
+        let is_warning = |builder| {
+            let tokens =
+                crate::parser::parse_z80_with_context_builder("ld l, (ix)\n", builder).unwrap();
+            tokens.iter().next().unwrap().is_warning()
+        };
+        let builder = crate::parser::context::ParserContextBuilder::default;
+        assert!(is_warning(builder()));
+        assert!(!is_warning(builder().set_disabled_warning_categories(
+            WarningCategory::FakeInstruction.into()
+        )));
+    }
+
     /// Regression test for the assembler-level gate (`override_memory`/
     /// `overflow`, only known at real assemble time): disabling one
     /// category via `AssemblingOptions` removes it from `env.warnings()`

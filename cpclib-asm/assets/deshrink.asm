@@ -48,7 +48,7 @@ readbit
           EX   AF,AF'
           ADD  A
           JR   NZ,_rbok
-          LD   A,(IX)
+          LD   A,(IX+0)
 	  INC  IX
           SLL  A
 _rbok
