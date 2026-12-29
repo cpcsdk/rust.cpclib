@@ -2091,6 +2091,7 @@ dependencies = [
  "built",
  "camino-tempfile",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-asmfmt",
  "cpclib-basic",
@@ -2100,6 +2101,7 @@ dependencies = [
  "cpclib-disc",
  "cpclib-image",
  "cpclib-macros",
+ "cpclib-parados",
  "cpclib-sna",
  "cpclib-sprite-compiler",
  "cpclib-xfer",
@@ -2115,6 +2117,25 @@ dependencies = [
  "serde",
  "test-generator",
  "time",
+]
+
+[[package]]
+name = "cpclib-amsdos"
+version = "0.12.2"
+dependencies = [
+ "arrayref",
+ "camino-tempfile",
+ "clap",
+ "cpclib-common",
+ "cpclib-disc",
+ "cpclib-tokens",
+ "custom_error",
+ "delegate",
+ "either",
+ "fs-err",
+ "log",
+ "simple_logger",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2142,6 +2163,7 @@ dependencies = [
  "cfg-if",
  "chardetng",
  "codespan-reporting 0.13.1",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-chunks",
  "cpclib-common",
@@ -2213,6 +2235,7 @@ version = "0.12.2"
 dependencies = [
  "built",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "cpclib-files",
@@ -2232,6 +2255,7 @@ dependencies = [
  "built",
  "camino-tempfile",
  "const_format",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-common",
  "cpclib-disc",
@@ -2308,6 +2332,7 @@ dependencies = [
  "built",
  "clap",
  "const_format",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-common",
  "cpclib-disc",
@@ -2343,6 +2368,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "codespan-reporting 0.13.1",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-asmfmt",
  "cpclib-basic",
@@ -2457,6 +2483,7 @@ version = "0.12.2"
 dependencies = [
  "built",
  "clap",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-catart",
  "cpclib-common",
@@ -2543,6 +2570,7 @@ version = "0.12.2"
 dependencies = [
  "built",
  "camino-tempfile",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basmopt",
  "cpclib-common",
@@ -2597,6 +2625,7 @@ version = "0.12.2"
 dependencies = [
  "camino",
  "camino-tempfile",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basic",
  "cpclib-bemu-api",
@@ -2658,6 +2687,7 @@ dependencies = [
 name = "cpclib-files"
 version = "0.12.2"
 dependencies = [
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "delegate",
@@ -2729,6 +2759,7 @@ name = "cpclib-locomotive"
 version = "0.12.2"
 dependencies = [
  "clap",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-common",
  "cpclib-disc",
@@ -2807,6 +2838,7 @@ dependencies = [
  "base64 0.22.1",
  "camino",
  "camino-tempfile",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-asmoptim",
  "cpclib-basic",
@@ -2857,6 +2889,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-parados"
+version = "0.12.2"
+dependencies = [
+ "cpclib-amsdos",
+ "cpclib-disc",
+]
+
+[[package]]
 name = "cpclib-project"
 version = "0.12.2"
 dependencies = [
@@ -2885,6 +2925,7 @@ dependencies = [
  "base64 0.22.1",
  "bon",
  "camino-tempfile",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-asmfmt",
  "cpclib-basic",
@@ -3065,6 +3106,7 @@ dependencies = [
  "built",
  "camino-tempfile",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "cpclib-sna",

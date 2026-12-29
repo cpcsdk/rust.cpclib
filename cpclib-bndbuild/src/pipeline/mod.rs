@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use camino_tempfile::Builder as TempBuilder;
-use cpclib_disc::amsdos::AmsdosFile;
+use cpclib_amsdos::AmsdosFile;
 use cpclib_runner::runner::assembler::{ExternAssembler, RasmVersion};
 
 use crate::event::BndBuilderObserver;

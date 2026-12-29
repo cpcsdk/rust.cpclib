@@ -16,6 +16,7 @@ independent = true
 
 [dependencies]
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-sna.workspace = true
 cpclib-common = {workspace = true, features=["network"]}
 fs-err.workspace = true

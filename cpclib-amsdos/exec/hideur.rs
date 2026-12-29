@@ -10,7 +10,7 @@
     unused,
     warnings
 )]
-use cpclib_disc::hideur::{HideurError, hideur_build_arg_parser, hideur_handle};
+use cpclib_amsdos::hideur::{HideurError, hideur_build_arg_parser, hideur_handle};
 
 /// # Panics
 ///

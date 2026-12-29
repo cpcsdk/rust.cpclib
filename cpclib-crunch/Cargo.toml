@@ -19,6 +19,7 @@ cpclib-common = {workspace = true, features = ["cmdline"]}
 cpclib-crunchers = {workspace = true, features = ["apultra", "exomizer", "lz4", "lz48", "lz49", "lzsa", "pucrunch", "shrinkler", "upkr", "zx0", "zx7"]}
 cpclib-files = {workspace = true}
 cpclib-disc = {workspace = true}
+cpclib-amsdos.workspace = true
 # `sizemap` needs `cpclib-asm` itself able to *execute* a source's crunched
 # sections (`LZ48`/`LZSHRINKLER`/...), which is its own separate cargo
 # feature set (defaults to off workspace-wide) - same fixed list as

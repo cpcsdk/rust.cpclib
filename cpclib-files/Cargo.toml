@@ -12,6 +12,7 @@ include = ["/src"]
 
 [dependencies]
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-common.workspace = true
 delegate.workspace = true
 either.workspace = true

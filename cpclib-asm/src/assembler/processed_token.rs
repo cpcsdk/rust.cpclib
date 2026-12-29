@@ -12,7 +12,7 @@ use cpclib_common::itertools::Itertools;
 #[cfg(all(not(target_arch = "wasm32"), feature = "rayon"))]
 use cpclib_common::rayon::prelude::*;
 use cpclib_common::smol_str::SmolStr;
-use cpclib_disc::amsdos::AmsdosFileType;
+use cpclib_amsdos::AmsdosFileType;
 use cpclib_tokens::symbols::{SourceLocation, SymbolFor, SymbolsTableTrait};
 use cpclib_tokens::{
     AssemblerControlCommand, AssemblerFlavor, BinaryTransformation, ListingElement,

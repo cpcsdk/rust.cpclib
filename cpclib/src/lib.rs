@@ -42,7 +42,14 @@ pub use cpclib_asm as asm;
 pub use cpclib_basic as basic;
 pub use cpclib_common as common;
 pub use cpclib_crunchers as crunchers;
-pub use cpclib_disc as disc;
+/// Disc images, and what reads their files
+pub mod disc {
+    pub use cpclib_amsdos as amsdos;
+    pub use cpclib_amsdos::{AmsdosDisc, hideur, read, split_header};
+    pub use cpclib_disc::*;
+}
+/// ParaDOS's disc formats
+pub use cpclib_parados as parados;
 pub use cpclib_image as image;
 pub use cpclib_image::ga::{Ink, Palette, Pen};
 pub use cpclib_sna as sna;

@@ -47,6 +47,7 @@ base64 = { workspace = true }
 serde_json = { workspace = true }
 camino-tempfile.workspace = true
 cpclib-disc = { workspace = true, default-features = false }
+cpclib-amsdos.workspace = true
 cpclib-common = { workspace = true, default-features = false }
 cpclib-sna = { workspace = true, features = ["cmdline", "interactive"], default-features = false }
 

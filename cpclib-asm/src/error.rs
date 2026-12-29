@@ -32,7 +32,7 @@ use codespan_reporting::term::{self, Chars, DisplayStyle};
 use cpclib_basic::BasicError;
 use cpclib_common::itertools::Itertools;
 use cpclib_common::smol_str::SmolStr;
-use cpclib_disc::amsdos::AmsdosError;
+use cpclib_amsdos::AmsdosError;
 use cpclib_sna::SnapshotError;
 use cpclib_tokens::symbols::{PhysicalAddress, SourceLocation, Symbol, SymbolError};
 use cpclib_tokens::{BinaryOperation, ExpressionTypeError, tokens};

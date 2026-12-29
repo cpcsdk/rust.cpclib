@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use camino::Utf8PathBuf;
 use cpclib_basic::BasicProgram;
-use cpclib_disc::amsdos::{AmsdosFile, AmsdosFileName};
+use cpclib_amsdos::{AmsdosFile, AmsdosFileName};
 
 use crate::event::BndBuilderObserver;
 
@@ -109,6 +109,7 @@ pub fn run_basic_in_emulator<E: BndBuilderObserver + 'static>(
 #[cfg(test)]
 mod tests {
     use cpclib_disc::disc::Disc;
+    use cpclib_amsdos::AmsdosDisc as _;
 
     use super::*;
 

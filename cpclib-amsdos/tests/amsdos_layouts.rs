@@ -1,7 +1,7 @@
 //! The AMSDOS manager on the three formats of AMSDOS, and what an editor of discs needs of it:
 //! the free space, the attributes, the header, the exact length of a file without one.
 
-use cpclib_disc::amsdos::{
+use cpclib_amsdos::{
     AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosLayout, AmsdosManagerMut,
     AmsdosManagerNonMut
 };
@@ -159,4 +159,20 @@ fn more_than_eight_entries_keep_the_first_ones() {
         let read = manager.get_file(*name).unwrap().unwrap();
         assert_eq!(read.content(), &data[..], "{name:?}");
     }
+}
+
+#[test]
+fn an_entry_short_of_blocs_is_an_error() {
+    use cpclib_disc::disc::Disc;
+    let mut dsk = disc(0xc1, 9);
+    let name = AmsdosFileName::new_correct_case(0, "PROG", "BIN").unwrap();
+    let file = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &[1; 3000]).unwrap();
+    AmsdosManagerMut::new_from_disc(&mut dsk, Head::A)
+        .add_file(&file, None, false, false, AmsdosAddBehavior::FailIfPresent)
+        .unwrap();
+    let mut sector = dsk.sector_read_bytes(Head::A, 0, 0xc1).unwrap();
+    sector[16..32].fill(0);
+    dsk.sector_write_bytes(Head::A, 0, 0xc1, &sector).unwrap();
+    let manager = AmsdosManagerNonMut::new_from_disc(&dsk, Head::A);
+    assert!(manager.get_file(name).is_err());
 }

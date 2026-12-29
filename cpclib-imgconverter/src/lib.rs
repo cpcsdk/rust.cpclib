@@ -12,6 +12,7 @@ use cpclib::common::winnow::{BStr, Parser};
 use cpclib::common::{clap, clap_parse_any_positive_number};
 use cpclib::disc::amsdos::*;
 use cpclib::disc::disc::Disc;
+use cpclib::disc::AmsdosDisc as _;
 use cpclib::disc::edsk::Head;
 use cpclib::image::image::Mode;
 use cpclib::image::transfer::*;

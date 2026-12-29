@@ -32,6 +32,7 @@ cpclib-asm = { workspace = true, features = ["embedded-files"] }
 cpclib-crunch.workspace = true
 cpclib-sna = { workspace = true, features = ["cmdline"] }
 cpclib-disc = { workspace = true, features = ["cmdline"] }
+cpclib-amsdos = { workspace = true, features = ["cmdline"] }
 cpclib-cpr.workspace = true
 cpclib-cprcli.workspace = true
 fs-err.workspace = true
@@ -118,7 +119,7 @@ fap = ["cpclib-runner/fap"]
 vasm = ["cpclib-runner/vasm"]
 vlink = ["cpclib-runner/vlink"]
 screenshot = ["cpclib-runner/screenshot"]
-hfe = ["dep:hxcfe_cli", "cpclib-asm/hfe", "cpclib-disc/hfe", "cpclib-basm/hfe", "cpclib-bdasm/hfe", "cpclib-runner/hfe"]
+hfe = ["dep:hxcfe_cli", "cpclib-asm/hfe", "cpclib-disc/hfe", "cpclib-amsdos/hfe", "cpclib-basm/hfe", "cpclib-bdasm/hfe", "cpclib-runner/hfe"]
 indicatif = ["cpclib-basm/indicatif"]
 rayon = ["cpclib-basm/rayon", "cpclib-common/rayon", "cpclib-asm/rayon", "cpclib-imgconverter/rayon"]
 sna-interactive = ["cpclib-sna/interactive"]

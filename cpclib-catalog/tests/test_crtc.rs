@@ -8,7 +8,7 @@ use cpclib_catart::basic_command::{BasicCommand, BasicCommandList};
 use cpclib_catart::entry::{CatalogType, ScreenMode, UnifiedCatalog};
 use cpclib_catart::interpret::{Interpreter, Locale, Mode};
 use cpclib_disc::AnyDisc;
-use cpclib_disc::amsdos::AmsdosManagerNonMut;
+use cpclib_amsdos::AmsdosManagerNonMut;
 use cpclib_disc::disc::Disc;
 use cpclib_disc::edsk::Head;
 use test_helpers::compare_memory_with_visual_diff;

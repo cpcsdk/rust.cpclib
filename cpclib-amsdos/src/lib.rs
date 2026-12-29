@@ -1,3 +1,14 @@
+//! AMSDOS's file system on the discs of `cpclib-disc`.
+
+mod disc_ext;
+#[cfg(feature = "cmdline")]
+pub mod dskmanager;
+pub mod hideur;
+mod header_io;
+
+pub use disc_ext::AmsdosDisc;
+pub use header_io::{read, split_header};
+
 use std::convert::{TryFrom, TryInto};
 use std::io::Read;
 use std::iter::Iterator;
@@ -9,8 +20,8 @@ use delegate::delegate;
 use fs_err::File;
 use thiserror::Error;
 
-use crate::disc::Disc;
-use crate::edsk::Head;
+use cpclib_disc::disc::Disc;
+use cpclib_disc::edsk::Head;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[allow(missing_docs)]
@@ -543,7 +554,19 @@ impl AmsdosEntry {
 
     /// Returns the list of used blocs by tis entry
     pub fn used_blocs(&self) -> &[BlocIdx] {
-        &self.blocs[..(self.nb_blocs())]
+        &self.blocs[..(self.nb_blocs().min(16))]
+    }
+
+    /// The 128 bytes records of the entry, on a disc of this `layout`
+    pub fn records(&self, layout: &AmsdosLayout) -> usize {
+        usize::from(self.num_page & layout.extent_mask) * 128
+            + usize::from(self.page_size.min(0x80))
+    }
+
+    /// The blocs of the entry, on a disc of this `layout` ([`Self::used_blocs`] is AMSDOS's)
+    pub fn blocs_in(&self, layout: &AmsdosLayout) -> &[BlocIdx] {
+        let per_bloc = layout.block_size() / 128;
+        &self.blocs[..self.records(layout).div_ceil(per_bloc).min(16)]
     }
 
     /// Compute the real number of blocs to read
@@ -639,22 +662,15 @@ impl AmsdosEntry {
             self.file_name.extension()
         )
     }
-
-    fn track_and_sector<D: Disc>(&self, disc: &D, head: Head) -> (u8, u8) {
-        // Both callers (erase_entry, update_entry) already document
-        // themselves as "Panic if dsk is invalid" and already .unwrap() the
-        // read/write right next to this call - this matches that existing,
-        // documented contract rather than introducing a new one.
-        let layout = AmsdosLayout::of(disc, head).expect("disc has no formatted track 0");
-        layout.place(usize::from(self.idx >> 4))
-    }
 }
 
 /// Encode the catalog of an existing disc
 #[derive(PartialEq)]
 pub struct AmsdosEntries {
     /// List of entried in the catalog
-    entries: Vec<AmsdosEntry>
+    entries: Vec<AmsdosEntry>,
+    /// The kilobytes of a bloc of the disc they come from
+    block_kilobytes: usize
 }
 
 impl std::fmt::Debug for AmsdosEntries {
@@ -677,7 +693,8 @@ pub struct AmsdosCatalogEntry {
     system: bool,
     /// The indices, in the real catalog, of the entries that represent this one
     entries_idx: Vec<u8>,
-    blocs: Vec<BlocIdx>
+    blocs: Vec<BlocIdx>,
+    block_kilobytes: usize
 }
 
 impl AmsdosCatalogEntry {
@@ -697,6 +714,7 @@ impl From<(u8, u8, AmsdosEntry)> for AmsdosCatalogEntry {
             read_only: e.read_only,
             system: e.system,
             entries_idx: vec![e.idx],
+            block_kilobytes: 1,
             blocs: e
                 .blocs
                 .iter()
@@ -717,6 +735,7 @@ impl AmsdosCatalogEntry {
             file_name: e1.file_name,
             read_only: e1.read_only,
             system: e1.system,
+            block_kilobytes: e1.block_kilobytes,
             entries_idx: {
                 let mut idx = e1.entries_idx.clone();
                 idx.extend_from_slice(&e2.entries_idx);
@@ -744,10 +763,10 @@ impl AmsdosCatalogEntry {
 
     /// Size in kilobytes
     pub fn size(&self) -> usize {
-        self.blocs.len() * 512 * 2 / 1024
+        self.blocs.len() * self.block_kilobytes
     }
 
-    /// The indices, in the directory, of the entries of the file (one per 16K)
+    /// The indices, in the directory, of the entries of the file
     pub fn entries_idx(&self) -> &[u8] {
         &self.entries_idx
     }
@@ -780,6 +799,10 @@ impl From<&AmsdosEntries> for AmsdosCatalog {
             if !added {
                 novel.push(current_entry.clone())
             }
+        }
+
+        for entry in &mut novel {
+            entry.block_kilobytes = entries.block_kilobytes;
         }
 
         Self { entries: novel }
@@ -868,7 +891,7 @@ impl AmsdosEntries {
         &mut self.entries[idx]
     }
 
-    /// Generate a binary version that can be used to export the catalog
+    /// Generate a binary version that can be used to export the catalog (its first 64 entries)
     pub fn as_bytes(&self) -> [u8; 64 * 32] {
         let mut content = [0; 64 * 32];
         for i in 0..64 {
@@ -886,7 +909,10 @@ impl AmsdosEntries {
                 &slice[i * 32..(i + 1) * 32]
             ))
         }
-        Self { entries }
+        Self {
+            entries,
+            block_kilobytes: 1
+        }
     }
 
     /// Returns all the entries of the catalog
@@ -999,10 +1025,17 @@ const DATA_RECORDS_PER_TRACK: u8 = 4;
 #[allow(unused)]
 const DATA_SECTOR_SIZE: usize = 512;
 
-/// Where AMSDOS puts the directory and the blocs of a disc, by its format (the lowest sector
-/// number of its track 0): DATA (&C1-&C9, no reserved track), SYSTEM (&41-&49, two reserved
-/// tracks) or IBM (&01-&08, one). Blocs are 1K, two 512-byte sectors counted from the first
-/// track after the reserved ones in the order of their numbers, the directory in the first two.
+/// Where the directory and the blocs of a disc are. [`AmsdosLayout::of`] tells AMSDOS's formats
+/// by the lowest sector number of track 0:
+///
+/// | first | format | sectors | bloc | blocs | directory entries | reserved tracks |
+/// |---|---|---|---|---|---|---|
+/// | &C1 | DATA | 9 | 1K | 180 | 64 | 0 |
+/// | &41 | SYSTEM | 9 | 1K | 171 | 64 | 2 |
+/// | &01 | IBM | 8 | 1K | 156 | 64 | 1 |
+///
+/// Any other number is taken for DATA's. Other DOSes give the managers their own layout
+/// ([`AmsdosManagerNonMut::with_layout`]), as `cpclib-parados` does. Bloc numbers are 8 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AmsdosLayout {
     /// The tracks before the directory
@@ -1011,32 +1044,65 @@ pub struct AmsdosLayout {
     pub first_sector: u8,
     pub sectors_per_track: u8,
     /// The blocs of the format (the directory's included)
-    pub blocs: usize
+    pub blocs: usize,
+    /// The 512 bytes sectors of a bloc
+    pub block_sectors: u8,
+    pub directory_entries: usize,
+    /// How many 16K extents an entry covers, minus one (the EXM of CP/M)
+    pub extent_mask: u8
 }
 
 impl AmsdosLayout {
+    /// The DATA format
+    pub const DATA: Self = Self {
+        reserved_tracks: 0,
+        first_sector: 0xC1,
+        sectors_per_track: 9,
+        blocs: DATA_NB_BLOCKS as usize,
+        block_sectors: 2,
+        directory_entries: DIRECTORY_SIZE,
+        extent_mask: 0
+    };
+
     /// The layout of a side of a disc, `None` when its track 0 is not formatted
     pub fn of<D: Disc, S: Into<Head>>(disc: &D, head: S) -> Option<Self> {
-        Some(match disc.track_min_sector(head, 0)? {
-            0x41 => Self {
-                reserved_tracks: 2,
-                first_sector: 0x41,
-                sectors_per_track: 9,
-                blocs: 171
+        Some(Self::from_first_sector(disc.track_min_sector(head, 0)?))
+    }
+
+    /// The layout of the discs whose lowest sector number is `first_sector`
+    pub fn from_first_sector(first_sector: u8) -> Self {
+        let data = Self {
+            first_sector,
+            ..Self::DATA
+        };
+        match first_sector {
+            0x41 => {
+                Self {
+                    reserved_tracks: 2,
+                    blocs: 171,
+                    ..data
+                }
             },
-            0x01 => Self {
-                reserved_tracks: 1,
-                first_sector: 0x01,
-                sectors_per_track: 8,
-                blocs: 156
+            0x01 => {
+                Self {
+                    reserved_tracks: 1,
+                    sectors_per_track: 8,
+                    blocs: 156,
+                    ..data
+                }
             },
-            first => Self {
-                reserved_tracks: 0,
-                first_sector: first,
-                sectors_per_track: 9,
-                blocs: DATA_NB_BLOCKS as usize
-            }
-        })
+            _ => data
+        }
+    }
+
+    /// The bytes of a bloc
+    pub fn block_size(&self) -> usize {
+        usize::from(self.block_sectors) * DATA_SECTOR_SIZE
+    }
+
+    /// The 128 bytes records an entry may hold
+    pub fn records_per_entry(&self) -> usize {
+        128 * (usize::from(self.extent_mask) + 1)
     }
 
     /// The track and sector number of the 512-byte sector `n` after the reserved tracks
@@ -1052,20 +1118,13 @@ impl AmsdosLayout {
     pub fn nb_blocs<D: Disc>(&self, disc: &D) -> usize {
         let tracks = usize::from(disc.nb_tracks_per_head().saturating_sub(self.reserved_tracks));
         self.blocs
-            .min(tracks * usize::from(self.sectors_per_track) / 2)
+            .min(tracks * usize::from(self.sectors_per_track) / usize::from(self.block_sectors))
             .min(256)
     }
 }
 
-/// Minimal information needed to access to twe two sectors of a given bloc
-#[allow(missing_docs)]
-#[derive(Debug)]
-struct BlocAccessInformation {
-    track1: u8,
-    sector1_id: u8,
-    track2: u8,
-    sector2_id: u8
-}
+/// Where the sectors of a bloc are: track and sector number
+type BlocAccessInformation = Vec<(u8, u8)>;
 
 /// http://cpctech.cpc-live.com/docs/manual/s968se09.pdf
 /// Current implementatin only focus on DATA format
@@ -1073,6 +1132,8 @@ struct BlocAccessInformation {
 #[derive(Debug)]
 pub struct AmsdosManagerMut<'dsk, D: Disc> {
     disc: &'dsk mut D,
+    /// `None`: the one of the disc's AMSDOS format
+    layout: Option<AmsdosLayout>,
     head: Head
 }
 
@@ -1092,7 +1153,16 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
     pub fn new_from_disc<S: Into<Head>>(disc: &'dsk mut D, head: S) -> Self {
         Self {
             disc,
+            layout: None,
             head: head.into()
+        }
+    }
+
+    /// A manager of a disc laid out as `layout` says, whatever its sector numbers
+    pub fn with_layout<S: Into<Head>>(disc: &'dsk mut D, head: S, layout: AmsdosLayout) -> Self {
+        Self {
+            layout: Some(layout),
+            ..Self::new_from_disc(disc, head)
         }
     }
 
@@ -1101,7 +1171,7 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
     }
 
     fn erase_entry(&mut self, entry: &AmsdosEntry) {
-        let (track, sector_id) = entry.track_and_sector(self.disc, self.head);
+        let (track, sector_id) = self.track_and_sector(entry);
 
         let mut sector = self
             .disc
@@ -1122,7 +1192,7 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
     pub fn update_entry(&mut self, entry: &AmsdosEntry) {
         // TODO refactor
         // compute the track/sector
-        let (track, sector_id) = entry.track_and_sector(self.disc, self.head);
+        let (track, sector_id) = self.track_and_sector(entry);
 
         // eprintln!("head:{:?} track: {} sector: {}", &self.head, track, sector_id);
         let mut sector = self
@@ -1197,7 +1267,12 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
 
         let mut file_pos = 0;
         let file_size = content.len();
-        let mut nb_entries = 0;
+        let mut nb_entries: usize = 0;
+        let layout = {
+            let nonmut: AmsdosManagerNonMut<'_, D> = (&*self).into();
+            nonmut.layout()?
+        };
+        let block_size = layout.block_size();
 
         let mut available_blocs = {
             let nonmut: AmsdosManagerNonMut<'_, D> = (&*self).into();
@@ -1214,20 +1289,17 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
 
             // eprintln!("Will use entry  {entry_idx}");
             //      println!("Select entry {}", entry_idx);
-            let entry_num_page = nb_entries;
+            let records = (file_size - file_pos)
+                .div_ceil(128)
+                .min(layout.records_per_entry());
+            // an entry is numbered by the last of the 16K extents it holds, and counts the
+            // records of that one
+            let last_extent = records.saturating_sub(1) / 128;
+            let entry_num_page = nb_entries * (usize::from(layout.extent_mask) + 1) + last_extent;
+            let page_size = records - last_extent * 128;
             nb_entries += 1;
 
-            // TODO need to find and comment why there is such strange maths
-            let page_size = {
-                let mut size = (file_size - file_pos + 127) >> 7;
-                if size > 128 {
-                    size = 128;
-                }
-                size
-            };
-
-            // //Nombre de blocs=TaillePage/8 arrondi par le haut
-            let nb_blocs = (page_size + 7) >> 3;
+            let nb_blocs = records.div_ceil(block_size / 128);
             let chosen_blocs = {
                 let mut chosen_blocs = [BlocIdx::default(); 16];
                 for current_chosen_bloc in chosen_blocs.iter_mut().take(nb_blocs) {
@@ -1242,13 +1314,13 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
                     self.update_bloc(
                         bloc_idx,
                         &AmsdosManagerNonMut::<'dsk, D>::padding(
-                            &content[file_pos..(file_pos + 2 * DATA_SECTOR_SIZE).min(file_size)],
-                            2 * DATA_SECTOR_SIZE
+                            &content[file_pos..(file_pos + block_size).min(file_size)],
+                            block_size
                         )
                     )?;
                     // eprintln!("Has updated  bloc {:?}", bloc_idx);
 
-                    file_pos += 2 * DATA_SECTOR_SIZE;
+                    file_pos += block_size;
                 }
                 chosen_blocs
             };
@@ -1259,7 +1331,7 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
                 file_name: filename,
                 read_only: is_read_only,
                 system: is_system,
-                num_page: entry_num_page,
+                num_page: entry_num_page as u8,
                 page_size: page_size as u8,
                 blocs: chosen_blocs
             };
@@ -1271,37 +1343,43 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
     /// Write bloc content on disc. One bloc use 2 sectors
     /// Implementation is stolen to iDSK
     pub fn update_bloc(&mut self, bloc_idx: BlocIdx, content: &[u8]) -> Result<(), String> {
-        assert!(bloc_idx.is_valid());
+        let block_size = self.layout_size()?;
+        assert_eq!(content.len(), block_size);
 
-        // More tests are needed to check if it can work without that
-        assert_eq!(content.len(), DATA_SECTOR_SIZE * 2);
-
-        let access_info = self
+        let sectors = self
             .bloc_access_information(bloc_idx)
             .map_err(|e| e.to_string())?;
 
-        // Copy in first sector
-        self.disc.sector_write_bytes(
-            self.head,
-            access_info.track1,
-            access_info.sector1_id,
-            &content[0..DATA_SECTOR_SIZE]
-        )?;
-
-        // Copy in second sector
-        self.disc.sector_write_bytes(
-            self.head,
-            access_info.track2,
-            access_info.sector2_id,
-            &content[DATA_SECTOR_SIZE..2 * DATA_SECTOR_SIZE]
-        )?;
+        for ((track, sector_id), bytes) in sectors.into_iter().zip(content.chunks(DATA_SECTOR_SIZE))
+        {
+            self.disc
+                .sector_write_bytes(self.head, track, sector_id, bytes)?;
+        }
         Ok(())
     }
 
-    fn erase_bloc(&mut self, bloc_idx: BlocIdx) -> Result<(), String> {
-        assert!(bloc_idx.is_valid());
+    fn current_layout(&self) -> Option<AmsdosLayout> {
+        self.layout
+            .or_else(|| AmsdosLayout::of(self.disc, self.head))
+    }
 
-        let content = vec![0xE5; DATA_SECTOR_SIZE * 2];
+    fn layout_size(&self) -> Result<usize, String> {
+        self.current_layout()
+            .map(|layout| layout.block_size())
+            .ok_or_else(|| "Disc has no formatted track 0: no AMSDOS layout".to_string())
+    }
+
+    /// Where the directory sector holding `entry` is
+    fn track_and_sector(&self, entry: &AmsdosEntry) -> (u8, u8) {
+        // the callers (erase_entry, update_entry) panic on an invalid disc
+        let layout = self
+            .current_layout()
+            .expect("disc has no formatted track 0");
+        layout.place(usize::from(entry.idx >> 4))
+    }
+
+    fn erase_bloc(&mut self, bloc_idx: BlocIdx) -> Result<(), String> {
+        let content = vec![0xE5; self.layout_size()?];
         self.update_bloc(bloc_idx, &content)
     }
 
@@ -1315,7 +1393,11 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
             .ok_or_else(|| AmsdosError::FileDoesNotExist(format!("{filename:?}")))?;
 
         if clear_sectors {
-            for b in entries.iter().flat_map(|e| e.used_blocs()) {
+            let layout = {
+                let nonmut: AmsdosManagerNonMut<'_, D> = (&*self).into();
+                nonmut.layout()?
+            };
+            for b in entries.iter().flat_map(|e| e.blocs_in(&layout)) {
                 self.erase_bloc(*b).map_err(AmsdosError::from)?;
             }
         }
@@ -1358,7 +1440,7 @@ impl<'dsk, D: Disc> AmsdosManagerMut<'dsk, D> {
         let first = entries
             .iter()
             .min_by_key(|e| e.num_page)
-            .and_then(|e| e.used_blocs().first().copied())
+            .and_then(|e| e.blocs.iter().copied().find(|b| b.is_valid()))
             .ok_or_else(|| AmsdosError::Various(format!("{filename:?} is empty")))?;
         let mut header = *header;
         header.update_checksum();
@@ -1423,6 +1505,7 @@ impl<'dsk, 'mngr: 'dsk, D: Disc> From<&'mngr AmsdosManagerMut<'dsk, D>>
     fn from(val: &'mngr AmsdosManagerMut<'dsk, D>) -> Self {
         AmsdosManagerNonMut {
             disc: val.disc,
+            layout: val.layout,
             head: val.head
         }
     }
@@ -1431,6 +1514,8 @@ impl<'dsk, 'mngr: 'dsk, D: Disc> From<&'mngr AmsdosManagerMut<'dsk, D>>
 #[derive(Debug)]
 pub struct AmsdosManagerNonMut<'dsk, D: Disc> {
     disc: &'dsk D,
+    /// `None`: the one of the disc's AMSDOS format
+    layout: Option<AmsdosLayout>,
     head: Head
 }
 
@@ -1443,7 +1528,16 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
     pub fn new_from_disc<S: Into<Head>>(disc: &'dsk D, head: S) -> Self {
         Self {
             disc,
+            layout: None,
             head: head.into()
+        }
+    }
+
+    /// A manager of a disc laid out as `layout` says, whatever its sector numbers
+    pub fn with_layout<S: Into<Head>>(disc: &'dsk D, head: S, layout: AmsdosLayout) -> Self {
+        Self {
+            layout: Some(layout),
+            ..Self::new_from_disc(disc, head)
         }
     }
 
@@ -1457,8 +1551,9 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
     /// This is useful for tools that need to work with the raw catalog data without parsing
     pub fn catalog_slice(&self) -> Result<Vec<u8>, AmsdosError> {
         let layout = self.layout()?;
-        let mut bytes = Vec::with_capacity(DIRECTORY_SIZE * 32);
-        for n in 0..4 {
+        let size = layout.directory_entries * 32;
+        let mut bytes = Vec::with_capacity(size);
+        for n in 0..size / DATA_SECTOR_SIZE {
             let (track, sector_id) = layout.place(n);
             bytes.extend(
                 self.disc
@@ -1488,7 +1583,8 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
 
     /// Where the directory and the blocs are, by the format of the disc
     pub fn layout(&self) -> Result<AmsdosLayout, AmsdosError> {
-        AmsdosLayout::of(self.disc, self.head).ok_or_else(|| {
+        let layout = self.layout.or_else(|| AmsdosLayout::of(self.disc, self.head));
+        layout.ok_or_else(|| {
             AmsdosError::Various("Disc has no formatted track 0: no AMSDOS layout".to_string())
         })
     }
@@ -1505,31 +1601,33 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
 
     /// The kilobytes free on the disc
     pub fn free_space(&self) -> Result<usize, AmsdosError> {
-        Ok(self.free_blocs()?.len() * DATA_SECTOR_SIZE * 2 / 1024)
+        Ok(self.free_blocs()?.len() * self.layout()?.block_size() / 1024)
     }
 
     /// Return the entries of the Amsdos catalog
     pub fn catalog(&self) -> Result<AmsdosEntries, AmsdosError> {
         let mut entries = Vec::new();
         let bytes = self.catalog_slice()?;
+        let layout = self.layout()?;
 
-        if bytes.len() < DIRECTORY_SIZE * 32 {
+        if bytes.len() < layout.directory_entries * 32 {
             return Err(AmsdosError::Various(format!(
                 "Catalog sectors only yielded {} bytes, need {}",
                 bytes.len(),
-                DIRECTORY_SIZE * 32
+                layout.directory_entries * 32
             )));
         }
 
-        for idx in 0..DIRECTORY_SIZE
-        // (bytes.len() / 32)
-        {
+        for idx in 0..layout.directory_entries {
             let entry_buffer = &bytes[(idx * 32)..(idx + 1) * 32];
             let entry = AmsdosEntry::from_buffer(idx as u8, array_ref!(entry_buffer, 0, 32));
             entries.push(entry);
         }
 
-        Ok(AmsdosEntries { entries })
+        Ok(AmsdosEntries {
+            entries,
+            block_kilobytes: layout.block_size() / 1024
+        })
     }
 
     /// Print the catalog on screen
@@ -1554,11 +1652,13 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
         filename: F
     ) -> Result<Option<Vec<AmsdosEntry>>, AmsdosError> {
         let filename = filename.into();
-        let entries = self
+        let mut entries = self
             .catalog()?
             .for_file(&filename)
             .map(Clone::clone)
             .collect::<Vec<_>>();
+        // the content is in the order of the extents, not of the directory
+        entries.sort_by_key(|entry| entry.num_page);
         if entries.is_empty() {
             Ok(None)
         }
@@ -1618,63 +1718,50 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
         &self,
         bloc_idx: BlocIdx
     ) -> Result<BlocAccessInformation, AmsdosError> {
-        assert!(bloc_idx.is_valid());
+        if !bloc_idx.is_valid() {
+            return Err(AmsdosError::Various(format!(
+                "Corrupted disc: {bloc_idx:?} is not a bloc of a file"
+            )));
+        }
 
         let layout = self.layout()?;
-        let first = usize::from(bloc_idx.value()) * 2;
-        let (track1, sector1_id) = layout.place(first);
-        let (track2, sector2_id) = layout.place(first + 1);
+        let per_bloc = usize::from(layout.block_sectors);
+        let first = usize::from(bloc_idx.value()) * per_bloc;
+        let sectors = (first..first + per_bloc)
+            .map(|n| layout.place(n))
+            .collect::<Vec<_>>();
 
-        if track2 > self.disc.nb_tracks_per_head().saturating_sub(1) {
+        let last_track = sectors.last().map_or(0, |&(track, _)| track);
+        if last_track > self.disc.nb_tracks_per_head().saturating_sub(1) {
             return Err(AmsdosError::Various(format!(
                 "Need to format track. [{:?}] => {} > {}",
                 bloc_idx,
-                track2,
+                last_track,
                 self.disc.nb_tracks_per_head().saturating_sub(1)
             )));
         }
 
-        Ok(BlocAccessInformation {
-            track1,
-            sector1_id,
-            track2,
-            sector2_id
-        })
+        Ok(sectors)
     }
 
     /// Read the content of the given bloc
     pub fn read_bloc(&self, bloc_idx: BlocIdx) -> Result<Vec<u8>, AmsdosError> {
-        assert!(bloc_idx.is_valid());
-        let access_info = self.bloc_access_information(bloc_idx)?;
+        let block_size = self.layout()?.block_size();
+        let mut content = Vec::with_capacity(block_size);
+        for (track, sector_id) in self.bloc_access_information(bloc_idx)? {
+            content.extend(
+                self.disc
+                    .sector_read_bytes(self.head, track, sector_id)
+                    .ok_or_else(|| {
+                        AmsdosError::Various(format!("Unable to read sector {track}/{sector_id}"))
+                    })?
+            );
+        }
 
-        let sector1_data = self
-            .disc
-            .sector_read_bytes(self.head, access_info.track1, access_info.sector1_id)
-            .ok_or_else(|| {
-                AmsdosError::Various(format!(
-                    "Unable to read sector {}/{}",
-                    access_info.track1, access_info.sector1_id
-                ))
-            })?;
-
-        let sector2_data = self
-            .disc
-            .sector_read_bytes(self.head, access_info.track2, access_info.sector2_id)
-            .ok_or_else(|| {
-                AmsdosError::Various(format!(
-                    "Unable to read sector {}/{}",
-                    access_info.track2, access_info.sector2_id
-                ))
-            })?;
-
-        let mut content = sector1_data;
-        content.extend(sector2_data);
-
-        if content.len() != DATA_SECTOR_SIZE * 2 {
+        if content.len() != block_size {
             return Err(AmsdosError::Various(format!(
-                "Corrupted disc: bloc sectors total {} bytes, expected {}",
-                content.len(),
-                DATA_SECTOR_SIZE * 2
+                "Corrupted disc: bloc sectors total {} bytes, expected {block_size}",
+                content.len()
             )));
         }
 
@@ -1683,12 +1770,13 @@ impl<'dsk, 'mng: 'dsk, D: Disc> AmsdosManagerNonMut<'dsk, D> {
 
     /// Read the content of the given entry
     pub fn read_entry(&self, entry: &AmsdosEntry) -> Result<Vec<u8>, AmsdosError> {
+        let layout = self.layout()?;
         let mut content = Vec::new();
-        for bloc_idx in entry.used_blocs() {
+        for bloc_idx in entry.blocs_in(&layout) {
             content.extend(self.read_bloc(*bloc_idx)?);
         }
         // the records of the entry (128 bytes each), not the end of its last bloc
-        content.truncate(usize::from(entry.page_size.min(0x80)) * 128);
+        content.truncate(entry.records(&layout) * 128);
         Ok(content)
     }
 }

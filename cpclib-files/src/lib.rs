@@ -1,9 +1,10 @@
 use cpclib_common::camino::{Utf8Path, Utf8PathBuf};
 use cpclib_common::itertools::Itertools;
-use cpclib_disc::amsdos::{
+use cpclib_amsdos::{
     AmsdosAddBehavior, AmsdosError, AmsdosFile, AmsdosFileName, AmsdosHeader
 };
 use cpclib_disc::disc::Disc;
+use cpclib_amsdos::AmsdosDisc as _;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::open_or_create_disc;
 use either::Either;

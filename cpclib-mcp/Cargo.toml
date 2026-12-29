@@ -24,6 +24,7 @@ cpclib-basmopt.workspace = true
 cpclib-dap = { workspace = true, default-features = false }
 cpclib-bndbuild = { workspace = true, default-features = false, features = ["rayon"] }
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 cpclib-sna = { workspace = true, default-features = false }
 cpclib-basic.workspace = true
 cpclib-runner = { workspace = true, default-features = false, features = ["screenshot"] }

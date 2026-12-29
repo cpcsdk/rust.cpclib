@@ -14,7 +14,7 @@ use cpclib_catart::entry::{
 use cpclib_catart::interpret::{Interpreter, Mode, display_screen_diff, screens_are_equal};
 use cpclib_common::event::EventObserver;
 use cpclib_common::num::Num;
-use cpclib_disc::amsdos::{AmsdosEntries, AmsdosManagerNonMut, BlocIdx};
+use cpclib_amsdos::{AmsdosEntries, AmsdosManagerNonMut, BlocIdx};
 use cpclib_disc::disc::Disc;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::{AnyDisc, open_disc};

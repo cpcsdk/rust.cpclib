@@ -38,6 +38,7 @@ cpclib-sna.workspace = true
 cpclib-tokens.workspace = true
 cpclib-z80flow.workspace = true
 cpclib-disc.workspace = true
+cpclib-amsdos.workspace = true
 fs-err.workspace = true
 cpclib-common.workspace = true
 cpclib-cpr.workspace = true
@@ -122,7 +123,7 @@ embedded-files = []
 indicatif = ["dep:indicatif"]
 rayon = ["cpclib-common/rayon", "dep:rayon-cond"]
 chardet = ["dep:chardetng"]
-hfe = ["cpclib-disc/hfe"]
+hfe = ["cpclib-disc/hfe", "cpclib-amsdos/hfe"]
 
 apultra = ["cpclib-crunchers/apultra"]
 bzpack = ["cpclib-crunchers/bzpack"]
