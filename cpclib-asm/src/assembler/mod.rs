@@ -8876,6 +8876,7 @@ impl Env {
                 let reg = arg2.get_indexregister16().unwrap();
                 add_index_register_code(&mut bytes, reg);
                 add_byte(&mut bytes, 0b0100_0110 | (dst << 3));
+                add_byte(&mut bytes, 0); // (IX) is (IX+0)
             }
             else if arg2.is_memory() {
                 // dst is A
@@ -9062,6 +9063,7 @@ impl Env {
                 };
                 let val = self.checked_byte(raw);
                 bytes.push(0x36);
+                bytes.push(0); // (IX) is (IX+0)
                 bytes.push(val);
             }
         }

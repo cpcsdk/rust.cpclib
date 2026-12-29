@@ -351,7 +351,6 @@ pub fn parse_ld_normal(
             alt((
                 alt((
                     parse_reg_address,
-                    parse_indexregister_address,
                     parse_indexregister_with_index,
                     parse_register_sp,
                     terminated(
@@ -400,8 +399,8 @@ fn parse_ld_normal_src(
             ))
             .parse_next(input)
         }
-        else if dst.is_address_in_register16() || dst.is_address_in_indexregister16() {
-            // by construction is t is HL/IX/IY
+        else if dst.is_address_in_register16() {
+            // by construction it is HL
             alt((parse_register8, parse_expr)).parse_next(input)
         }
         else if dst.is_register16() | dst.is_indexregister16() {
@@ -413,7 +412,6 @@ fn parse_ld_normal_src(
                 alt((
                     parse_indexregister_with_index,
                     parse_reg_address,
-                    parse_indexregister_address,
                     parse_address,
                     parse_register8,
                     parse_indexregister8,
@@ -425,7 +423,6 @@ fn parse_ld_normal_src(
             }
             else {
                 alt((
-                    parse_indexregister_address,
                     parse_indexregister_with_index,
                     parse_hl_address,
                     parse_address,
@@ -444,7 +441,6 @@ fn parse_ld_normal_src(
         }
         else if dst.is_indexregister8() {
             alt((
-                parse_indexregister_address,
                 parse_indexregister_with_index,
                 parse_hl_address,
                 parse_address,

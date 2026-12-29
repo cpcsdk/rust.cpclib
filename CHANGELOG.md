@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `basm` `LD r,(IX)` and `LD r,(IY)` (for `B`, `C`, `D`, `E`, `H` and `L`), `LD (IX),n` and `LD (IY),n` are read as `(IX+0)` and `(IY+0)`, as for the other instructions: they were assembled without the byte of the displacement, and the Z80 took the next one for it
+
 ## [0.12.1] - 2026-12-26
 
 ### Added
