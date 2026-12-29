@@ -40,11 +40,11 @@ fn ctx_and_span(code: &'static str) -> (Box<ParserContext>, Z80Span) {
 #[test]
 fn regression_ld_memory_ix() {
     let (_ctx_, span) = ctx_and_span("ld a, (ix)");
+    // `(ix)` is a fake instruction, assembled as `(ix+0)`
+    let token = parse_token(&mut span.into()).unwrap();
+    assert!(token.is_fake_instruction());
     assert_eq!(
-        parse_token(&mut span.into())
-            .unwrap()
-            .to_token()
-            .into_owned(),
+        token.warning_token().to_token().into_owned(),
         Token::OpCode(
             Mnemonic::Ld,
             Some(DataAccess::Register8(Register8::A)),
