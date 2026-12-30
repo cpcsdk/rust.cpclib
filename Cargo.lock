@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "arrayref",
@@ -2121,7 +2121,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-amsdos"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "arrayref",
  "camino-tempfile",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-amstrad-database"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "encoding_rs",
  "png 0.17.16",
@@ -2153,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-asm"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "aho-corasick",
  "arrayref",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-asmfmt"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "bon",
  "clap",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-asmoptim"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-basic"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "cfg-if",
@@ -2249,7 +2249,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-basm"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "build-deps",
  "built",
@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-basmdoc"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-basmopt"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "camino",
  "camino-tempfile",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-bdasm"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "clap",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-bemu-api"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "schemars 0.9.0",
  "serde",
@@ -2356,7 +2356,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-bndbuild"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anstyle",
  "anyhow",
@@ -2424,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-bndbuild-ratatui"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-bndbuild",
  "cpclib-runner",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-bndbuild-tauri"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "camino",
  "cfg-if",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-borgams"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "cpclib-common",
@@ -2471,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-build-argv-derive"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "quote 1.0.47",
  "syn 3.0.6",
@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-catalog"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "clap",
@@ -2497,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-catart"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "bon",
  "built",
@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-chunks"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-common",
  "delegate",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-common"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "bitfield",
  "bitflags 2.13.2",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-cpr"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-chunks",
  "cpclib-common",
@@ -2557,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-cprcli"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "colored",
  "cpclib-common",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-crunch"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "camino-tempfile",
@@ -2587,7 +2587,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-crunchers"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "cc",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-csl"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "codespan-reporting 0.13.1",
  "cpclib-common",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-cslcli"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-dap"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "camino",
  "camino-tempfile",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-disc"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "arrayref",
  "built",
@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-emucontrol"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-files"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-amsdos",
  "cpclib-common",
@@ -2697,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-image"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "as-slice",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-imgconverter"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "built",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-integration-tests"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "clap",
  "cpclib-basm",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-locomotive"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "clap",
  "cpclib-amsdos",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-lsp"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "camino",
@@ -2821,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-macros"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-mcp"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "base64 0.22.1",
  "camino",
@@ -2873,14 +2873,14 @@ dependencies = [
 
 [[package]]
 name = "cpclib-ocr"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "cpclib-orgams-ascii"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-common",
  "cpclib-tokens",
@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-parados"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-amsdos",
  "cpclib-disc",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-project"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "camino",
  "camino-tempfile",
@@ -2920,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-python"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "base64 0.22.1",
  "bon",
@@ -2957,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-rasm-basm-tests"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "build-deps",
@@ -2970,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-runner"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "base64 0.22.1",
  "bon",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-sna"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "camino-tempfile",
@@ -3028,7 +3028,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-snacli"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-common",
  "cpclib-sna",
@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-sprite-compiler"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "bon",
  "cpclib-asm",
@@ -3047,7 +3047,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-tokens"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "ahash 0.8.12",
  "beef",
@@ -3067,7 +3067,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-visual-bndbuild"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "built",
  "camino",
@@ -3086,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-wasm"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "console_error_panic_hook",
  "cpclib-asm",
@@ -3100,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-xfer"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "arrayref",
  "built",
@@ -3121,7 +3121,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-xfertool"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "anyhow",
  "arrayref",
@@ -3150,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "cpclib-z80emu"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cfg-if",
  "cpclib-asm",
@@ -3164,14 +3164,14 @@ dependencies = [
 
 [[package]]
 name = "cpclib-z80flow"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-tokens",
 ]
 
 [[package]]
 name = "cpclib-z80flow-tests"
-version = "0.12.2"
+version = "0.13.2"
 dependencies = [
  "cpclib-asm",
  "cpclib-tokens",
@@ -6007,27 +6007,14 @@ dependencies = [
  "color_quant",
  "exr",
  "gif",
- "image-webp",
  "moxcms",
  "num-traits",
  "png 0.18.1",
- "qoi",
  "ravif",
  "rayon",
- "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
-]
-
-[[package]]
-name = "image-webp"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
-dependencies = [
- "byteorder-lite",
- "quick-error",
 ]
 
 [[package]]
@@ -9808,15 +9795,6 @@ dependencies = [
  "proc-macro2 1.0.107",
  "quote 1.0.47",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "qoi"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
-dependencies = [
- "bytemuck",
 ]
 
 [[package]]

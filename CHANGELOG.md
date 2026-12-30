@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The image tools read and write PNG (APNG included), GIF, JPEG and BMP only: the other formats of the `image` crate are no longer built, its AVIF encoder among them, which weighed several MB in every program that handles a picture
 - `basm` `(IX)` and `(IY)` without a displacement are fake instructions in every instruction but `JP`: they are assembled as `(IX+0)` and `(IY+0)`, with the warning of the fake instructions (the `fake-instruction` category, which can be disabled)
 
 ### Fixed
