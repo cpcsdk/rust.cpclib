@@ -2,38 +2,31 @@ use std::fmt::Display;
 use std::io;
 use std::io::Write;
 use std::ops::Deref;
-use std::str::FromStr;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
+use cpclib_amsdos::{AmsdosDisc as _, AmsdosError, AmsdosFile, AmsdosFileName, AmsdosHeader};
 use cpclib_asm::AssemblingOptionFlags;
 use cpclib_asm::assembler::file::get_filename_to_read;
-use cpclib_asm::assembler::listing_output::{
-    DEFAULT_LISTING_LINE_TEMPLATE, ListingAddressRadix, ListingOutputFormat, ListingOutputKind,
-    ListingSourceFileOutputMode
-};
+use cpclib_asm::assembler::listing_output::ListingOutputKind;
 use cpclib_asm::preamble::file::read_source;
 use cpclib_asm::preamble::symbols_output::SymbolOutputFormat;
 use cpclib_asm::preamble::*;
 use cpclib_asm::progress::{Progress, normalize};
 use cpclib_common::camino::Utf8Path;
-use cpclib_common::clap;
-use cpclib_common::clap::builder::{PossibleValue, PossibleValuesParser};
-use cpclib_common::clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, ValueHint};
 use cpclib_common::itertools::Itertools;
 use cpclib_common::winnow::Parser;
 use cpclib_common::winnow::combinator::alt;
-use cpclib_amsdos::{AmsdosError, AmsdosFile, AmsdosFileName, AmsdosHeader};
 use cpclib_disc::disc::Disc;
-use cpclib_amsdos::AmsdosDisc as _;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::open_disc;
 #[cfg(feature = "xferlib")]
 use cpclib_xfer::CpcXfer;
-use enumflags2::BitFlags;
 use file::AnyFileNameOwned;
 use fs_err::File;
 
-use crate::embedded::EmbeddedFiles;
+pub mod cmdline;
+
+pub use cmdline::{BasmArgs, build_args_parser};
 
 pub mod built_info {
     include!(concat!(env!("OUT_DIR"), "/built.rs"));
@@ -139,47 +132,21 @@ impl From<AmsdosError> for BasmError {
     }
 }
 
-/// Collect every `--disable-warning <category>` value into a `BitFlags` -
-/// shared by `parse` (needs it for `ParserOptions`, since `FakeInstruction`/
-/// `RedundantAccumulatorPrefix` are detected in the parser itself) and
-/// `assemble` (needs it for `AssemblingOptions`, for `OverrideMemory`/
-/// `Overflow` - only known at real assemble time).
-fn disabled_warning_categories_from_matches(matches: &ArgMatches) -> BitFlags<WarningCategory> {
-    let mut disabled = BitFlags::empty();
-    if let Some(categories) = matches.get_many::<String>("DISABLE_WARNING_CATEGORY") {
-        for category in categories {
-            let category = match category.as_str() {
-                "fake-instruction" => WarningCategory::FakeInstruction,
-                "redundant-accumulator-prefix" => WarningCategory::RedundantAccumulatorPrefix,
-                "override-memory" => WarningCategory::OverrideMemory,
-                "overflow" => WarningCategory::Overflow,
-                "real-value-truncated" => WarningCategory::PrecisionLoss,
-                _ => unreachable!("value_parser restricts this to the five known categories")
-            };
-            disabled.insert(category);
-        }
-    }
-    disabled
-}
-
 /// Parse the given code.
 /// TODO read options to configure the search path
-pub fn parse(matches: &ArgMatches) -> Result<(LocatedListing, ParserOptions), BasmError> {
+pub fn parse(args: &BasmArgs) -> Result<(LocatedListing, ParserOptions), BasmError> {
     let inline_fname = "<inline code>";
-    let filename = matches
-        .get_one::<String>("INPUT")
-        .map(AsRef::as_ref)
-        .unwrap_or(inline_fname);
+    let filename = args.input.as_deref().unwrap_or(inline_fname);
 
-    let show_progress = matches.get_flag("PROGRESS");
+    let show_progress = args.progress;
 
     // prepare the context for the included directories
     let mut options = ParserOptions::default();
-    options.set_dotted_directives(matches.get_flag("DOTTED_DIRECTIVES"));
+    options.set_dotted_directives(args.dotted_directives);
     options.show_progress = show_progress;
-    options.set_disabled_warning_categories(disabled_warning_categories_from_matches(matches));
+    options.set_disabled_warning_categories(args.disabled_warning_categories());
 
-    if matches.get_flag("ORGAMS") {
+    if args.orgams {
         options.set_flavor(AssemblerFlavor::Orgams);
     }
 
@@ -194,28 +161,26 @@ pub fn parse(matches: &ArgMatches) -> Result<(LocatedListing, ParserOptions), Ba
         options.add_search_path(cwd)?;
     }
     let _ = options.add_search_path_from_file(filename); // we ignore the potential error
-    if let Some(directories) = matches.get_many::<String>("INCLUDE_DIRECTORIES") {
-        for directory in directories {
-            if !Utf8Path::new(directory).is_dir() {
-                return Err(BasmError::NotAValidDirectory {
-                    path: directory.to_owned()
-                });
-            }
-            options.add_search_path(directory)?;
+    for directory in &args.include_directories {
+        if !Utf8Path::new(directory).is_dir() {
+            return Err(BasmError::NotAValidDirectory {
+                path: directory.to_owned()
+            });
         }
+        options.add_search_path(directory)?;
     }
 
     let mut builder = options.clone().context_builder();
 
     // get the source code if any
-    let (builder, code) = if matches.contains_id("INPUT") {
+    let (builder, code) = if args.input.is_some() {
         builder = builder.set_current_filename(filename);
         let fname = get_filename_to_read(filename, &options, None)?;
 
         let src = read_source(fname, &options)?;
         (builder, src)
     }
-    else if let Some(code) = matches.get_one::<String>("INLINE") {
+    else if let Some(code) = &args.inline {
         (builder.set_context_name("INLINED CODE"), format!(" {code}"))
     }
     else {
@@ -249,143 +214,137 @@ pub fn parse(matches: &ArgMatches) -> Result<(LocatedListing, ParserOptions), Ba
 /// Assemble the given code
 /// TODO use options to configure the base symbole table
 pub fn assemble(
-    matches: &ArgMatches,
+    args: &BasmArgs,
     listing: &LocatedListing,
     parse_options: ParserOptions,
     o: Arc<dyn EnvEventObserver>
 ) -> Result<Env, BasmError> {
-    let _show_progress = matches.get_flag("PROGRESS");
+    let _show_progress = args.progress;
 
     let mut assemble_options = AssemblingOptions::default();
 
-    assemble_options.set_case_sensitive(!matches.get_flag("CASE_INSENSITIVE"));
-    if matches.get_flag("DISABLE_WARNINGS") {
+    assemble_options.set_case_sensitive(!args.case_insensitive);
+    if args.disable_warnings {
         assemble_options.disable_warnings();
     }
-    for category in disabled_warning_categories_from_matches(matches).iter() {
+    for category in args.disabled_warning_categories().iter() {
         assemble_options.disable_warning_category(category);
     }
 
-    assemble_options.set_force_void(!matches.get_flag("NO_FORCED_VOID"));
-    assemble_options.set_debug(matches.get_flag("DEBUG"));
-    assemble_options.set_forbid_memory_override(matches.get_flag("FORBID_MEMORY_OVERRIDE"));
-    let dry_run = matches.get_flag("DRY_RUN");
+    assemble_options.set_force_void(!args.no_forced_void);
+    assemble_options.set_debug(args.debug);
+    assemble_options.set_forbid_memory_override(args.forbid_memory_override);
+    let dry_run = args.dry_run;
     assemble_options.set_dry_run(dry_run);
 
-    assemble_options.set_double_sided_disc(matches.get_flag("DOUBLE_SIDED_DISC"));
+    assemble_options.set_double_sided_disc(args.double_sided_disc);
 
-    if matches.get_flag("OVERRIDE") {
+    if args.override_file {
         assemble_options
             .set_save_behavior(cpclib_amsdos::AmsdosAddBehavior::ReplaceAndEraseIfPresent);
     }
-    else if matches.get_flag("BACKUP") {
+    else if args.backup {
         assemble_options.set_save_behavior(cpclib_amsdos::AmsdosAddBehavior::BackupIfPresent);
     }
     else {
         assemble_options.set_save_behavior(cpclib_amsdos::AmsdosAddBehavior::FailIfPresent);
     }
 
-    if let Some(chunks) = matches.get_many::<String>("NO_SNA_CHUNK") {
-        for chunk in chunks {
-            let flag = AssemblingOptionFlags::from_chunk(chunk).unwrap();
-            assemble_options.set_flag(flag, false);
-        }
+    for chunk in &args.no_sna_chunks {
+        let flag = AssemblingOptionFlags::from_chunk(chunk).unwrap();
+        assemble_options.set_flag(flag, false);
     }
 
     assemble_options.set_flag(
         AssemblingOptionFlags::RemuInFile,
-        matches.get_one::<String>("REMU_OUTPUT").is_some()
+        args.remu_output.is_some()
     );
     assemble_options.set_flag(
         AssemblingOptionFlags::WabpInFile,
-        matches.get_one::<String>("WABP_OUTPUT").is_some()
+        args.wabp_output.is_some()
     );
     assemble_options.set_flag(
         AssemblingOptionFlags::BreakpointAsOpcode,
-        matches.get_flag("BREAKPOINT_AS_OPCODES")
+        args.breakpoint_as_opcodes
     );
-    assemble_options.set_flag(AssemblingOptionFlags::BrkLabels, !matches.get_flag("NO_BRK_LABELS"));
+    assemble_options.set_flag(AssemblingOptionFlags::BrkLabels, !args.no_brk_labels);
 
     // TODO add symbols if any
-    if let Some(files) = matches.get_many::<String>("LOAD_SYMBOLS") {
-        for path in files {
-            let file = Utf8Path::new(path);
-            if !file.is_file() {
-                return Err(BasmError::NotAValidFile {
-                    file: path.to_owned()
-                });
-            }
+    for path in &args.load_symbols {
+        let file = Utf8Path::new(path);
+        if !file.is_file() {
+            return Err(BasmError::NotAValidFile {
+                file: path.to_owned()
+            });
+        }
 
-            let content = file::read_source(file, &parse_options)?;
-            let builder = ParserContextBuilder::default().set_state(ParsingState::SymbolsLimited);
-            let listing = parse_z80_with_context_builder(&content, builder)?;
-            for token in listing.iter() {
-                if token.is_equ() {
-                    let symbol = token.equ_symbol();
-                    let value = token
-                        .equ_value()
-                        .eval()
-                        .map_err(|e| {
-                            let _span = token.possible_span().unwrap();
-                            let span = token.possible_span().unwrap();
-                            Box::new(e.locate(span.clone()))
-                        })
-                        .map_err(|e| BasmError::InvalidSymbolFile { msg: e.to_string() })?;
+        let content = file::read_source(file, &parse_options)?;
+        let builder = ParserContextBuilder::default().set_state(ParsingState::SymbolsLimited);
+        let listing = parse_z80_with_context_builder(&content, builder)?;
+        for token in listing.iter() {
+            if token.is_equ() {
+                let symbol = token.equ_symbol();
+                let value = token
+                    .equ_value()
+                    .eval()
+                    .map_err(|e| {
+                        let _span = token.possible_span().unwrap();
+                        let span = token.possible_span().unwrap();
+                        Box::new(e.locate(span.clone()))
+                    })
+                    .map_err(|e| BasmError::InvalidSymbolFile { msg: e.to_string() })?;
 
-                    assemble_options
-                        .symbols_mut()
-                        .assign_symbol_to_value(symbol, value)
-                        .map_err(|e| {
-                            let span = token.possible_span().unwrap();
-                            let e: AssemblerError = e.into();
-                            e.locate(span.clone())
-                        })
-                        .map_err(|e| BasmError::InvalidSymbolFile { msg: e.to_string() })?;
-                }
+                assemble_options
+                    .symbols_mut()
+                    .assign_symbol_to_value(symbol, value)
+                    .map_err(|e| {
+                        let span = token.possible_span().unwrap();
+                        let e: AssemblerError = e.into();
+                        e.locate(span.clone())
+                    })
+                    .map_err(|e| BasmError::InvalidSymbolFile { msg: e.to_string() })?;
             }
         }
     }
 
     // Get the variables definition
-    if let Some(definitions) = matches.get_many::<String>("DEFINE_SYMBOL") {
-        for definition in definitions {
-            let (symbol, value) = {
-                match definition.split_once("=") {
-                    Some((symbol, value)) => (symbol, value),
-                    None => (definition.as_str(), "1")
-                }
-            };
+    for definition in &args.defined_symbols {
+        let (symbol, value) = {
+            match definition.split_once("=") {
+                Some((symbol, value)) => (symbol, value),
+                None => (definition.as_str(), "1")
+            }
+        };
 
-            let ctx = ParserOptions::default()
-                .context_builder()
-                .set_context_name("BASM OPTIONS")
-                .build(value);
+        let ctx = ParserOptions::default()
+            .context_builder()
+            .set_context_name("BASM OPTIONS")
+            .build(value);
 
-            let span = Z80Span::new_extra(value, &ctx);
+        let span = Z80Span::new_extra(value, &ctx);
 
-            let value = if let Ok(value) = alt((string_expr, parse_value))
-                .parse(span.into())
-                .map_err(|_e| BasmError::InvalidArgument(format!(" unable to parse the constant definition.\nBe sure numbers are properly encoded or strings have quote escaped when launched from a shell.\n{definition}"))) {
+        let value = if let Ok(value) = alt((string_expr, parse_value))
+            .parse(span.into())
+            .map_err(|_e| BasmError::InvalidArgument(format!(" unable to parse the constant definition.\nBe sure numbers are properly encoded or strings have quote escaped when launched from a shell.\n{definition}"))) {
 
 
-                let value = value.eval()?;
-                assemble_options
-                    .symbols_mut()
-                    .assign_symbol_to_value(symbol, value.clone())
-                    .map_err(|_e| BasmError::InvalidArgument(definition.to_string()))?;
-                value
-            } else {
-                ExprResult::String(value.into())
-            };
+            let value = value.eval()?;
+            assemble_options
+                .symbols_mut()
+                .assign_symbol_to_value(symbol, value.clone())
+                .map_err(|_e| BasmError::InvalidArgument(definition.to_string()))?;
+            value
+        } else {
+            ExprResult::String(value.into())
+        };
 
-            o.emit_stdout(&format!("Assigned {value} to {symbol}"));
-        }
+        o.emit_stdout(&format!("Assigned {value} to {symbol}"));
     }
 
-    if let Some(dest) = matches.get_one::<String>("LISTING_OUTPUT")
+    if let Some(dest) = &args.listing_output
         && !dry_run
     {
-        let mut listing_format = listing_format_from_matches(matches)?;
+        let mut listing_format = args.listing_format();
         if listing_output_uses_html(dest) {
             listing_format.output_kind = ListingOutputKind::Html;
         }
@@ -408,8 +367,8 @@ pub fn assemble(
     // loses it. Asking second means both are wanted and both come out - the
     // text through the real writer, the map alongside it.
     let lines_in_snapshot =
-        matches.get_flag("SNAPSHOT") && assemble_options.get_flag(AssemblingOptionFlags::SnaSrcl);
-    if (matches.get_one::<String>("SOURCE_MAP_OUTPUT").is_some() || lines_in_snapshot) && !dry_run {
+        args.snapshot && assemble_options.get_flag(AssemblingOptionFlags::SnaSrcl);
+    if (args.source_map_output.is_some() || lines_in_snapshot) && !dry_run {
         assemble_options.record_source_map();
     }
 
@@ -431,7 +390,7 @@ pub fn assemble(
             }
 
             if let Some(remu) = remu
-                && let Some(fname) = matches.get_one::<String>("REMU_OUTPUT")
+                && let Some(fname) = &args.remu_output
             {
                 let content = remu.data();
                 fs_err::write(fname, content).map_err(|e| {
@@ -443,7 +402,7 @@ pub fn assemble(
             }
 
             if let Some(wabp) = wabp
-                && let Some(fname) = matches.get_one::<String>("WABP_OUTPUT")
+                && let Some(fname) = &args.wabp_output
             {
                 let content = wabp.data();
                 fs_err::write(fname, content).map_err(|e| {
@@ -462,11 +421,10 @@ pub fn assemble(
             }
         })?;
 
-    if let Some(dest) = matches.get_one::<String>("SYMBOLS_OUTPUT")
+    if let Some(dest) = &args.symbols_output
         && !dry_run
     {
-        let kind = matches.get_one::<String>("SYMBOLS_KIND").unwrap();
-        let kind = SymbolOutputFormat::from_str(kind).unwrap();
+        let kind = SymbolOutputFormat::from(args.symbols_kind);
         if dest == "-" {
             env.generate_symbols_output(&mut std::io::stdout(), kind)
         }
@@ -486,10 +444,10 @@ pub fn assemble(
         })?;
     }
 
-    if let Some(dest) = matches.get_one::<String>("SOURCE_MAP_OUTPUT")
+    if let Some(dest) = &args.source_map_output
         && !dry_run
     {
-        save_source_map(dest, &env, matches)?;
+        save_source_map(dest, &env, args)?;
     }
 
     if lines_in_snapshot && !dry_run {
@@ -504,7 +462,7 @@ pub fn assemble(
 /// The point of the file is to be read *instead of* assembling: a debug
 /// session that has this does not need to build the same program a second time
 /// to learn where its lines went.
-fn save_source_map(dest: &str, env: &Env, matches: &ArgMatches) -> Result<(), BasmError> {
+fn save_source_map(dest: &str, env: &Env, args: &BasmArgs) -> Result<(), BasmError> {
     use cpclib_asm::assembler::listing_output::SourceMapFile;
 
     let Some(map) = env.source_map()
@@ -533,12 +491,7 @@ fn save_source_map(dest: &str, env: &Env, matches: &ArgMatches) -> Result<(), Ba
 
     // Recorded verbatim: the same source tree with different `-D` values is a
     // different program, and nothing else in the file would show it.
-    let definitions = SourceMapFile::definitions_from_arguments(
-        matches
-            .get_many::<String>("DEFINE_SYMBOL")
-            .into_iter()
-            .flatten()
-    );
+    let definitions = SourceMapFile::definitions_from_arguments(&args.defined_symbols);
 
     // Everything a debugger would otherwise assemble this program to learn:
     // its own `BREAKPOINT` directives (no emulator adopts the ones a `.sna`
@@ -580,10 +533,10 @@ fn save_source_map(dest: &str, env: &Env, matches: &ArgMatches) -> Result<(), Ba
 fn save_binary_to_file(
     pc_filename: &str,
     binary: &[u8],
-    matches: &ArgMatches,
+    args: &BasmArgs,
     env: &Env
 ) -> Result<(), BasmError> {
-    if pc_filename.to_lowercase().ends_with(".sna") && !matches.get_flag("SNAPSHOT") {
+    if pc_filename.to_lowercase().ends_with(".sna") && !args.snapshot {
         env.observer().emit_stderr(
             "[WARNING] You are saving a file with .sna extension without using --sna flag"
         );
@@ -594,16 +547,14 @@ fn save_binary_to_file(
     let amsdos_filename = AmsdosFileName::try_from(any_fname.content_filename());
 
     // Raise an error if the filename is not compatible with the header
-    if (matches.get_flag("BINARY_HEADER") || matches.get_flag("BASIC_HEADER"))
-        && amsdos_filename.is_err()
-    {
+    if (args.binary_header || args.basic_header) && amsdos_filename.is_err() {
         return Err(BasmError::InvalidAmsdosFilename {
             filename: pc_filename.to_string()
         });
     }
 
     // Compute the headers if needed
-    let header = if matches.get_flag("BINARY_HEADER") || any_fname.use_image() {
+    let header = if args.binary_header || any_fname.use_image() {
         AmsdosHeader::compute_binary_header(
             &amsdos_filename.unwrap(),
             env.loading_address().unwrap(),
@@ -613,7 +564,7 @@ fn save_binary_to_file(
         .as_bytes()
         .to_vec()
     }
-    else if matches.get_flag("BASIC_HEADER") {
+    else if args.basic_header {
         AmsdosHeader::compute_basic_header(&amsdos_filename.unwrap(), binary)
             .as_bytes()
             .to_vec()
@@ -677,31 +628,31 @@ fn save_binary_to_file(
 
 /// Save the provided result
 /// TODO manage the various save options and delegate them with save commands
-pub fn save(matches: &ArgMatches, env: &Env) -> Result<(), BasmError> {
-    let show_progress = matches.get_flag("PROGRESS");
+pub fn save(args: &BasmArgs, env: &Env) -> Result<(), BasmError> {
+    let show_progress = args.progress;
     // `env.save_cpr`/`env.save_sna` already no-op under dry_run (the flag
     // travels with `env`'s own options, set in `assemble()`) — this local
     // copy is only needed to gate what `save()` does *outside* `Env`:
     // `save_binary_to_file`'s raw file/disc writes, and (real hardware!)
     // uploading to a physical M4 over `xferlib`.
-    let dry_run = matches.get_flag("DRY_RUN");
+    let dry_run = args.dry_run;
 
-    if matches.get_flag("SNAPSHOT")
-        && !matches.contains_id("TO_M4")
-        && !matches.contains_id("OUTPUT")
-    {
+    if args.snapshot && args.m4().is_none() && args.output.is_none() {
         return Err(BasmError::InvalidArgument(
             "You have not provided an output file name for the snapshot".to_owned()
         ));
     }
 
-    if matches.get_flag("CPR") {
-        let pc_filename = matches.get_one::<String>("OUTPUT").unwrap();
+    if args.cpr {
+        let pc_filename = args
+            .output
+            .as_ref()
+            .expect("clap wants an output for a cartridge");
         env.save_cpr(pc_filename.clone())?;
     }
-    else if matches.get_flag("SNAPSHOT") && matches.contains_id("OUTPUT") {
+    else if args.snapshot && args.output.is_some() {
         // Get the appropriate filename
-        let pc_filename = matches.get_one::<String>("OUTPUT").unwrap();
+        let pc_filename = args.output.as_ref().unwrap();
 
         env.save_sna(pc_filename.clone()).map_err(|e| {
             BasmError::Io {
@@ -711,7 +662,7 @@ pub fn save(matches: &ArgMatches, env: &Env) -> Result<(), BasmError> {
         })?;
 
         #[cfg(feature = "xferlib")]
-        if let Some(m4) = matches.get_one::<String>("TO_M4")
+        if let Some(m4) = args.m4()
             && !dry_run
         {
             #[cfg(feature = "indicatif")]
@@ -732,15 +683,12 @@ pub fn save(matches: &ArgMatches, env: &Env) -> Result<(), BasmError> {
             }
         }
     }
-    else if cfg!(feature = "xferlib")
-        && matches.contains_id("TO_M4")
-        && !matches.contains_id("OUTPUT")
-        && !dry_run
+    else if cfg!(feature = "xferlib") && args.m4().is_some() && args.output.is_none() && !dry_run
     {
         #[cfg(feature = "xferlib")]
         {
             let sna = env.sna();
-            let m4 = matches.get_one::<String>("TO_M4").unwrap();
+            let m4 = args.m4().unwrap();
 
             #[cfg(feature = "indicatif")]
             let bar = if show_progress {
@@ -760,14 +708,11 @@ pub fn save(matches: &ArgMatches, env: &Env) -> Result<(), BasmError> {
             }
         }
     }
-    else if matches.contains_id("OUTPUT")
-        || matches.get_flag("DB_LIST")
-        || env.output_filename().is_some()
-    {
+    else if args.output.is_some() || args.db_list || env.output_filename().is_some() {
         // Collect the produced bytes
         let binary = env.produced_bytes();
 
-        if matches.get_flag("DB_LIST") {
+        if args.db_list {
             let bytes = env.produced_bytes();
             if !bytes.is_empty() {
                 let listing = Listing::from(bytes.as_ref());
@@ -782,19 +727,19 @@ pub fn save(matches: &ArgMatches, env: &Env) -> Result<(), BasmError> {
         }
         else {
             // Collect filenames from both command-line and OUTPUT directive
-            let cmd_filename = matches.get_one::<String>("OUTPUT").map(|s| s.as_str());
+            let cmd_filename = args.output.as_deref();
             let directive_filename = env.output_filename();
 
             // Save to OUTPUT directive filename if present
             if let Some(directive_fname) = directive_filename {
-                save_binary_to_file(directive_fname, &binary, matches, env)?;
+                save_binary_to_file(directive_fname, &binary, args, env)?;
             }
 
             // Save to command-line filename if present and different from directive
             if let Some(cmd_fname) = cmd_filename {
                 // Only save if it's different from the directive filename (avoid saving twice to same file)
                 if directive_filename != Some(cmd_fname) {
-                    save_binary_to_file(cmd_fname, &binary, matches, env)?;
+                    save_binary_to_file(cmd_fname, &binary, args, env)?;
                 }
             }
         }
@@ -805,11 +750,11 @@ pub fn save(matches: &ArgMatches, env: &Env) -> Result<(), BasmError> {
 
 /// Launch the assembling of everythin
 pub fn process(
-    matches: &ArgMatches,
+    args: &BasmArgs,
     o: Arc<dyn EnvEventObserver>
 ) -> Result<(Env, Vec<Box<AssemblerError>>), BasmError> {
     // Handle the display of embedded files list
-    if matches.get_flag("LIST_EMBEDDED") {
+    if args.list_embedded {
         use crate::embedded::EmbeddedFiles;
         for fname in EmbeddedFiles::iter() {
             o.emit_stdout(&format!("{fname}"))
@@ -818,7 +763,7 @@ pub fn process(
     }
 
     // Handle the display of a specific embedded file
-    if let Some(fname) = matches.get_one::<String>("VIEW_EMBEDDED") {
+    if let Some(fname) = &args.view_embedded {
         use crate::embedded::EmbeddedFiles;
 
         match EmbeddedFiles::get(fname) {
@@ -834,14 +779,14 @@ pub fn process(
     }
 
     // standard assembling
-    let (listing, options) = parse(matches)?;
+    let (listing, options) = parse(args)?;
     // Any `PRINT_PARSE` the source hit is buffered, not printed live (see
     // `ParserOptions::print_parse_buffer`'s own doc) - flush it through this
     // caller's own observer now that parsing has actually finished.
     for line in options.print_parse_buffer.lock().unwrap().drain(..) {
         o.emit_stdout(&format!("{line}\n"));
     }
-    let env = assemble(matches, &listing, options, o.clone()).map_err(move |error| {
+    let env = assemble(args, &listing, options, o.clone()).map_err(move |error| {
         BasmError::ErrorWithListing {
             error: Box::new(error),
             listing: Box::new(listing)
@@ -852,7 +797,7 @@ pub fn process(
     // warnings.extend_from_slice(env.warnings());
     let warnings: Vec<Box<AssemblerError>> = env.warnings().iter().cloned().map(Box::new).collect();
 
-    if matches.get_flag("WERROR") && !warnings.is_empty() {
+    if args.werror && !warnings.is_empty() {
         const KEPT: usize = 10;
 
         if warnings.len() > KEPT {
@@ -870,414 +815,13 @@ pub fn process(
         .into())
     }
     else {
-        save(matches, &env)?;
+        save(args, &env)?;
         Ok((env, warnings))
     }
 }
 
-static EMBEDDED_FILES_NAME: LazyLock<Vec<String>> =
-    LazyLock::new(|| EmbeddedFiles::iter().map(|s| s.into_owned()).collect_vec());
-static EMBEDDED_FILES: LazyLock<Vec<PossibleValue>> = LazyLock::new(|| {
-    EMBEDDED_FILES_NAME
-        .iter()
-        .map(|s| PossibleValue::from(s.as_str()))
-        .collect_vec()
-});
-
-fn listing_format_from_matches(matches: &ArgMatches) -> Result<ListingOutputFormat, BasmError> {
-    let mut format = ListingOutputFormat::default();
-
-    if let Some(template) = matches.get_one::<String>("LISTING_LINE_TEMPLATE") {
-        format.listing_line_template = template.to_string();
-    }
-
-    if let Some(radix) = matches.get_one::<String>("LISTING_ADDRESS_RADIX") {
-        format.address_radix = match radix.as_str() {
-            "hex" => ListingAddressRadix::Hex,
-            "dec" => ListingAddressRadix::Dec,
-            value => {
-                return Err(BasmError::InvalidArgument(format!(
-                    "Invalid listing address radix {value}. Expected hex or dec"
-                )));
-            }
-        };
-    }
-
-    if let Some(bytes_per_line) = matches.get_one::<usize>("LISTING_BYTES_PER_LINE") {
-        format.bytes_per_line = *bytes_per_line;
-    }
-
-    if matches.get_flag("LISTING_NO_LINE_NUMBERS") {
-        format.show_line_numbers = false;
-    }
-
-    if matches.get_flag("LISTING_NO_PHYSICAL_ADDRESS") {
-        format.show_physical_address = false;
-    }
-
-    if let Some(source_mode) = matches.get_one::<String>("LISTING_SOURCE_MODE") {
-        format.source_file_output_mode = match source_mode.as_str() {
-            "none" => ListingSourceFileOutputMode::None,
-            "header" => ListingSourceFileOutputMode::Header,
-            "filemap" => ListingSourceFileOutputMode::FileMap,
-            value => {
-                return Err(BasmError::InvalidArgument(format!(
-                    "Invalid listing source mode {value}. Expected none, header or filemap"
-                )));
-            }
-        };
-    }
-
-    Ok(format)
-}
-
 fn listing_output_uses_html(dest: &str) -> bool {
     dest.to_ascii_lowercase().ends_with(".html")
-}
-
-/// Generated the clap Commands
-pub fn build_args_parser() -> clap::Command {
-    let cmd = Command::new("basm")
-					.author("Krusty/Benediction")
-                    .version(built_info::PKG_VERSION)
-					.about("Benediction ASM -- z80 assembler that mainly targets Amstrad CPC")
-                    .after_help("Still a Work In Progress assembler")
-                    .arg(
-                        Arg::new("INLINE")
-                            .help("Z80 code is provided inline")
-                            .long("inline")
-                    )
-                    .arg(
-						Arg::new("INPUT")
-							.help("Input file to read.")
-                            .value_hint(ValueHint::FilePath)
-                            .action(ArgAction::Set)
-                    )
-
-					.arg(
-                        Arg::new("DB_LIST")
-                        .help("Write a db list on screen (usefull to get the value of an opcode)")
-                        .long("db")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(Arg::new("LISTING_OUTPUT")
-                        .help("Filename of the listing output.")
-                        .long("lst")
-                        .value_hint(ValueHint::FilePath)
-                    )
-                    .arg(Arg::new("SOURCE_MAP_OUTPUT")
-                        .help("Filename of the source map output (JSON).")
-                        .long_help("Filename of the source map output (JSON).\n\
-\n\
-Records which address every source line was assembled to, with its columns and \
-page, plus the symbol table. A debugger given this file does not have to \
-assemble the program again to know where its lines went.")
-                        .long("sourcemap")
-                        .value_hint(ValueHint::FilePath)
-                    )
-                    .arg(Arg::new("LISTING_LINE_TEMPLATE")
-                        .help("Template used to render listing lines")
-                        .long_help("Template used to render listing lines. When omitted, the default template is:\n\
-{A} {P} {C} {L4} {S} | {SR}\n\
-\n\
-Supported placeholders:\n\
-{A}: Instruction address (formatted with --lst-address-radix and width settings).\n\
-{P}: Physical address column (empty when --lst-no-physical-address is used).\n\
-{C}: Emitted opcodes for the current rendered chunk, as hex bytes separated by spaces.\n\
-{CX}: Like {C}, padded with spaces up to --lst-bytes-per-line width (8 by default).\n\
-{F}: Zero-based source file index (root source file is 0, then include order).\n\
-{F2}: Like {F}, right-aligned on width 2.\n\
-{F3}: Like {F}, right-aligned on width 3.\n\
-{L}: Source line number (starting at 1). Empty when --lst-no-line-numbers is used.\n\
-{L3}: Like {L}, right-aligned on width 3.\n\
-{L4}: Like {L}, right-aligned on width 4.\n\
-{L5}: Like {L}, right-aligned on width 5.\n\
-{S}: Source code text for the emitted line after listing-time pattern expansion (for example {{line}} -> 0), trimmed on the left and capped to 80 characters.\n\
-{SR}: Raw source code text for the emitted line (before expansion), trimmed on the left and capped to 80 characters.\n\
-\n\
-If a placeholder appears multiple times in the template, only the first occurrence is rendered and subsequent occurrences are ignored.")
-                        .long("lst-template")
-                        .default_value(DEFAULT_LISTING_LINE_TEMPLATE)
-                        .requires("LISTING_OUTPUT")
-                    )
-                    .arg(Arg::new("LISTING_SOURCE_MODE")
-                        .help("How source file names are rendered in listing output")
-                        .long("lst-source-mode")
-                        .value_parser(["none", "header", "filemap"])
-                        .default_value("header")
-                        .requires("LISTING_OUTPUT")
-                    )
-                    .arg(Arg::new("LISTING_ADDRESS_RADIX")
-                        .help("Radix used to format listing addresses")
-                        .long("lst-address-radix")
-                        .value_parser(["hex", "dec"])
-                        .default_value("hex")
-                        .requires("LISTING_OUTPUT")
-                    )
-                    .arg(Arg::new("LISTING_BYTES_PER_LINE")
-                        .help("Number of machine-code bytes emitted per listing line")
-                        .long("lst-bytes-per-line")
-                        .value_parser(clap::value_parser!(usize))
-                        .requires("LISTING_OUTPUT")
-                    )
-                    .arg(Arg::new("LISTING_NO_LINE_NUMBERS")
-                        .help("Hide source line numbers in listing output")
-                        .long("lst-no-line-numbers")
-                        .action(ArgAction::SetTrue)
-                        .requires("LISTING_OUTPUT")
-                    )
-                    .arg(Arg::new("LISTING_NO_PHYSICAL_ADDRESS")
-                        .help("Hide physical address column in listing output")
-                        .long("lst-no-physical-address")
-                        .action(ArgAction::SetTrue)
-                        .requires("LISTING_OUTPUT")
-                    )
-                    .arg(Arg::new("REMU_OUTPUT")
-                        .help("Filename to store the remu file used by Ace to import label and debug information")
-                        .long("remu")
-                        .alias("ace")
-                        .value_hint(ValueHint::FilePath)
-                    )
-                    .arg(Arg::new("WABP_OUTPUT")
-                            .help("Filename to stare the WABP file use to provide Winape breakpoints")
-                            .long("wabp")
-                            .value_hint(ValueHint::FilePath)
-                    )
-                    .arg(Arg::new("BREAKPOINT_AS_OPCODES")
-                        .help("Breakpoints are stored as opcodes (mainly interesting for winape emulation)")
-                        .long("breakpoint-as-opcode")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(Arg::new("NO_BRK_LABELS")
-                        .help("Labels named BRK... (or @BRK..., or a local .BRK...) are not breakpoints (by default they are, as in rasm)")
-                        .long("no-brk-labels")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(Arg::new("SYMBOLS_OUTPUT")
-                        .help("Filename of the output symbols file.")
-                        .long("sym")                      
-                        .value_hint(ValueHint::FilePath)
-                    )
-                    .arg(Arg::new("SYMBOLS_KIND")                        
-                        .help("Format of the output symbols file")
-                        .long("sym_kind")
-                        .value_parser(["winape", "basm"])
-                        .default_value("basm")
-                    )
-					.arg(
-						Arg::new("OUTPUT")
-							.help("Filename of the output.")
-							.short('o')
-                            .num_args(1)
-							.long("output")
-                            .value_hint(ValueHint::FilePath)
-                            .allow_hyphen_values(true)
-					)
-                    .group(
-                        ArgGroup::new("ANY_OUTPUT")
-                            .args(["DB_LIST", "OUTPUT"])
-                            .required(false)
-                    )
-					.arg(
-						Arg::new("BASIC_HEADER")
-							.help("Request a Basic header (the very first instruction has to be the LOCOMOTIVE directive).")
-							.long("basic")
-							.alias("basicheader")
-                            .action(ArgAction::SetTrue)
-					)
-					.arg(
-						Arg::new("BINARY_HEADER")
-							.help("Request a binary header")
-							.long("binary")
-							.alias("header")
-							.alias("binaryheader")
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("CPR")
-                         .help("Generate a CPR")
-                         .long("cartridge")
-                         .alias("cpr")
-                         .action(ArgAction::SetTrue)
-                         .requires("OUTPUT")
-                    )
-                    .arg(
-                        Arg::new("SNAPSHOT")
-                            .help("Generate a snapshot")
-                            .long("snapshot")
-                            .alias("sna")
-                            .action(ArgAction::SetTrue)
-                            .conflicts_with("CPR")
-                    )
-                    .arg(
-                        Arg::new("NO_SNA_CHUNK")
-                            .help("Deactivate some snapshot chunks (comma separated)")
-                            .long("nochunk")
-                            .value_delimiter(',')
-                            .value_names(["CODE"])
-                            .value_parser(["BRKC", "BRKS", "REMU", "SRCL", "SYMB"])
-                    )
-					.arg(
-						Arg::new("CASE_INSENSITIVE")
-							.help("Configure the assembler to be case insensitive.")
-							.long("case-insensitive")
-							.short('i')
-                            .action(ArgAction::SetTrue)
-					)
-                    .arg(
-                        Arg::new("DISABLE_WARNINGS")
-                            .help("Do not generate warnings")
-                            .long("disable-warnings")
-                            .alias("no-warnings")
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("DISABLE_WARNING_CATEGORY")
-                            .help("Disable one specific class of warning, without disabling the others (repeatable)")
-                            .long("disable-warning")
-                            .action(ArgAction::Append)
-                            .number_of_values(1)
-                            .value_parser([
-                                "fake-instruction",
-                                "redundant-accumulator-prefix",
-                                "override-memory",
-                                "overflow",
-                                "real-value-truncated"
-                            ])
-                    )
-                    .arg(
-                        Arg::new("DOTTED_DIRECTIVES")
-                            .help("Expect directives to by prefixed with a dot")
-                            .long("directives-prefixed-by-dot")
-                            .short('d')
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("INCLUDE_DIRECTORIES")
-                            .help("Provide additional directories used to search files")
-                            .long("include")
-                            .short('I')
-                            .action(ArgAction::Append)
-                            .number_of_values(1)
-                            .value_hint(ValueHint::DirPath)
-                    )
-                    .arg(
-                        Arg::new("DEFINE_SYMBOL")
-                            .help("Provide a symbol with its value (default set to 1)")
-                            .long("define")
-                            .short('D')
-                            .action(ArgAction::Append)
-                            .number_of_values(1)
-                    )
-                    .arg(
-                        Arg::new("NO_FORCED_VOID")
-                        .help("By default (void) is mandatory on macro without parameters. This option disable this behavior")
-                        .long("no-forced-void")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("DEBUG")
-                        .help("Trace more information to help debug")
-                        .long("debug")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("DRY_RUN")
-                        .help("Assemble normally but write nothing to disk (no output/listing/symbols file, no BUILDSNA/BUILDCPR, no SAVE/WRITE) and never upload to a real M4. Useful to check a file compiles without producing/touching any output.")
-                        .long("dry-run")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("FORBID_MEMORY_OVERRIDE")
-                        .help("Forbid memory override (convert warnings to errors)")
-                        .long("forbid-memory-override")
-                        .alias("no-override")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("OVERRIDE")
-                        .help("Override file when already stored in a disc")
-                        .long("override")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("BACKUP")
-                            .help("Backup an existing file when saved on disc")
-                            .long("backup")
-                            .conflicts_with("OVERRIDE")
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("DOUBLE_SIDED_DISC")
-                            .help("A disc built by SAVE is double sided (two AMSDOS sides, each with its own catalog; the last argument of SAVE selects the side: 0 or 1). Without this option, the disc is double sided only when the first file saved goes to its side 1")
-                            .long("double-sided-disc")
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("ORGAMS")
-                        .help("Main source is at ORGAMS format")
-                        .long("orgams")
-                        .action(ArgAction::SetTrue)
-                    )
-                    ;
-
-    let cmd = if cfg!(feature = "xferlib") {
-        cmd.arg(
-            Arg::new("TO_M4")
-                .help("Provide the IP address of the M4")
-                .long("m4")
-        )
-    }
-    else {
-        cmd
-    };
-
-    cmd.arg(
-        Arg::new("LOAD_SYMBOLS")
-            .help("Load symbols from the given file")
-            .short('l')
-            .action(ArgAction::Append)
-            .number_of_values(1)
-    )
-    .arg(
-        Arg::new("WERROR")
-            .help("Warning are considered to be errors")
-            .long("Werror")
-            .action(ArgAction::SetTrue)
-    )
-    .arg(
-        Arg::new("PROGRESS")
-            .help("Show a progress bar.")
-            .long("progress")
-            .action(ArgAction::SetTrue)
-    )
-    .arg(
-        Arg::new("LIST_EMBEDDED")
-            .help("List the embedded files")
-            .long("list-embedded")
-            .action(ArgAction::SetTrue)
-    )
-    .arg(
-        Arg::new("VIEW_EMBEDDED")
-            .help("Display one specific embedded file")
-            .long("view-embedded")
-            .number_of_values(1)
-            .value_parser(PossibleValuesParser::new(EMBEDDED_FILES.iter().cloned()))
-    )
-    .group(
-        // only one type of header can be provided
-        ArgGroup::new("HEADER").args(["BINARY_HEADER", "BASIC_HEADER"])
-    )
-    .group(
-        // only one type of output can be provided
-        ArgGroup::new("ARTEFACT_TYPE").args(["BINARY_HEADER", "BASIC_HEADER", "SNAPSHOT", "CPR"])
-    )
-    .group(
-        ArgGroup::new("ANY_INPUT")
-            .args(["INLINE", "INPUT", "LIST_EMBEDDED", "VIEW_EMBEDDED"])
-            //  .required(true)
-          //  .conflicts_with("version")
-    )
 }
 
 #[cfg(test)]
@@ -1335,9 +879,11 @@ mod tests {
             "    ASMCONTROL PRINT_PARSE, \"hello from parse time\"\n    org 0x4000\n    ret\n"
         )
         .unwrap();
-        let matches = crate::build_args_parser()
-            .try_get_matches_from(["basm", entry.as_str()])
-            .unwrap();
+        let args = <crate::BasmArgs as cpclib_common::clap::Parser>::try_parse_from([
+            "basm",
+            entry.as_str()
+        ])
+        .unwrap();
 
         // The standalone-CLI shape: message still reaches real stdout,
         // just after parsing (not interleaved with it) - the pre-existing
@@ -1345,7 +891,7 @@ mod tests {
         {
             let stdout = gag::BufferRedirect::stdout().unwrap();
             let o: Arc<dyn cpclib_asm::EnvEventObserver> = Arc::new(());
-            crate::process(&matches, o).unwrap();
+            crate::process(&args, o).unwrap();
             let mut buf = String::new();
             std::io::Read::read_to_string(&mut stdout.into_inner(), &mut buf).unwrap();
             assert!(
@@ -1360,7 +906,7 @@ mod tests {
         {
             let stdout = gag::BufferRedirect::stdout().unwrap();
             let captured = Arc::new(CapturingObserver::new());
-            crate::process(&matches, captured.clone()).unwrap();
+            crate::process(&args, captured.clone()).unwrap();
             let mut buf = String::new();
             std::io::Read::read_to_string(&mut stdout.into_inner(), &mut buf).unwrap();
             assert!(

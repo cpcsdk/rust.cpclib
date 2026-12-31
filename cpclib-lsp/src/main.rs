@@ -88,31 +88,35 @@ enum Command {
 ///
 /// `args` is everything after `bndbuild` on the command line, passed
 /// straight through unchanged to bndbuild's own argument parser
-/// (`cpclib_bndbuild::build_args_parser`). A synthetic program-name slot
+/// (`cpclib_bndbuild::BndBuildArgs`). A synthetic program-name slot
 /// (`"bndbuild"`) is prepended since clap's parser always expects one at
 /// position 0 (matching real `bndbuild`'s own `main.rs`, which relies on
 /// `try_get_matches()` defaulting to `env::args_os()` - here that first
 /// slot is synthesized instead of real).
 fn run_as_bndbuild(args: Vec<String>) -> ! {
+    use cpclib_bndbuild::BndBuildArgs;
     use cpclib_bndbuild::app::BndBuilderApp;
     use cpclib_bndbuild::event::BndBuilderObserverRc;
     use cpclib_common::clap::error::ErrorKind;
+    use cpclib_common::clap::{CommandFactory, FromArgMatches};
 
-    let cmd = cpclib_bndbuild::build_args_parser().color(cpclib_common::clap::ColorChoice::Always);
-    let matches =
-        match cmd.try_get_matches_from(std::iter::once("bndbuild".to_string()).chain(args)) {
-            Ok(m) => m,
-            Err(e) => {
-                e.print().ok();
-                let code = match e.kind() {
-                    ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => 0,
-                    _ => 2
-                };
-                std::process::exit(code);
-            }
-        };
+    let cmd = BndBuildArgs::command().color(cpclib_common::clap::ColorChoice::Always);
+    let args = match cmd
+        .try_get_matches_from(std::iter::once("bndbuild".to_string()).chain(args))
+        .and_then(|matches| BndBuildArgs::from_arg_matches(&matches))
+    {
+        Ok(args) => args,
+        Err(e) => {
+            e.print().ok();
+            let code = match e.kind() {
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => 0,
+                _ => 2
+            };
+            std::process::exit(code);
+        }
+    };
 
-    let mut app = BndBuilderApp::from_matches(matches);
+    let mut app = BndBuilderApp::from_args(args);
     app.add_observer(BndBuilderObserverRc::new_default());
     if app.wants_progress() {
         install_cli_progress_reporting(&mut app);

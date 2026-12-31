@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use cpclib_basm::{build_args_parser, process};
+use cpclib_basm::{BasmArgs, process};
+use cpclib_common::clap::Parser;
 
 /// The chunk of a program of two files, made with `extra` options.
 fn lines(name: &str, extra: &[&str]) -> Option<Vec<u8>> {
@@ -25,8 +26,8 @@ fn lines_of(name: &str, code: &str, extra: &[&str]) -> Option<Vec<u8>> {
     arguments.extend_from_slice(extra);
     arguments.extend(["-I", directory.to_str().unwrap()]);
     arguments.push(source.to_str().unwrap());
-    let matches = build_args_parser().get_matches_from(arguments);
-    process(&matches, Arc::new(())).expect("assembles");
+    let args = BasmArgs::parse_from(arguments);
+    process(&args, Arc::new(())).expect("assembles");
     let snapshot = cpclib_sna::Snapshot::load(&output.to_str().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(&directory);
     snapshot

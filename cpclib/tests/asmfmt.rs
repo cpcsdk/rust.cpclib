@@ -15,7 +15,8 @@
 use std::sync::{Arc, LazyLock, Mutex};
 
 use cpclib_asmfmt::{AsmFormatOptions, CaseStyle};
-use cpclib_basm::{assemble, build_args_parser, parse};
+use cpclib_basm::{BasmArgs, assemble, parse};
+use cpclib_common::clap::Parser;
 use test_generator::test_resources;
 
 // cpclib_basm::assemble() contains thread-unsafe global state (also guarded in
@@ -37,15 +38,13 @@ const INCLUDE_DIR: &str = "../cpclib-basm/tests/asm";
 fn assemble_source(source: &str) -> Result<Vec<u8>, String> {
     let _guard = ASM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let parser = build_args_parser();
     // Prefix with "=" so clap never mistakes the source text for a flag argument.
     let inline_arg = format!("--inline={source}");
-    let matches = parser
-        .try_get_matches_from(["basm", "-I", INCLUDE_DIR, &inline_arg])
+    let args = BasmArgs::try_parse_from(["basm", "-I", INCLUDE_DIR, &inline_arg])
         .map_err(|e| e.to_string())?;
 
-    let (listing, options) = parse(&matches).map_err(|e| e.to_string())?;
-    let env = assemble(&matches, &listing, options, Arc::new(())).map_err(|e| e.to_string())?;
+    let (listing, options) = parse(&args).map_err(|e| e.to_string())?;
+    let env = assemble(&args, &listing, options, Arc::new(())).map_err(|e| e.to_string())?;
 
     Ok(env.produced_bytes())
 }

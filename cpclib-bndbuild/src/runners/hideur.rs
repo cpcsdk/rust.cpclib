@@ -1,20 +1,21 @@
-use cpclib_amsdos::hideur::{hideur_build_arg_parser, hideur_handle};
+use cpclib_amsdos::hideur::{HideurArgs, hideur_handle};
 use cpclib_runner::event::EventObserver;
 #[allow(unused_imports)]
-use cpclib_runner::runner::{Runner, RunnerWithClap};
+use cpclib_runner::runner::Runner;
+use cpclib_runner::runner::exec::RunnerWithClapDerive;
 
 use crate::task::HIDEUR_CMDS;
 
 pub const HIDEUR_CMD: &str = "hideur";
 
 // Using the macro to generate all the boilerplate
-crate::define_custom_builder_runner! {
-    o: simple: HideurRunner,
-    hideur_build_arg_parser(),
+crate::define_clap_derive_runner! {
+    o:
+    HideurRunner,
+    HideurArgs,
     HIDEUR_CMDS[0],
-    cpclib_disc::built_info::PKG_NAME,
-    cpclib_disc::built_info::PKG_VERSION,
-    |matches, o| hideur_handle(&matches, o).map_err(|e| e.to_string())
+    format!("{} {}", cpclib_disc::built_info::PKG_NAME, cpclib_disc::built_info::PKG_VERSION),
+    |cli, o| hideur_handle(&cli, o).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

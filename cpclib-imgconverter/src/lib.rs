@@ -2,17 +2,17 @@ use std::io::Write;
 
 use anyhow::{self, Error};
 use camino_tempfile as tempfile;
-use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
+use clap::Command;
 use cpclib::asm::preamble::defb_elements;
 use cpclib::asm::{ListingExt, assemble, assemble_to_amsdos_file};
 use cpclib::common::camino::{Utf8Path, Utf8PathBuf};
+use cpclib::common::clap;
 use cpclib::common::event::EventObserver;
 use cpclib::common::itertools::Itertools;
 use cpclib::common::winnow::{BStr, Parser};
-use cpclib::common::{clap, clap_parse_any_positive_number};
+use cpclib::disc::AmsdosDisc as _;
 use cpclib::disc::amsdos::*;
 use cpclib::disc::disc::Disc;
-use cpclib::disc::AmsdosDisc as _;
 use cpclib::disc::edsk::Head;
 use cpclib::image::image::Mode;
 use cpclib::image::transfer::*;
@@ -41,34 +41,12 @@ use fs_err::File;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use owo_colors::{DynColors, OwoColorize};
 
+pub mod cmdline;
+
+pub use cmdline::*;
+
 pub mod built_info {
     include!(concat!(env!("OUT_DIR"), "/built.rs"));
-}
-
-pub fn clap_parse_ink_or_color(arg: &str) -> Result<AnyColor, String> {
-    let nb = dbg!(clap_parse_any_positive_number(arg))?;
-
-    if let Some('&' | '0' | '#') = arg.chars().next() {
-        if nb > 0xFFF {
-            Err(format!(
-                "{nb} is not a valid 12-bit colour value for Amstrad plus"
-            ))
-        }
-        else {
-            let red = ((nb >> 8) & 0xF) as u8;
-            let green = ((nb >> 4) & 0xF) as u8;
-            let blue = (nb & 0xF) as u8;
-            Ok(AsicColor::new(red, green, blue).into())
-        }
-    }
-    else {
-        if nb > 27 {
-            Err(format!("{nb} is not a valid ink value for CPC"))
-        }
-        else {
-            Ok(Ink::from(nb).into())
-        }
-    }
 }
 
 fn any_color_to_amstrad_color<C>(color: AnyColor) -> Result<C, String>
@@ -79,219 +57,12 @@ where C: AmstradColor + std::convert::TryFrom<AnyColor, Error = String> {
     }
 }
 
-/// The pens a palette argument can name: 0-15, plus 16 for the border.
-pub fn pen_indices() -> std::ops::RangeInclusive<u8> {
-    0..=16
-}
-
-/// clap wants `&'static str` for names and flags, so the generated ones are
-/// built once into a static table rather than leaked afresh on every call -
-/// `specify_palette!` runs for each subcommand that takes a palette.
-static PALETTE_ARG_NAMES: std::sync::LazyLock<Vec<[String; 4]>> = std::sync::LazyLock::new(|| {
-    pen_indices()
-        .map(|i| {
-            [
-                format!("PEN{i}"),
-                format!("pen{i}"),
-                format!("COLB{i}"),
-                format!("colb{i}")
-            ]
-        })
-        .collect()
-});
-
-fn arg_names(index: u8) -> &'static [String; 4] {
-    &PALETTE_ARG_NAMES[index as usize]
-}
-
-fn pen_description(index: u8) -> String {
-    if index == 16 {
-        "Ink number of the pen 16 (border)".to_owned()
-    }
-    else {
-        format!("Ink number of the pen {index}")
-    }
-}
-
-/// `--penN <ink>` - one Gate Array ink for pen `N`.
-///
-/// Generated rather than written out: there are 17 of these, and with the
-/// Amstrad Plus's `--colbN` beside them every pair also needs a conflict
-/// declaration. Spelled by hand that is ~600 lines in which every line looks
-/// like its neighbour and none of them is making a decision.
-pub fn pen_argument(index: u8) -> Arg {
-    let names = arg_names(index);
-    let mut arg = Arg::new(names[0].as_str())
-        .long(names[1].as_str())
-        .required(false)
-        .help(pen_description(index))
-        .conflicts_with("PENS")
-        .conflicts_with("OCP_PAL")
-        .conflicts_with("GA_PAL")
-        .conflicts_with("KIT_PAL")
-        .conflicts_with("PLUS")
-        .value_parser(value_parser!(u8));
-    // A palette is homogeneous: all Gate Array inks, or all ASIC colours.
-    // There is no hardware that shows a mixture, so asking for one is a
-    // mistake worth naming rather than resolving arbitrarily.
-    for other in pen_indices() {
-        arg = arg.conflicts_with(arg_names(other)[2].as_str());
-    }
-    arg
-}
-
-/// `--colbN <colour>` - one ASIC colour for pen `N`, for the Amstrad Plus.
-///
-/// Accepts either spelling `AsicColor`'s own parser does: packed hex (`4A5`,
-/// `0x4A5`) or `R,G,B` components (`4,10,5`).
-pub fn colb_argument(index: u8) -> Arg {
-    let names = arg_names(index);
-    let mut arg = Arg::new(names[2].as_str())
-        .long(names[3].as_str())
-        .required(false)
-        .help(format!(
-            "Asic color for pen {index} (Amstrad Plus). Either packed hex \
-             (4A5, 0x4A5) or R,G,B components 0-15 (4,10,5)"
-        ))
-        .conflicts_with("PENS")
-        .conflicts_with("OCP_PAL")
-        .conflicts_with("GA_PAL")
-        .value_parser(|raw: &str| {
-            <cpclib::image::asic::AsicColor as std::str::FromStr>::from_str(raw)
-        });
-    for other in pen_indices() {
-        arg = arg.conflicts_with(arg_names(other)[0].as_str());
-    }
-    arg
-}
-
-#[macro_export]
-macro_rules! specify_palette {
-
-    ($e:expr) => {
-        specify_palette!($e, true)
-    };
-
-    ($e:expr, $unlock:expr) => {{
-        let mut cmd = $e.arg(
-            Arg::new("OCP_PAL")
-            .long("pal")
-            .alias("ocp-pal"    )
-            .required(false)
-            .help("OCP PAL file. The first palette among 12 is used") // TODO specify a way to select any palette
-            .value_parser(|p: &str| cpclib::common::utf8pathbuf_value_parser(true)(p))
-        )
-        .arg(
-            Arg::new("GA_PAL")
-                .long("ga-pal")
-                .required(false)
-                .help("GA PAL file. A binary file that contains the palette in Gate Array format")
-                .value_parser(|p: &str| cpclib::common::utf8pathbuf_value_parser(true)(p)
-            )
-            .conflicts_with("OCP_PAL")
-
-        )
-        .arg(
-            Arg::new("KIT_PAL")
-                .long("kit")
-                .required(false)
-                .help("Kit file for Amstrad Plus. A binary file that contains the 32 bytes")
-                .value_parser(|p: &str| cpclib::common::utf8pathbuf_value_parser(true)(p))
-                .conflicts_with("OCP_PAL")
-                .conflicts_with("GA_PAL")
-                .conflicts_with("PENS")
-                .conflicts_with("UNLOCK_PENS")
-        )
-        .arg(
-            Arg::new("PLUS")
-                .long("plus")
-                .required(false)
-                .help("Target the Amstrad Plus: build the palette out of 12-bit ASIC colours taken from the image, instead of the 27 Gate Array inks")
-                .action(ArgAction::SetTrue)
-                .conflicts_with("OCP_PAL")
-                .conflicts_with("GA_PAL")
-                .conflicts_with("PENS")
-                .conflicts_with("KIT_PAL")
-        )
-        .arg(
-            Arg::new("PENS")
-                .long("pens")
-                .required(false)
-                .help("Separated list of ink number. Use ',' as a separater")
-                .conflicts_with("OCP_PAL")
-                .conflicts_with("GA_PAL")
-        );
-
-        for index in $crate::pen_indices() {
-            cmd = cmd
-                .arg($crate::pen_argument(index))
-                .arg($crate::colb_argument(index));
-        }
-
-        if $unlock {
-
-            cmd.arg(
-                Arg::new("UNLOCK_PENS")
-                    .long("unlock-pens")
-                    .required(false)
-                    .conflicts_with("OCP_PAL")
-                    .conflicts_with("PENS")
-                    .conflicts_with("GA_PAL")
-                    .help("When some pens are manually provided, allows to also use the other ones by automatically assign them missing inks. By default, this is forbidden.")
-                    .action(ArgAction::SetTrue)
-            )
-        }else {
-            cmd
-        }
-    }};
-}
-
-/// Whether a flag is both present in this subcommand and set.
-///
-/// `--unlock-pens` and `--plus` are only declared for the subcommands that can
-/// use them, so asking for one that was never declared has to be a plain
-/// "no" rather than a panic.
-fn pens_are_unlocked(matches: &ArgMatches, id: &str) -> bool {
-    matches.try_get_one::<bool>(id).ok().flatten() == Some(&true)
-}
-
-/// Whether `id` was actually typed on the command line, as opposed to being
-/// absent (there is no default value on any of the flags this is used for,
-/// so "present" always means "explicitly passed").
-fn explicitly_passed(matches: &ArgMatches, id: &str) -> bool {
-    matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
-}
-
-/// Any true-color-specific flag, on the top-level command or (for
-/// `--out-width`/`--out-height`) the `sprite`/`tile` subcommand, switches
-/// this run from the exact-transfer pipeline to the true-color one - there
-/// is no single master flag.
-fn true_color_pipeline_requested(matches: &ArgMatches) -> bool {
-    [
-        "DITHER",
-        "RESIZE_FILTER",
-        "COLORS",
-        "PREFER_NEUTRAL_PALETTE",
-        "PREFER_SALIENT_PALETTE",
-        "PALETTE_ALGORITHM",
-        "DITHER_EDGE_AWARE"
-    ]
-    .iter()
-    .any(|id| explicitly_passed(matches, id))
-        || matches.subcommand_matches("sprite").is_some_and(|m| {
-            explicitly_passed(m, "OUT_WIDTH") || explicitly_passed(m, "OUT_HEIGHT")
-        })
-        || matches.subcommand_matches("tile").is_some_and(|m| {
-            explicitly_passed(m, "OUT_WIDTH") || explicitly_passed(m, "OUT_HEIGHT")
-        })
-}
-
 /// The palette the user asked for, on whichever machine they asked for.
 ///
 /// `--kit`/`--colbN` mean the Amstrad Plus and give the `Asic` variant; every
 /// other spelling means the Gate Array and behaves exactly as it always has.
-pub fn get_requested_palette(matches: &ArgMatches) -> Result<AnyLockablePalette, AmsdosError> {
-    if let Some(fname) = matches.get_one::<Utf8PathBuf>("KIT_PAL") {
+pub fn get_requested_palette(args: &PaletteArgs) -> Result<AnyLockablePalette, AmsdosError> {
+    if let Some(fname) = &args.kit {
         let kit = Kit::from_file(fname)
             .map_err(|e| AmsdosError::IO(format!("Unable to read the kit palette file: {e}")))?;
         return Ok(AsicLockablePalette::unlocked(AsicPalette::from(kit)).into());
@@ -300,33 +71,51 @@ pub fn get_requested_palette(matches: &ArgMatches) -> Result<AnyLockablePalette,
     // An ASIC palette, either named colour by colour or left to the converter.
     // `--colbN` conflicts with every `--penN`, so seeing one here means the
     // whole palette is ASIC.
-    let named_colors = pen_indices().any(|i| matches.contains_id(arg_names(i)[2].as_str()));
-    if named_colors || pens_are_unlocked(matches, "PLUS") {
+    let colors = &args.pen_colors.colors;
+    let named_colors = colors.iter().any(Option::is_some);
+    if named_colors || args.plus {
         let mut palette = AsicPalette::empty();
-        for i in pen_indices() {
-            let key = arg_names(i)[2].as_str();
-            if let Some(color) = matches.get_one::<AsicColor>(key) {
+        for (i, color) in colors.iter().enumerate() {
+            if let Some(color) = color {
                 palette.set(i as i32, *color);
             }
         }
         // Same rule as the Gate Array path: naming some colours pins the
         // palette unless the user explicitly allows the rest to be chosen.
-        return Ok(
-            if named_colors && !pens_are_unlocked(matches, "UNLOCK_PENS") {
-                AsicLockablePalette::locked(palette)
-            }
-            else {
-                AsicLockablePalette::unlocked(palette)
-            }
-            .into()
-        );
+        return Ok(if named_colors && !args.unlock_pens {
+            AsicLockablePalette::locked(palette)
+        }
+        else {
+            AsicLockablePalette::unlocked(palette)
+        }
+        .into());
     }
 
-    if matches.contains_id("PENS") {
-        let numbers = matches
-            .get_one::<String>("PENS")
-            .unwrap()
-            .split(",")
+    if let Some(fname) = &args.ga_pal {
+        let pal = PaletteInk::from_iter(fs_err::read(fname)?);
+        return Ok(LockablePalette::unlocked(pal).into());
+    }
+
+    Ok(requested_inks(
+        args.pens.as_deref(),
+        args.pal.as_deref(),
+        &args.pen_colors.inks,
+        args.unlock_pens
+    )?
+    .into())
+}
+
+/// The Gate Array palette given by a list of inks (`--pens`), an OCP file
+/// (`--pal`) or ink by ink (`--penN`).
+fn requested_inks(
+    pens: Option<&str>,
+    ocp_pal: Option<&Utf8Path>,
+    inks: &PenInks,
+    unlock_pens: bool
+) -> Result<LockablePalette, AmsdosError> {
+    if let Some(pens) = pens {
+        let numbers = pens
+            .split(',')
             .map(|ink| {
                 cpclib::common::parse_value::<_, ()>
                     .parse(BStr::new(ink))
@@ -334,87 +123,30 @@ pub fn get_requested_palette(matches: &ArgMatches) -> Result<AnyLockablePalette,
             })
             .map(|n: u32| Ink::from(n))
             .collect::<Vec<_>>();
-        Ok(LockablePalette::unlocked(numbers.into()).into())
+        Ok(LockablePalette::unlocked(numbers.into()))
     }
-    else if let Some(fname) = matches.get_one::<Utf8PathBuf>("OCP_PAL") {
+    else if let Some(fname) = ocp_pal {
         let (mut data, _header) = cpclib::disc::read(fname)?; // get the file content but skip the header
         let data = data.make_contiguous();
         let pal = OcpPalette::from_buffer(data)?;
-        Ok(LockablePalette::unlocked(pal.palette(0).clone()).into())
-    }
-    else if let Some(fname) = matches.get_one::<Utf8PathBuf>("GA_PAL") {
-        use std::io::Read;
-        let mut file = File::open(fname).expect("Unable to open the gate array palette file");
-        let mut buffer: Vec<u8> = Vec::new();
-        file.read_to_end(&mut buffer)
-            .expect("Unable to read the gate array palette file");
-        let pal = PaletteInk::from_iter(buffer);
-        Ok(LockablePalette::unlocked(pal).into())
+        Ok(LockablePalette::unlocked(pal.palette(0).clone()))
     }
     else {
         let mut one_pen_set = false;
         let mut palette = PaletteInk::empty();
-        for i in 0..16 {
-            let key = format!("PEN{i}");
-            if matches.contains_id(&key) {
+        for (i, ink) in inks.0.iter().enumerate().take(16) {
+            if let Some(ink) = ink {
                 one_pen_set = true;
-                palette.set(i, *matches.get_one::<u8>(&key).unwrap())
+                palette.set(i as i32, *ink);
             }
         }
-        if matches.get_flag("UNLOCK_PENS") || !one_pen_set {
-            Ok(LockablePalette::unlocked(palette).into())
+        if unlock_pens || !one_pen_set {
+            Ok(LockablePalette::unlocked(palette))
         }
         else {
-            Ok(LockablePalette::locked(palette).into())
+            Ok(LockablePalette::locked(palette))
         }
     }
-}
-
-macro_rules! export_palette {
-    ($e: expr) => {
-        $e.arg(
-            Arg::new("EXPORT_PALETTE") // TODO really save a OCP palette and create an additional Gate array export in order to be constant with loading
-                .long("palette")
-                .short('p')
-                .required(false)
-                .action(ArgAction::Set)
-                .value_parser(clap::value_parser!(Utf8PathBuf))
-                .help("Name of the binary file that contains the palette (Gate Array format)"),
-        )
-        .arg(
-            Arg::new("EXPORT_KIT")
-                .long("kit")
-                .required(false)
-                .action(ArgAction::Set)
-                .value_parser(clap::value_parser!(Utf8PathBuf))
-                .help("Name of the binary file that contains the palette in Amstrad Plus kit format (32 bytes)")
-        )
-        .arg(
-            Arg::new("EXPORT_INKS")
-            .long("inks")
-            .short('i')
-            .required(false)
-            .action(ArgAction::Set)
-            .value_parser(clap::value_parser!(Utf8PathBuf))
-            .help("Name of the binary file that will contain the ink numbers (usefull for system based color change)")
-        )
-        .arg(
-            Arg::new("EXPORT_PALETTE_FADEOUT")
-                .long("palette_fadeout")
-                .required(false)
-                .action(ArgAction::Set)
-                .value_parser(clap::value_parser!(Utf8PathBuf))
-                .help("Name of the file that will contain all the steps for a fade out transition (Gate Array format)")
-        )
-        .arg(
-            Arg::new("EXPORT_INK_FADEOUT")
-                .long("ink_fadeout")
-                .required(false)
-                .action(ArgAction::Set)
-                .value_parser(clap::value_parser!(Utf8PathBuf))
-                .help("Name of the file that will contain all the steps for a fade out transition")
-        )
-    };
 }
 
 /// Write out whatever palette exports the user asked for.
@@ -427,98 +159,63 @@ macro_rules! export_palette {
 ///
 /// The remaining exports (`--inks`, the two fade-outs) are Gate Array notions -
 /// an ink *number*, and a walk down the 27-ink ladder - and say the same.
-macro_rules! do_export_palette {
-    ($arg:expr, $palette:ident) => {
-        let any = $palette.clone().into_any();
+fn export_palette(args: &ExportPaletteArgs, any: &AnyPalette) -> anyhow::Result<()> {
+    if let Some(palette_fname) = &args.palette {
+        let palette = any.gate_array().ok_or_else(|| {
+            anyhow::anyhow!(
+                "--palette exports the Gate Array format, which cannot hold the 12-bit \
+                 colours of an Amstrad Plus palette. Use --kit to export its 32 bytes."
+            )
+        })?;
+        let bytes: Vec<u8> = palette.into();
+        fs_err::write(palette_fname, bytes)?;
+    }
 
-        if let Some(palette_fname) = $arg.get_one::<Utf8PathBuf>("EXPORT_PALETTE") {
-            let palette = any.gate_array().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "--palette exports the Gate Array format, which cannot hold the 12-bit \
-                     colours of an Amstrad Plus palette. Use --kit to export its 32 bytes."
-                )
-            })?;
-            let bytes: Vec<u8> = palette.into();
-            let mut file = File::create(palette_fname).expect("Unable to create the palette file");
-            file.write_all(&bytes).unwrap();
-        }
-
-        if let Some(kit_fname) = $arg.get_one::<Utf8PathBuf>("EXPORT_KIT") {
-            // A Gate Array palette is exportable as a kit: every ink has an
-            // exact ASIC colour. The reverse is what is impossible.
-            let bytes = match &any {
-                AnyPalette::Asic(_) => any.asic_bytes().unwrap(),
-                AnyPalette::GateArray(p) => {
-                    cpclib::image::ga::AnyPalette::Asic(
-                        cpclib::image::ga::Palette::<AsicColor>::from(p.clone())
-                    )
+    if let Some(kit_fname) = &args.kit {
+        // A Gate Array palette is exportable as a kit: every ink has an
+        // exact ASIC colour. The reverse is what is impossible.
+        let bytes = match any {
+            AnyPalette::Asic(_) => any.asic_bytes().unwrap(),
+            AnyPalette::GateArray(p) => {
+                AnyPalette::Asic(AsicPalette::from(p.clone()))
                     .asic_bytes()
                     .unwrap()
-                },
-            };
-            let mut file = File::create(kit_fname).expect("Unable to create the kit file");
-            file.write_all(&bytes).unwrap();
-        }
+            },
+        };
+        fs_err::write(kit_fname, bytes)?;
+    }
 
-        let gate_array_only = [
-            "EXPORT_PALETTE_FADEOUT",
-            "EXPORT_INKS",
-            "EXPORT_INK_FADEOUT"
-        ]
-        .iter()
-        .find(|id| $arg.get_one::<Utf8PathBuf>(*id).is_some());
-        if let Some(id) = gate_array_only {
-            let palette = any.gate_array().ok_or_else(|| {
-                anyhow::anyhow!(
-                    "{} exports ink numbers, which only exist on the Gate Array - this is an \
-                     Amstrad Plus palette. Use --kit to export its 32 bytes instead.",
-                    match *id {
-                        "EXPORT_PALETTE_FADEOUT" => "--palette_fadeout",
-                        "EXPORT_INKS" => "--inks",
-                        _ => "--ink_fadeout"
-                    }
-                )
-            })?;
-
-            if let Some(fade_fname) = $arg.get_one::<Utf8PathBuf>("EXPORT_PALETTE_FADEOUT") {
-                let palettes = palette.rgb_fadout();
-                let bytes = palettes.iter().fold(Vec::<u8>::default(), |mut acc, x| {
-                    acc.extend(&x.to_gate_array_with_default(0.into()));
-                    acc
-                });
-
-                assert_eq!(palettes.len() * 17, bytes.len());
-
-                let mut file =
-                    File::create(fade_fname).expect("Unable to create the fade out file");
-                file.write_all(&bytes).unwrap();
-            }
-
-            if let Some(palette_fname) = $arg.get_one::<Utf8PathBuf>("EXPORT_INKS") {
-                let mut file = File::create(palette_fname).expect("Unable to create the inks file");
-                let inks = palette
-                    .inks()
-                    .iter()
-                    .map(|i| i.number())
-                    .collect::<Vec<_>>();
-                file.write_all(&inks).unwrap();
-            }
-
-            if let Some(fade_fname) = $arg.get_one::<Utf8PathBuf>("EXPORT_INK_FADEOUT") {
-                let palettes = palette.rgb_fadout();
-                let bytes = palettes
-                    .iter()
-                    .map(|p| p.inks().iter().map(|i| i.number()).collect::<Vec<_>>())
-                    .fold(Vec::default(), |mut acc, x| {
-                        acc.extend(&x);
-                        acc
-                    });
-                let mut file =
-                    File::create(fade_fname).expect("Unable to create the fade out file");
-                file.write_all(&bytes).unwrap();
-            }
-        }
+    let gate_array = |option: &str| {
+        any.gate_array().ok_or_else(|| {
+            anyhow::anyhow!(
+                "{option} exports ink numbers, which only exist on the Gate Array - this is an \
+                 Amstrad Plus palette. Use --kit to export its 32 bytes instead."
+            )
+        })
     };
+
+    if let Some(fade_fname) = &args.palette_fadeout {
+        let palettes = gate_array("--palette_fadeout")?.rgb_fadout();
+        let bytes = palettes
+            .iter()
+            .flat_map(|x| x.to_gate_array_with_default(0.into()))
+            .collect_vec();
+        assert_eq!(palettes.len() * 17, bytes.len());
+        fs_err::write(fade_fname, bytes)?;
+    }
+
+    let numbers = |palette: &PaletteInk| palette.inks().iter().map(|i| i.number()).collect_vec();
+
+    if let Some(inks_fname) = &args.inks {
+        fs_err::write(inks_fname, numbers(gate_array("--inks")?))?;
+    }
+
+    if let Some(fade_fname) = &args.ink_fadeout {
+        let palettes = gate_array("--ink_fadeout")?.rgb_fadout();
+        fs_err::write(fade_fname, palettes.iter().flat_map(numbers).collect_vec())?;
+    }
+
+    Ok(())
 }
 
 /// The palette installation as a single self-contained block.
@@ -737,97 +434,60 @@ vsync_loop
     )
 }
 
-fn parse_int(repr: &str) -> usize {
-    repr.parse::<usize>()
-        .unwrap_or_else(|_| panic!("Error when converting {repr} as integer"))
-}
-
-#[allow(clippy::if_same_then_else)] // false positive
-fn get_output_format<C>(matches: &ArgMatches) -> Result<OutputFormat<C>, String>
+fn get_output_format<C>(args: &Img2CpcArgs) -> Result<OutputFormat<C>, String>
 where C: AmstradColor + std::convert::TryFrom<AnyColor, Error = String> {
-    let res = if let Some(sprite_matches) = matches.subcommand_matches("sprite") {
-        // Get the format for the sprite encoding
-        let sprite_format = match sprite_matches.get_one::<String>("FORMAT").unwrap().as_ref() {
-            "linear" => SpriteEncoding::Linear,
-            "graycoded" => SpriteEncoding::GrayCoded,
-            "zigazag" => SpriteEncoding::LeftToRightToLeft,
-            "zigzag+graycoded" => SpriteEncoding::ZigZagGrayCoded,
-            _ => unimplemented!()
-        };
+    let format = match &args.command {
+        Some(Img2CpcCommand::Sprite(sprite)) => {
+            let sprite_format = sprite.format.0;
 
-        // eventually handle sprite masking
-        if sprite_matches.contains_id("MASK_FNAME") {
-            let mask_color = sprite_matches
-                .get_one::<AnyColor>("MASK_COLOR")
-                .cloned()
-                .unwrap();
-            let replacement_color = sprite_matches
-                .get_one::<AnyColor>("REPLACEMENT_COLOR")
-                .cloned()
-                .unwrap();
-
-            OutputFormat::MaskedSprite {
-                sprite_format,
-                mask_ink: any_color_to_amstrad_color::<C>(mask_color)?,
-                replacement_ink: any_color_to_amstrad_color::<C>(replacement_color)?
+            // eventually handle sprite masking (the code to display it needs the mask too)
+            if sprite.mask.is_some() || sprite.code.is_some() {
+                let color = |color: &Option<AnyColor>| {
+                    any_color_to_amstrad_color::<C>(
+                        color.clone().expect("clap wants the colors of the mask")
+                    )
+                };
+                OutputFormat::MaskedSprite {
+                    sprite_format,
+                    mask_ink: color(&sprite.mask_color)?,
+                    replacement_ink: color(&sprite.replacement_color)?
+                }
             }
-        }
-        else {
-            OutputFormat::Sprite(sprite_format)
-        }
-    }
-    else if let Some(tile_matches) = matches.subcommand_matches("tile") {
-        OutputFormat::TileEncoded {
-            tile_width: TileWidthCapture::NbBytes(parse_int(
-                tile_matches
-                    .get_one::<String>("WIDTH")
-                    .expect("--width argument missing")
-            )),
+            else {
+                OutputFormat::Sprite(sprite_format)
+            }
+        },
+        Some(Img2CpcCommand::Tile(tile)) => {
+            OutputFormat::TileEncoded {
+                tile_width: TileWidthCapture::NbBytes(tile.width),
+                tile_height: TileHeightCapture::NbLines(tile.height),
 
-            tile_height: TileHeightCapture::NbLines(parse_int(
-                tile_matches
-                    .get_one::<String>("HEIGHT")
-                    .expect("--height argument missing")
-            )),
+                horizontal_movement: TileHorizontalCapture::AlwaysFromLeftToRight,
+                vertical_movement: TileVerticalCapture::AlwaysFromTopToBottom,
 
-            horizontal_movement: TileHorizontalCapture::AlwaysFromLeftToRight,
-            vertical_movement: TileVerticalCapture::AlwaysFromTopToBottom,
-
-            grid_width: tile_matches
-                .get_one::<String>("HORIZ_COUNT")
-                .map(|v| parse_int(v))
-                .map(GridWidthCapture::TilesInRow)
-                .unwrap_or(GridWidthCapture::FullWidth),
-
-            grid_height: tile_matches
-                .get_one::<String>("VERT_COUNT")
-                .map(|v| parse_int(v))
-                .map(GridHeightCapture::TilesInColumn)
-                .unwrap_or(GridHeightCapture::FullHeight)
-        }
-    }
-    else {
-        // Standard case
-        if matches.get_flag("OVERSCAN") {
+                grid_width: tile
+                    .horiz_count
+                    .map_or(GridWidthCapture::FullWidth, GridWidthCapture::TilesInRow),
+                grid_height: tile.vert_count.map_or(
+                    GridHeightCapture::FullHeight,
+                    GridHeightCapture::TilesInColumn
+                )
+            }
+        },
+        _ if args.overscan || args.fullscreen => {
             OutputFormat::CPCMemory {
                 output_dimension: CPCScreenDimension::overscan(),
                 display_address: DisplayCRTCAddress::new_overscan_from_page(2)
             }
-        }
-        else if matches.get_flag("FULLSCREEN") {
-            OutputFormat::CPCMemory {
-                output_dimension: CPCScreenDimension::overscan(),
-                display_address: DisplayCRTCAddress::new_overscan_from_page(2)
-            }
-        }
-        else {
+        },
+        command => {
             // assume it is a standard screen
             let mut format = CPCScreenDimension::standard();
-            if let Some(scr) = matches.subcommand_matches("scr") {
-                if let Some(&r1) = scr.get_one("R1") {
+            if let Some(Img2CpcCommand::Scr(scr)) = command {
+                if let Some(r1) = scr.r1 {
                     format.horizontal_displayed = r1;
                 }
-                if let Some(&r6) = scr.get_one("R6") {
+                if let Some(r6) = scr.r6 {
                     format.vertical_displayed = r6;
                 }
             }
@@ -837,7 +497,7 @@ where C: AmstradColor + std::convert::TryFrom<AnyColor, Error = String> {
             }
         }
     };
-    Ok(res)
+    Ok(format)
 }
 
 // TODO - Add the ability to import a target palette
@@ -846,15 +506,15 @@ where C: AmstradColor + std::convert::TryFrom<AnyColor, Error = String> {
 /// The whole conversion is monomorphised on the colour type: the machine is
 /// decided once, here, from the palette the user asked for, and nothing
 /// downstream has to keep asking.
-fn convert(matches: &ArgMatches, o: &dyn EventObserver) -> anyhow::Result<()> {
-    match get_requested_palette(matches)? {
-        AnyLockablePalette::GateArray(palette) => convert_with_palette(matches, palette, o),
-        AnyLockablePalette::Asic(palette) => convert_with_palette(matches, palette, o)
+fn convert(args: &Img2CpcArgs, o: &dyn EventObserver) -> anyhow::Result<()> {
+    match get_requested_palette(&args.palette)? {
+        AnyLockablePalette::GateArray(palette) => convert_with_palette(args, palette, o),
+        AnyLockablePalette::Asic(palette) => convert_with_palette(args, palette, o)
     }
 }
 
 fn convert_with_palette<C>(
-    matches: &ArgMatches,
+    args: &Img2CpcArgs,
     palette: cpclib::image::ga::LockablePalette<C>,
     o: &dyn EventObserver
 ) -> anyhow::Result<()>
@@ -874,15 +534,11 @@ where
         palette_ansi_colors_repr(&palette)
     ));
 
-    let input_file = matches.get_one::<Utf8PathBuf>("SOURCE").unwrap();
-    let output_mode = matches
-        .get_one::<String>("MODE")
-        .unwrap()
-        .parse::<u8>()
-        .unwrap();
+    let input_file = &args.source;
+    let output_mode = args.mode;
     let mut transformations = TransformationsList::default();
 
-    if matches.get_flag("SKIP_ODD_PIXELS") {
+    if args.skip_odd_pixels {
         transformations = transformations.skip_odd_pixels();
     }
     // --columnstart/--linestart/--columnskept/--lineskept crop the SOURCE
@@ -892,20 +548,11 @@ where
     // given to the conversion, which applies it before the resize (as a
     // transformation it would cut the resized picture, with numbers meant for
     // the source).
-    let crop_arg = |id: &str| -> anyhow::Result<Option<u32>> {
-        matches
-            .get_one::<String>(id)
-            .map(|v| {
-                v.parse::<u32>()
-                    .map_err(|e| anyhow::anyhow!("Wrong value {v:?} for {id}: {e}"))
-            })
-            .transpose()
-    };
-    let crop_x = crop_arg("PIXEL_COLUMN_START")?;
-    let crop_y = crop_arg("PIXEL_LINE_START")?;
-    let crop_width = crop_arg("PIXEL_COLUMNS_KEPT")?;
-    let crop_height = crop_arg("PIXEL_LINES_KEPT")?;
-    let true_color = true_color_pipeline_requested(matches);
+    let crop_x = args.column_start;
+    let crop_y = args.line_start;
+    let crop_width = args.columns_kept;
+    let crop_height = args.lines_kept;
+    let true_color = args.wants_true_color();
     let source_crop = (true_color
         && (crop_x.is_some() || crop_y.is_some() || crop_width.is_some() || crop_height.is_some()))
     .then(|| {
@@ -932,21 +579,10 @@ where
         }
     }
 
-    let sub_sna = matches.subcommand_matches("sna");
-    #[cfg(feature = "xferlib")]
-    let sub_m4 = matches.subcommand_matches("m4");
-    #[cfg(not(feature = "xferlib"))]
-    let sub_m4: Option<&ArgMatches> = None;
-    let sub_dsk = matches.subcommand_matches("dsk");
-    let sub_sprite = matches.subcommand_matches("sprite");
-    let sub_tile = matches.subcommand_matches("tile");
-    let sub_exec = matches.subcommand_matches("exec");
-    let sub_scr = matches.subcommand_matches("scr");
+    let missing_pen = args.missing_pen.map(Pen::from);
 
-    let missing_pen = matches.get_one::<u8>("MISSING_PEN").map(|v| Pen::from(*v));
-
-    let crop_if_too_large = matches.get_flag("CROP_IF_TOO_LARGE");
-    let output_format = get_output_format(matches).map_err(anyhow::Error::msg)?;
+    let crop_if_too_large = args.crop_if_too_large;
+    let output_format = get_output_format(args).map_err(anyhow::Error::msg)?;
     let mode: Mode = output_mode.into();
 
     let conversion = if true_color {
@@ -969,85 +605,34 @@ where
                     },
                     None => (source_width, source_height)
                 };
-                let sub = sub_sprite.or(sub_tile);
-                let width = sub
-                    .and_then(|m| m.get_one::<u32>("OUT_WIDTH"))
-                    .copied()
-                    .unwrap_or(source_width);
-                let height = sub
-                    .and_then(|m| m.get_one::<u32>("OUT_HEIGHT"))
-                    .copied()
-                    .unwrap_or(source_height);
-                (width, height)
+                let out_size = args.out_size();
+                (
+                    out_size.and_then(|o| o.out_width).unwrap_or(source_width),
+                    out_size.and_then(|o| o.out_height).unwrap_or(source_height)
+                )
             }
         };
-
-        let dither = if explicitly_passed(matches, "DITHER") {
-            match matches.get_one::<String>("DITHER").unwrap().as_str() {
-                "ordered" => cpclib::image::convert::DitherAlgorithm::OrderedArbitrary,
-                "floyd-steinberg" => cpclib::image::convert::DitherAlgorithm::FloydSteinberg,
-                "false-floyd-steinberg" => {
-                    cpclib::image::convert::DitherAlgorithm::FalseFloydSteinberg
-                },
-                "jarvis-judice-ninke" => cpclib::image::convert::DitherAlgorithm::JarvisJudiceNinke,
-                "stucki" => cpclib::image::convert::DitherAlgorithm::Stucki,
-                "atkinson" => cpclib::image::convert::DitherAlgorithm::Atkinson,
-                "burkes" => cpclib::image::convert::DitherAlgorithm::Burkes,
-                "sierra-3" => cpclib::image::convert::DitherAlgorithm::Sierra3,
-                "sierra-2" => cpclib::image::convert::DitherAlgorithm::Sierra2,
-                "sierra-lite" => cpclib::image::convert::DitherAlgorithm::SierraLite,
-                other => unreachable!("clap value_parser should have rejected {other}")
-            }
-        }
-        else {
-            cpclib::image::convert::DitherAlgorithm::OrderedArbitrary
-        };
-
-        let resize_filter = if explicitly_passed(matches, "RESIZE_FILTER") {
-            match matches.get_one::<String>("RESIZE_FILTER").unwrap().as_str() {
-                "nearest" => cpclib::image::convert::ResizeFilter::Nearest,
-                "triangle" => cpclib::image::convert::ResizeFilter::Triangle,
-                "catmullrom" => cpclib::image::convert::ResizeFilter::CatmullRom,
-                "gaussian" => cpclib::image::convert::ResizeFilter::Gaussian,
-                "lanczos3" => cpclib::image::convert::ResizeFilter::Lanczos3,
-                other => unreachable!("clap value_parser should have rejected {other}")
-            }
-        }
-        else {
-            cpclib::image::convert::ResizeFilter::Lanczos3
-        };
-
-        let max_colors = matches.get_one::<u8>("COLORS").map(|&n| n as usize);
-        let prefer_neutral_palette = matches.get_flag("PREFER_NEUTRAL_PALETTE");
-        let prefer_salient_palette = matches.get_flag("PREFER_SALIENT_PALETTE");
-        let palette_algorithm = match matches
-            .get_one::<String>("PALETTE_ALGORITHM")
-            .map(String::as_str)
-        {
-            Some("greedy") => cpclib::image::convert::palette_select::PaletteAlgorithm::Greedy,
-            Some("kmeans") | None => {
-                cpclib::image::convert::palette_select::PaletteAlgorithm::KMeans
-            },
-            Some(other) => unreachable!("clap value_parser should have rejected {other}")
-        };
-        let edge_aware_dither = matches.get_flag("DITHER_EDGE_AWARE");
 
         let (matrix, built_palette) = cpclib::image::convert::convert_true_color::<C, _>(
             input_file,
             mode,
             cpclib::image::convert::TrueColorParams {
                 source_crop,
-                resize_filter,
-                dither,
-                max_colors,
+                resize_filter: args
+                    .resize_filter
+                    .unwrap_or(cpclib::image::convert::ResizeFilter::Lanczos3),
+                dither: args
+                    .dither
+                    .unwrap_or(cpclib::image::convert::DitherAlgorithm::OrderedArbitrary),
+                max_colors: args.colors.map(usize::from),
                 hint: palette,
                 target_width,
                 target_height,
                 bayer_size: 8,
-                prefer_neutral_palette,
-                prefer_salient_palette,
-                palette_algorithm,
-                edge_aware_dither
+                prefer_neutral_palette: args.prefer_neutral_palette,
+                prefer_salient_palette: args.prefer_salient_palette,
+                palette_algorithm: args.palette_algorithm.unwrap_or_default(),
+                edge_aware_dither: args.dither_edge_aware
             }
         )?;
 
@@ -1079,819 +664,349 @@ where
         )?
     };
 
-    if let Some(sub_sprite) = sub_sprite {
-        // TODO share code with the tile branch
+    match args.command.as_ref().expect("a command is wanted") {
+        Img2CpcCommand::Sprite(sprite) => save_sprite(args, sprite, &conversion),
+        Img2CpcCommand::Tile(tile) => save_tiles(tile, &conversion),
+        Img2CpcCommand::Scr(scr) => save_scr(scr, &conversion, o),
+        Img2CpcCommand::Exec { fname } => {
+            let folder = match fname.parent() {
+                Some(folder) if folder != "" => folder.canonicalize_utf8()?,
+                _ => Utf8PathBuf::from_path_buf(std::env::current_dir()?).unwrap()
+            };
+            let name = fname.file_name().unwrap_or(fname.as_str());
+            displayer(name, output_mode, &conversion).save_in_folder(folder, o)?;
+            Ok(())
+        },
+        Img2CpcCommand::Dsk { fname } => {
+            // TODO manage the presence/absence of file in the dsk, the choice of filename and so on
+            let file = displayer("test.bin", output_mode, &conversion);
 
-        // handle the sprite stuff
-        match &conversion {
-            Output::Sprite(sprite) | Output::SpriteAndMask { sprite, .. } => {
-                let palette = sprite.palette();
-                // Save the binary data of the palette if any
-                do_export_palette!(sub_sprite, palette);
-
-                // Save the binary data of the sprite
-                if let Some(sprite_fname) = sub_sprite.get_one::<String>("SPRITE_FNAME") {
-                    sprite
-                        .save_sprite(sprite_fname)
-                        .expect("Unable to create the sprite file");
-                }
-
-                if let Some(conf_fname) = sub_sprite.get_one::<String>("CONFIGURATION") {
-                    let mut file =
-                        File::create(conf_fname).expect("Unable to create the configuration file");
-                    let fname = Utf8Path::new(conf_fname)
-                        .file_stem()
-                        .unwrap()
-                        .replace(".", "_");
-                    writeln!(&mut file, "{}_WIDTH equ {}", fname, sprite.bytes_width()).unwrap();
-                    writeln!(&mut file, "{}_HEIGHT equ {}", fname, sprite.height()).unwrap();
-                }
-            },
-            _ => unreachable!("{:?} not handled", conversion)
-        }
-
-        // handle the additional mask stuff
-        if let Output::SpriteAndMask { mask, sprite } = &conversion {
-            if let Some(mask_fname) = sub_sprite.get_one::<String>("MASK_FNAME") {
-                mask.save_sprite(mask_fname)
-                    .expect("Unable to create the mask file");
+            let mut dsk = if Utf8Path::new(fname).exists() {
+                ExtendedDsk::open(fname).unwrap()
             }
+            else {
+                ExtendedDsk::default()
+            };
+            dsk.add_amsdos_file(
+                &file,
+                Head::A,
+                false,
+                false,
+                AmsdosAddBehavior::ReplaceAndEraseIfPresent
+            )
+            .unwrap();
+            dsk.save(fname).unwrap();
+            Ok(())
+        },
+        Img2CpcCommand::Sna { fname } => {
+            let (sna, version) = snapshot(output_mode, &conversion);
+            sna.save(fname, version)
+                .expect("Unable to save the snapshot");
+            Ok(())
+        },
+        #[cfg(feature = "xferlib")]
+        Img2CpcCommand::M4 { address, .. } => {
+            let (sna, version) = snapshot(output_mode, &conversion);
+            let mut f = tempfile::Builder::new()
+                .suffix(".sna")
+                .tempfile()
+                .expect("Unable to create the temporary file");
+            sna.write_all(f.as_file_mut(), version)
+                .expect("Unable to write the sna in the temporary file");
 
-            if let Some(code_fname) = sub_sprite.get_one::<String>("SPRITE_ASM") {
-                assert_eq!(
-                    mask.encoding(),
-                    SpriteEncoding::Linear,
-                    "Need to implement the other cases when needed"
-                );
-
-                let r1 = sub_sprite.get_one::<u8>("R1").cloned().unwrap_or_else(|| {
-                    if matches.get_flag("OVERSCAN") || matches.get_flag("FULLSCREEN") {
-                        96 / 2
-                    }
-                    else {
-                        80 / 2
-                    }
-                });
-                let label = sub_sprite
-                    .get_one::<String>("SPRITE_ASM_LABEL")
-                    .cloned()
-                    .unwrap_or_else(|| code_fname.replace('.', "_"));
-
-                // generate the code
-                let code = match sub_sprite.get_one::<String>("SPRITE_ASM_KIND").unwrap().as_str() {
-                    "masked" => cpclib::sprite_compiler::standard_sprite_compiler(
-                        &label, sprite, mask, r1),
-                    "backup+masked" => cpclib::sprite_compiler::standard_sprite_with_background_backup_and_restore_compiler(
-                        &label, sprite, mask, r1),
-                    rest => unreachable!("{rest} unhandled")
-                };
-
-                code.save(code_fname)
-                    .expect("Unable to save generated code");
-            }
+            CpcXfer::new(address)
+                .upload_and_run(f.path(), None)
+                .expect("An error occurred while transferring the snapshot");
+            Ok(())
         }
     }
-    else if let Some(sub_tile) = sub_tile {
-        // TODO share code with the sprite branch
-        match &conversion {
-            Output::TilesList {
-                palette,
-                list: tile_set,
-                ..
-            } => {
-                // Save the palette
-                do_export_palette!(sub_tile, palette);
+}
 
-                // Save the binary data of the tiles
-                let tile_fname = Utf8Path::new(
-                    sub_tile
-                        .get_one::<String>("SPRITE_FNAME")
-                        .expect("Missing tileset name")
-                );
-                let base = tile_fname.with_extension("").to_string();
-                let extension = tile_fname.extension().unwrap_or("");
-                for (i, data) in tile_set.iter().enumerate() {
-                    let current_filename = format!("{base}_{i:03}.{extension}");
-                    let mut file = File::create(current_filename.clone())
-                        .unwrap_or_else(|_| panic!("Unable to build {current_filename}"));
-                    file.write_all(data).unwrap();
-                }
-            },
-            _ => unreachable! {}
-        }
-    }
-    else if let Some(sub_scr) = sub_scr {
-        let fname = sub_scr.get_one::<String>("SCR").unwrap();
-
-        match &conversion {
-            Output::CPCMemoryStandard(scr, palette) => {
-                let scr = if sub_scr.contains_id("COMPRESSED") {
-                    ocp::compress(scr, o)
-                }
-                else {
-                    scr.to_vec()
-                };
-
-                fs_err::write(fname, &scr)?;
-
-                do_export_palette!(sub_scr, palette);
-            },
-
-            Output::CPCMemoryOverscan(scr1, scr2, palette) => {
-                if sub_scr.contains_id("COMPRESSED") {
-                    unimplemented!();
-                }
-
-                let mut buffer = File::create(fname)?;
-                buffer.write_all(scr1)?;
-                if let Some(scr2) = scr2 {
-                    buffer.write_all(scr2)?;
-                }
-                do_export_palette!(sub_scr, palette);
-            },
-
-            _ => unreachable!()
-        };
-    }
+fn save_sprite<C: AmstradColor>(
+    args: &Img2CpcArgs,
+    sprite_args: &SpriteArgs,
+    conversion: &Output<C>
+) -> anyhow::Result<()> {
+    // TODO share code with the tiles
+    let (Output::Sprite(sprite) | Output::SpriteAndMask { sprite, .. }) = conversion
     else {
-        // Make the conversion before feeding sna or dsk
+        unreachable!("{conversion:?} not handled")
+    };
 
-        // TODO manage the presence/absence of file in the dsk, the choice of filename and so on
-        if sub_dsk.is_some() || sub_exec.is_some() {
-            let code = match &conversion {
-                Output::CPCMemoryStandard(memory, pal) => {
-                    standard_linked_code(output_mode, &pal.clone().into_any(), memory)
-                },
+    // Save the binary data of the palette if any
+    export_palette(&sprite_args.export, &sprite.palette().clone().into_any())?;
 
-                Output::CPCMemoryOverscan(_memory1, _memory2, _pal) => unimplemented!(),
+    // Save the binary data of the sprite
+    if let Some(sprite_fname) = &sprite_args.output {
+        sprite
+            .save_sprite(sprite_fname)
+            .expect("Unable to create the sprite file");
+    }
 
-                _ => unreachable!()
-            };
+    if let Some(conf_fname) = &sprite_args.configuration {
+        let mut file = File::create(conf_fname).expect("Unable to create the configuration file");
+        let fname = Utf8Path::new(conf_fname)
+            .file_stem()
+            .unwrap()
+            .replace(".", "_");
+        writeln!(&mut file, "{}_WIDTH equ {}", fname, sprite.bytes_width()).unwrap();
+        writeln!(&mut file, "{}_HEIGHT equ {}", fname, sprite.height()).unwrap();
+    }
 
-            let filename = {
-                if sub_dsk.is_some() {
-                    "test.bin"
-                }
-                else {
-                    sub_exec
-                        .as_ref()
-                        .unwrap()
-                        .get_one::<String>("FILENAME")
-                        .unwrap()
-                }
-            };
-
-            let file = assemble_to_amsdos_file(&code, filename, Default::default()).unwrap();
-
-            if sub_exec.is_some() {
-                let filename = Utf8Path::new(filename);
-                let folder = filename.parent().unwrap();
-                let folder = if folder == Utf8Path::new("") {
-                    std::env::current_dir().unwrap()
-                }
-                else {
-                    folder.canonicalize().unwrap()
-                };
-                let folder = Utf8PathBuf::from_path_buf(folder).unwrap();
-                file.save_in_folder(folder, o)?;
-            }
-            else {
-                let fname = sub_dsk.unwrap().get_one::<String>("DSK").unwrap();
-                let p = Utf8Path::new(fname);
-
-                let mut dsk = {
-                    if p.exists() {
-                        ExtendedDsk::open(p).unwrap()
-                    }
-                    else {
-                        ExtendedDsk::default()
-                    }
-                };
-
-                let head = Head::A;
-                let _system = false;
-                let _read_only = false;
-
-                dsk.add_amsdos_file(
-                    &file,
-                    head,
-                    false,
-                    false,
-                    AmsdosAddBehavior::ReplaceAndEraseIfPresent
-                )
-                .unwrap();
-                dsk.save(fname).unwrap();
-            }
+    // handle the additional mask stuff
+    if let Output::SpriteAndMask { mask, sprite } = conversion {
+        if let Some(mask_fname) = &sprite_args.mask {
+            mask.save_sprite(mask_fname)
+                .expect("Unable to create the mask file");
         }
-        if sub_sna.is_some() || sub_m4.is_some() {
-            let (palette, code) = match &conversion {
-                Output::CPCMemoryStandard(_memory, pal) => {
-                    let pal = pal.clone().into_any();
-                    let code = assemble(&standard_display_code(output_mode, &pal)).unwrap();
-                    (pal, code)
-                },
 
-                Output::CPCMemoryOverscan(_memory1, _memory2, pal) => {
-                    let pal = pal.clone().into_any();
-                    let code =
-                        assemble(&fullscreen_display_code(output_mode, 96 / 2, &pal)).unwrap();
-                    (pal, code)
-                },
+        if let Some(code_fname) = &sprite_args.code {
+            assert_eq!(
+                mask.encoding(),
+                SpriteEncoding::Linear,
+                "Need to implement the other cases when needed"
+            );
 
-                _ => unreachable!()
-            };
-
-            // Create a snapshot with a standard screen
-            let mut sna = Snapshot::default();
-
-            match &conversion {
-                Output::CPCMemoryStandard(memory, _) => {
-                    sna.add_data(memory.as_ref(), 0xC000)
-                        .expect("Unable to add the image in the snapshot");
-                },
-                Output::CPCMemoryOverscan(memory1, memory2, _) => {
-                    sna.add_data(memory1.as_ref(), 0x8000)
-                        .expect("Unable to add the image in the snapshot");
-
-                    if let Some(memory2) = memory2 {
-                        sna.add_data(memory2.as_ref(), 0xC000)
-                            .expect("Unable to add the image in the snapshot");
-                    }
-                },
-                _ => unreachable!()
-            };
-
-            sna.add_data(&code, 0x1000).unwrap();
-            sna.set_value(SnapshotFlag::Z80_PC, 0x1000).unwrap();
-
-            // The ASIC has its own 6845, and an emulator has to be told to use
-            // it - the display code we just generated talks to hardware a plain
-            // CPC does not have. Both fields only exist from version 3 of the
-            // snapshot format, so a Plus snapshot is saved as V3.
-            let is_plus = dbg!(matches!(palette, AnyPalette::Asic(_)));
-            let sna_version = if is_plus {
-                sna.set_value(SnapshotFlag::CPC_TYPE, 4).unwrap(); // 6128 Plus
-                sna.set_value(SnapshotFlag::CRTC_TYPE, 3).unwrap();
-                sna::SnapshotVersion::V3
-            }
-            else {
-                sna.set_value(SnapshotFlag::CPC_TYPE, 0).unwrap(); // CPC464
-                sna.set_value(SnapshotFlag::CRTC_TYPE, 0).unwrap();
-                sna::SnapshotVersion::V2
-            };
-
-            // A Plus palette does not fit these registers; its display code
-            // installs it through the ASIC instead.
-            if let Some(inks) = palette.gate_array_bytes() {
-                sna.set_value(SnapshotFlag::GA_PAL(Some(16)), 0x54).unwrap();
-                for (i, ink) in inks.iter().enumerate().take(16) {
-                    sna.set_value(SnapshotFlag::GA_PAL(Some(i)), u16::from(*ink))
-                        .unwrap();
+            let r1 = sprite_args
+                .r1
+                .unwrap_or(if args.overscan || args.fullscreen {
+                    96 / 2
                 }
-            }
+                else {
+                    80 / 2
+                });
+            anyhow::ensure!(
+                r1 == 32,
+                "--code only handles the screens of 32 characters (--r1 32), not {r1}"
+            );
+            let label = sprite_args
+                .label
+                .clone()
+                .unwrap_or_else(|| code_fname.replace('.', "_"));
 
-            if let Some(sub_sna) = sub_sna {
-                let sna_fname = sub_sna.get_one::<String>("SNA").unwrap();
-                sna.save(sna_fname, sna_version)
-                    .expect("Unable to save the snapshot");
-            }
-            else if let Some(sub_m4) = sub_m4 {
-                #[cfg(feature = "xferlib")]
-                {
-                    let mut f = tempfile::Builder::new()
-                        .suffix(".sna")
-                        .tempfile()
-                        .expect("Unable to create the temporary file");
-
-                    sna.write_all(f.as_file_mut(), sna_version)
-                        .expect("Unable to write the sna in the temporary file");
-
-                    let xfer = CpcXfer::new(sub_m4.get_one::<String>("CPCM4").unwrap());
-
-                    let tmp_file_name = f.path();
-                    xfer.upload_and_run(tmp_file_name, None)
-                        .expect("An error occurred while transferring the snapshot");
-                }
-            }
+            // generate the code
+            let compiler = match sprite_args.kind {
+                SpriteCodeKind::Masked => cpclib::sprite_compiler::standard_sprite_compiler,
+                SpriteCodeKind::BackupAndMasked => anyhow::bail!("backup+masked is not finished")
+            };
+            compiler(&label, sprite, mask, r1)
+                .save(code_fname)
+                .expect("Unable to save generated code");
         }
     }
 
     Ok(())
 }
 
-pub fn build_cpc2img_args_parser() -> clap::Command {
-    specify_palette!(
-        clap::Command::new("cpc2png")
-            .about("Generate PNG from CPC files")
-            //           .subcommand_required(true) # too write seems seems to forbid the use of --help
-            .arg(
-                Arg::new("MODE")
-                    .short('m')
-                    .long("mode")
-                    .help("Screen mode of the image to convert.")
-                    .value_name("MODE")
-                    .value_parser(0..=2)
-                    .action(clap::ArgAction::Set)
-                    .default_value("0")
-            )
-            .arg(
-                Arg::new("MODE0RATIO")
-                    .long("mode0ratio")
-                    .help("Horizontally double the pixels")
-                    .action(ArgAction::SetTrue)
-            )
-            .subcommand(
-                Command::new("OCPPALETTECMD")
-                    .about("Load an ocp palette file")
-                    .name("palette")
-            )
-            .subcommand(
-                Command::new("SPRITECMD")
-                    .about("Load from a linear sprite data")
-                    .name("sprite")
-                    .arg(
-                        Arg::new("WIDTH")
-                            .long("width")
-                            .required(true)
-                            .help("Width of the sprite in pixels")
-                    )
-            )
-            .subcommand(
-                Command::new("SCREENCMD")
-                    .about("Load from a 16kb screen data")
-                    .name("screen")
-                    .arg(
-                        Arg::new("WIDTH")
-                            .long("width")
-                            .default_value("80")
-                            .help("Width of the screen in bytes")
-                    )
-            )
-            .arg(
-                Arg::new("INPUT")
-                    .help("File to Read. Can be a .scr, a .pal")
-                    .required(true)
-            )
-            .arg(Arg::new("OUTPUT").required(true))
-    )
+fn save_tiles<C: AmstradColor>(args: &TileArgs, conversion: &Output<C>) -> anyhow::Result<()> {
+    // TODO share code with the sprites
+    let Output::TilesList {
+        palette,
+        list: tile_set,
+        ..
+    } = conversion
+    else {
+        unreachable!()
+    };
+
+    // Save the palette
+    export_palette(&args.export, &palette.clone().into_any())?;
+
+    // Save the binary data of the tiles
+    let tile_fname = Utf8Path::new(&args.output);
+    let base = tile_fname.with_extension("").to_string();
+    let extension = tile_fname.extension().unwrap_or("");
+    for (i, data) in tile_set.iter().enumerate() {
+        let current_filename = format!("{base}_{i:03}.{extension}");
+        let mut file = File::create(current_filename.clone())
+            .unwrap_or_else(|_| panic!("Unable to build {current_filename}"));
+        file.write_all(data).unwrap();
+    }
+    Ok(())
 }
 
-pub fn build_img2cpc_args_parser() -> clap::Command {
-    let args = specify_palette!(Command::new("CPC image conversion tool")
-                        .version(built_info::PKG_VERSION)
-                        .author("Krusty/Benediction")
-                        .about("Simple CPC image conversion tool")
-                        .arg(
-                            Arg::new("SOURCE")
-                                .help("Filename to convert")
-    //                            .last(true)
-                                .required(true)
-                                .value_parser(|source: &str| {
-                                  let p = Utf8PathBuf::from(source);
-                                  if p.exists() {
-                                      Ok(p)
-                                  }
-                                  else {
-                                      Err(format!("{source} does not exists!"))
-                                  }
-                                })
-                       )
+fn save_scr<C: AmstradColor>(
+    args: &ScrArgs,
+    conversion: &Output<C>,
+    o: &dyn EventObserver
+) -> anyhow::Result<()> {
+    match conversion {
+        Output::CPCMemoryStandard(scr, palette) => {
+            let scr = if args.compress {
+                ocp::compress(scr, o)
+            }
+            else {
+                scr.to_vec()
+            };
 
-                    .arg(
-                        Arg::new("MODE")
-                            .short('m')
-                            .long("mode")
-                            .help("Screen mode of the image to convert.")
-                            .value_name("MODE")
-                            .default_value("0")
-                            .value_parser(["0", "1", "2"])
-                    )
-                    .arg(
-                        Arg::new("MISSING_PEN")
-                            .long("missing-pen")
-                            .help("Pen to use when the byte is too small")
-                            .value_parser(value_parser!(u8))
-                    )
-                    .arg(
-                        Arg::new("CROP_IF_TOO_LARGE")
-                            .long("crop")
-                            .help("Crop the picture if it is too large according  to the destination")
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("FULLSCREEN")
-                            .long("fullscreen")
-                            .action(ArgAction::SetTrue)
-                            .help("Specify a full screen displayed using 2 non consecutive banks.")
-                            .conflicts_with("OVERSCAN")
-                    )
-                    .arg(
-                        Arg::new("OVERSCAN")
-                            .long("overscan")
-                            .action(ArgAction::SetTrue)
-                            .help("Specify an overscan screen (crtc meaning).")
-                    )
-                    .arg(
-                        Arg::new("STANDARD")
-                            .long("standard")
-                            .action(ArgAction::SetTrue)
-                            .help("Specify a standard screen manipulation.")
-                            .conflicts_with("OVERSCAN")
-                            .conflicts_with("FULLSCREEN")
-                    )
-                    .arg(
-                        Arg::new("SKIP_ODD_PIXELS")
-                            .long("skipoddpixels")
-                            .short('s')
-                            .help("Skip odd pixels when reading the image (usefull when the picture is mode 0 with duplicated pixels")
-                            .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("PIXEL_COLUMN_START")
-                        .long("columnstart")
-                        .required(false)
-                        .help("Number of pixel columns to skip on the left.")
-                    )
-                    .arg(
-                        Arg::new("PIXEL_COLUMNS_KEPT")
-                        .long("columnskept")
-                        .required(false)
-                        .help("Number of pixel columns to keep.")
-                    )
-                    .arg(
-                        Arg::new("PIXEL_LINE_START")
-                        .long("linestart")
-                        .required(false)
-                        .help("Number of pixel lines to skip.")
-                    )
-                    .arg(
-                        Arg::new("PIXEL_LINES_KEPT")
-                        .long("lineskept")
-                        .required(false)
-                        .help("Number of pixel lines to keep.")
-                    )
-                    .arg(
-                        Arg::new("DITHER")
-                        .long("dither")
-                        .help("Enable true-color conversion (resize + automatic palette selection if none is given) and dither into the target palette with this algorithm, instead of the default exact-transfer behaviour.")
-                        .value_parser([
-                            "ordered", "floyd-steinberg", "false-floyd-steinberg",
-                            "jarvis-judice-ninke", "stucki", "atkinson", "burkes",
-                            "sierra-3", "sierra-2", "sierra-lite"
-                        ])
-                    )
-                    .arg(
-                        Arg::new("RESIZE_FILTER")
-                        .long("resize-filter")
-                        .help("Enable true-color conversion and use this resampling filter when resizing to the target resolution. Defaults to lanczos3 once true-color conversion is enabled.")
-                        .value_parser(["nearest", "triangle", "catmullrom", "gaussian", "lanczos3"])
-                    )
-                    .arg(
-                        Arg::new("COLORS")
-                        .long("colors")
-                        .help("Enable true-color conversion and cap automatic palette selection to this many colors (still bounded by the mode's own budget). Has no effect on pens already pinned by --penN without --unlock-pens.")
-                        .value_parser(value_parser!(u8).range(1..=16))
-                    )
-                    .arg(
-                        Arg::new("PREFER_NEUTRAL_PALETTE")
-                        .long("prefer-neutral-palette")
-                        .help("Enable true-color conversion and bias automatic palette selection away from fully-saturated inks when a less colorful hardware match would do almost as well. The Gate Array has only 3 truly neutral inks (black, medium grey, white), so an unbiased selection can otherwise waste most of a grayscale or pastel photo's color budget on saturated substitutes once those three are taken. Not a strict improvement for a vividly colorful source, where it can fit some hues less precisely - hence opt-in.")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("PREFER_SALIENT_PALETTE")
-                        .long("prefer-salient-palette")
-                        .help("Enable true-color conversion and bias automatic palette selection toward colors that stand out from the image's own dominant tone, even if they cover very few pixels. Plain frequency-weighted selection can otherwise spend the whole color budget on a large uniform area (a night sky) and let a small but visually critical accent (its stars) get diluted away entirely. Not a strict improvement for a source with no real outlier colors, where it does nothing useful - hence opt-in.")
-                        .action(ArgAction::SetTrue)
-                    )
-                    .arg(
-                        Arg::new("PALETTE_ALGORITHM")
-                        .long("palette-algorithm")
-                        .help("Enable true-color conversion and choose the strategy automatic palette selection uses to fill whatever pens aren't already pinned. 'kmeans' (default): weighted k-means clustering, fast regardless of how big the hardware's native color space is. 'greedy': exhaustive forward selection - at each remaining slot, tries every representable hardware color and keeps whichever single one most reduces total error, so it directly optimizes the real objective at each step (and, as a side effect, tends to keep a rare-but-important accent color without needing --prefer-salient-palette at all) rather than approximating it through clustering. Much more expensive for --plus (4096 native colors to try at every step) than for the Gate Array (27).")
-                        .value_parser(["kmeans", "greedy"])
-                    )
-                    .arg(
-                        Arg::new("DITHER_EDGE_AWARE")
-                        .long("dither-edge-aware")
-                        .help("With --dither ordered, relax the ordered dither's usual rule against mixing very different hues in proportion to local detail in the source image: suppressed in flat regions (where it would look like colored speckle), relaxed near real edges and fine lines (where the same color mismatch can help represent genuine sub-pixel anti-aliasing). A deliberate trade-off, not a strict improvement - can reintroduce a little color fringing at edges - so opt-in and ignored by every dither algorithm other than ordered.")
-                        .action(ArgAction::SetTrue)
-                    )
-                        .subcommand(
-                            Command::new("sna")
-                                .about("Generate a snapshot with the converted image.")
-                                .arg(
-                                    Arg::new("SNA")
-                                        .help("snapshot filename to generate")
-                                        .required(true)
-                                        .value_parser(|sna: &str| {
-                                            if sna.to_lowercase().ends_with("sna") {
-                                                Ok(sna.to_owned())
-                                            }
-                                            else {
-                                                Err(format!("{sna} has not a snapshot extension."))
-                                            }
-                                        })
-                                )
-                        )
+            fs_err::write(&args.output, &scr)?;
 
-                        .subcommand(
-                            Command::new("dsk")
-                            .about("Generate a DSK with an executable of the converted image.")
-                            .arg(
-                                Arg::new("DSK")
-                                .help("dsk filename to generate")
-                                .required(true)
-                                .value_parser(|dsk: &str|{
-                                    if dsk.to_lowercase().ends_with("dsk") {
-                                        Ok(dsk.to_owned())
-                                    }
-                                    else {
-                                        Err(format!("{dsk} has not a dsk extention."))
-                                    }
-                                })
-                            )
-                        )
+            export_palette(&args.export, &palette.clone().into_any())
+        },
 
-                        .subcommand(
-                            export_palette!(Command::new("scr")
-                            .about("Generate an OCP SCR file")
-                            .arg(
-                                Arg::new("COMPRESSED")
-                                    .help("Request a compressed screen")
-                                    .long("compress")
-                                    .short('c')
-                                    .required(false)
-                            )
-                            .arg(
-                                Arg::new("R1")
-                                    .help("Screen width in number of chars")
-                                    .long("r1")
-                                    .alias("horizontal-displayed-character-number")
-                                    .alias("width")
-                                    .alias("R1")
-                                    .value_parser(clap::value_parser!(u8))
-                            )
-                            .arg(
-                                Arg::new("R6")
-                                    .help("Screen height in number of chars")
-                                    .long("r6")
-                                    .alias("vertical-displayed-character-number")
-                                    .alias("height")
-                                    .value_parser(clap::value_parser!(u8))
-                            )
-                            .arg(
-                                Arg::new("SCR")
-                                .long("output")
-                                .short('o')
-                                .help("Filename to generate")
-                                .required(true)
-                            )
-                        ))
+        Output::CPCMemoryOverscan(scr1, scr2, palette) => {
+            if args.compress {
+                anyhow::bail!("--compress does not handle the overscan screens");
+            }
 
-                        .subcommand(
-                            Command::new("exec")
-                            .about("Generate a binary file to manually copy in a DSK or M4 folder.")
-                            .arg(
-                                Arg::new("FILENAME")
-                                .help("executable to generate")
-                                .required(true)
-                                .value_parser(|fname: &str|{
-                                    let fname = Utf8PathBuf::from(fname);
-                                    if let Some(ext) = fname.extension()
-                                        && ext.len() > 3 {
-                                            return Err(format!("{ext} is not a valid amsdos extension."));
-                                        }
+            let mut buffer = File::create(&args.output)?;
+            buffer.write_all(scr1)?;
+            if let Some(scr2) = scr2 {
+                buffer.write_all(scr2)?;
+            }
+            export_palette(&args.export, &palette.clone().into_any())
+        },
 
-                                    if let Some(stem) = fname.file_stem()
-                                        && stem.len() > 8 {
-                                            return Err(format!("{stem} is not a valid amsdos file stem."))
-                                        }
+        _ => unreachable!()
+    }
+}
 
-                                    Ok(fname)
-                                })
-                            )
-                        )
+/// The AMSDOS file that displays the picture.
+fn displayer<C: AmstradColor>(filename: &str, mode: u8, conversion: &Output<C>) -> AmsdosFile {
+    let code = match conversion {
+        Output::CPCMemoryStandard(memory, pal) => {
+            standard_linked_code(mode, &pal.clone().into_any(), memory)
+        },
 
-                        .subcommand(
-                            export_palette!(Command::new("sprite")
-                            .about("Generate a sprite file to be included inside an application")
-                            .arg(
-                                Arg::new("CONFIGURATION")
-                                .long("configuration")
-                                .short('c')
-                                .required(false)
-                                .help("Name of the assembly file that contains the size of the sprite")
-                            )
-                            .arg(
-                                Arg::new("FORMAT")
-                                .long("format")
-                                .short('f')
-                                .default_value("linear")
-                                .value_parser(["linear", "graycoded", "zigzag+graycoded"])
-                            )
+        Output::CPCMemoryOverscan(_memory1, _memory2, _pal) => unimplemented!(),
 
-                            .arg(
-                                Arg::new("SPRITE_FNAME")
-                                .long("output")
-                                .short('o')
-                                .help("Filename where the sprite is stored")
-                                .required_unless_present("SPRITE_ASM")
-                            )
+        _ => unreachable!()
+    };
 
-                            .arg(Arg::new("R1")
-                                    .help("Screen width in number of chars")
-                                    .long("r1")
-                                    .alias("horizontal-displayed-character-number")
-                                    .alias("width")
-                                    .alias("R1")
-                                    .value_parser(clap::value_parser!(u8))
-                                    .requires("SPRITE_ASM")
-                            )
+    assemble_to_amsdos_file(&code, filename, Default::default()).unwrap()
+}
 
-                            .arg(
-                                Arg::new("SPRITE_ASM")
-                                .long("code")
-                                .help("Filename where to store the Z80 display code")
-                                .required_unless_present("SPRITE_FNAME")
-                                .requires("MASK_COLOR")
-                                .requires("REPLACEMENT_COLOR")
-                            )
+/// The snapshot that displays the picture, and the version to save it in.
+fn snapshot<C: AmstradColor>(
+    output_mode: u8,
+    conversion: &Output<C>
+) -> (Snapshot, sna::SnapshotVersion) {
+    let (palette, code) = match conversion {
+        Output::CPCMemoryStandard(_memory, pal) => {
+            let pal = pal.clone().into_any();
+            let code = assemble(&standard_display_code(output_mode, &pal)).unwrap();
+            (pal, code)
+        },
 
-                            .arg(
-                                Arg::new("SPRITE_ASM_KIND")
-                                .long("kind")
-                                .help("The kind of code to generate")
-                                .requires("SPRITE_ASM")
-                                .value_parser(["masked", "backup+masked"])
-                                .default_value("masked")
-                            )
+        Output::CPCMemoryOverscan(_memory1, _memory2, pal) => {
+            let pal = pal.clone().into_any();
+            let code = assemble(&fullscreen_display_code(output_mode, 96 / 2, &pal)).unwrap();
+            (pal, code)
+        },
 
+        _ => unreachable!()
+    };
 
-                            .arg(
-                                Arg::new("SPRITE_ASM_LABEL")
-                                .long("label")
-                                .short('l')
-                                .help("Label for the generated asm code")
-                            )
+    // Create a snapshot with a standard screen
+    let mut sna = Snapshot::default();
 
-                            .arg(
-                                Arg::new("MASK_FNAME")
-                                .long("mask")
-                                .short('m')
-                                .help("Filename where the mask is stored")
-                                .requires("MASK_COLOR")
-                                .requires("REPLACEMENT_COLOR")
-                            )
+    match conversion {
+        Output::CPCMemoryStandard(memory, _) => {
+            sna.add_data(memory.as_ref(), 0xC000)
+                .expect("Unable to add the image in the snapshot");
+        },
+        Output::CPCMemoryOverscan(memory1, memory2, _) => {
+            sna.add_data(memory1.as_ref(), 0x8000)
+                .expect("Unable to add the image in the snapshot");
 
-                            //TODO fix the documentation as the parameters has been renamed to allow asic color
-                            .arg(
-                                Arg::new("MASK_COLOR")
-                                .long("mask-color")
-                                .alias("mask-ink")
-                                .help("Color that represents the mask in the input image (ink for Amstrad CPC, hexcolor for Amstrad Plus)")
-                                .value_parser(clap_parse_ink_or_color)
-                            )
-                            .arg(
-                                Arg::new("REPLACEMENT_COLOR")
-                                .long("replacement-color")
-                                .alias("replacement-ink")
-                                .help("Color that replaces the mask color in the sprite data (ink for Amstrad CPC, hexcolor for Amstrad Plus)")
-                                .value_parser(clap_parse_ink_or_color)
-                            )
-                            .arg(
-                                Arg::new("OUT_WIDTH")
-                                .long("out-width")
-                                .help("Enable true-color conversion (see --dither/--resize-filter/--colors) and resize the source image to this pixel width first. Defaults to the source image's own width.")
-                                .value_parser(value_parser!(u32))
-                            )
-                            .arg(
-                                Arg::new("OUT_HEIGHT")
-                                .long("out-height")
-                                .help("Enable true-color conversion (see --dither/--resize-filter/--colors) and resize the source image to this pixel height first. Defaults to the source image's own height.")
-                                .value_parser(value_parser!(u32))
-                            )
-                        ))
+            if let Some(memory2) = memory2 {
+                sna.add_data(memory2.as_ref(), 0xC000)
+                    .expect("Unable to add the image in the snapshot");
+            }
+        },
+        _ => unreachable!()
+    };
 
-                        .subcommand(
-                            export_palette!(Command::new("tile")
-                                .about("Generate a list of sprites")
-                                .arg(
-                                    Arg::new("WIDTH")
-                                    .long("width")
-                                    .short('W')
-                                    .required(true)
-                                    .help("Width (in bytes) of a tile")
-                                )
-                                .arg(
-                                    Arg::new("HEIGHT")
-                                    .long("height")
-                                    .short('H')
-                                    .required(true)
-                                    .help("Height (in lines) of a tile")
-                                )
-                                .arg(
-                                    Arg::new("HORIZ_COUNT")
-                                    .long("horiz_count")
-                                    .required(false)
-                                    .help("Horizontal number of tiles to extract. Extra tiles are ignored")
-                                )
-                                .arg(
-                                    Arg::new("VERT_COUNT")
-                                    .long("vert_count")
-                                    .required(false)
-                                    .help("Vertical number of tiles to extract. Extra tiles are ignored")
-                                )
-                                .arg(
-                                    Arg::new("CONFIGURATION")
-                                    .long("configuration")
-                                    .short('c')
-                                    .required(false)
-                                    .help("Name of the assembly file that contains the size of the sprite")
-                                )
-                                .arg(
-                                    Arg::new("FORMAT")
-                                    .long("format")
-                                    .short('f')
-                                    .value_parser(["linear", "graycoded", "zigzag+graycoded"])
-                                    .default_value("linear")
-                                )
-                                .arg(
-                                    Arg::new("SPRITE_FNAME")
-                                    .short('o')
-                                    .long("output")
-                                    .help("Filename to generate. Will be postfixed by the number")
-                                    .required(true)
-                                )
-                                .arg(
-                                    Arg::new("OUT_WIDTH")
-                                    .long("out-width")
-                                    .help("Enable true-color conversion (see --dither/--resize-filter/--colors) and resize the source image to this pixel width first. Defaults to the source image's own width.")
-                                    .value_parser(value_parser!(u32))
-                                )
-                                .arg(
-                                    Arg::new("OUT_HEIGHT")
-                                    .long("out-height")
-                                    .help("Enable true-color conversion (see --dither/--resize-filter/--colors) and resize the source image to this pixel height first. Defaults to the source image's own height.")
-                                    .value_parser(value_parser!(u32))
-                                )
+    sna.add_data(&code, 0x1000).unwrap();
+    sna.set_value(SnapshotFlag::Z80_PC, 0x1000).unwrap();
 
-                        ))
-
-
-                    );
-
-    if cfg!(feature = "xferlib") {
-        let subcommand = Command::new("m4")
-            .about("Directly send the code on the M4 through a snapshot")
-            .arg(Arg::new("CPCM4").help("Address of the M4").required(true));
-
-        let subcommand = if cfg!(feature = "watch") {
-            subcommand.arg(
-                Arg::new("WATCH")
-                .help("Monitor the source file modification and restart the conversion and transfer automatically. Picture must ALWAYS be valid.")
-                .long("watch")
-            )
-        }
-        else {
-            subcommand
-        };
-        args.subcommand(subcommand)
+    // The ASIC has its own 6845, and an emulator has to be told to use
+    // it - the display code we just generated talks to hardware a plain
+    // CPC does not have. Both fields only exist from version 3 of the
+    // snapshot format, so a Plus snapshot is saved as V3.
+    let is_plus = matches!(palette, AnyPalette::Asic(_));
+    let sna_version = if is_plus {
+        sna.set_value(SnapshotFlag::CPC_TYPE, 4).unwrap(); // 6128 Plus
+        sna.set_value(SnapshotFlag::CRTC_TYPE, 3).unwrap();
+        sna::SnapshotVersion::V3
     }
     else {
-        args
+        sna.set_value(SnapshotFlag::CPC_TYPE, 0).unwrap(); // CPC464
+        sna.set_value(SnapshotFlag::CRTC_TYPE, 0).unwrap();
+        sna::SnapshotVersion::V2
+    };
+
+    // A Plus palette does not fit these registers; its display code
+    // installs it through the ASIC instead.
+    if let Some(inks) = palette.gate_array_bytes() {
+        sna.set_value(SnapshotFlag::GA_PAL(Some(16)), 0x54).unwrap();
+        for (i, ink) in inks.iter().enumerate().take(16) {
+            sna.set_value(SnapshotFlag::GA_PAL(Some(i)), u16::from(*ink))
+                .unwrap();
+        }
+    }
+
+    (sna, sna_version)
+}
+
+impl Img2CpcArgs {
+    /// The size to resize the sprite or the tiles to.
+    fn out_size(&self) -> Option<&OutSizeArgs> {
+        match &self.command {
+            Some(Img2CpcCommand::Sprite(sprite)) => Some(&sprite.out_size),
+            Some(Img2CpcCommand::Tile(tile)) => Some(&tile.out_size),
+            _ => None
+        }
+    }
+
+    /// Any true-color-specific flag, on the top-level command or (for
+    /// `--out-width`/`--out-height`) the `sprite`/`tile` subcommand, switches
+    /// this run from the exact-transfer pipeline to the true-color one - there
+    /// is no single master flag.
+    fn wants_true_color(&self) -> bool {
+        self.dither.is_some()
+            || self.resize_filter.is_some()
+            || self.colors.is_some()
+            || self.prefer_neutral_palette
+            || self.prefer_salient_palette
+            || self.palette_algorithm.is_some()
+            || self.dither_edge_aware
+            || self
+                .out_size()
+                .is_some_and(|size| size.out_width.is_some() || size.out_height.is_some())
     }
 }
 
 /// Decode CPC bytes back into an image, using the palette they were encoded
 /// with - whichever machine that palette belongs to.
 fn cpc2img_decode<C: AmstradColor>(
-    matches: &ArgMatches,
+    command: Cpc2ImgCommand,
     data: &[u8],
     mode: Mode,
     palette: &cpclib::image::ga::Palette<C>
 ) -> cpclib::image::image::ColorMatrix<C> {
-    if let Some(sprite) = matches.subcommand_matches("sprite") {
-        let width: usize = sprite.get_one::<String>("WIDTH").unwrap().parse().unwrap();
-        cpclib::image::image::ColorMatrix::from_sprite(data, width as _, mode, palette)
-    }
-    else if let Some(screen) = matches.subcommand_matches("screen") {
-        let width: usize = screen.get_one::<String>("WIDTH").unwrap().parse().unwrap();
-        cpclib::image::image::ColorMatrix::from_screen(data, width as _, mode, palette)
-    }
-    else {
-        unreachable!()
+    match command {
+        Cpc2ImgCommand::Sprite { width } => {
+            cpclib::image::image::ColorMatrix::from_sprite(data, width as _, mode, palette)
+        },
+        Cpc2ImgCommand::Screen { width } => {
+            cpclib::image::image::ColorMatrix::from_screen(data, width as _, mode, palette)
+        },
+        Cpc2ImgCommand::Palette => unreachable!("it has no palette to be decoded with")
     }
 }
 
-pub fn process_cpc2img(matches: &ArgMatches, _args: Command) -> anyhow::Result<()> {
-    let input_fname = matches.get_one::<String>("INPUT").unwrap();
-    let output_fname = matches.get_one::<String>("OUTPUT").unwrap();
-    let mode = *matches.get_one::<i64>("MODE").unwrap() as u8;
-    let mode = Mode::from(mode);
+pub fn process_cpc2img(args: &Cpc2ImgArgs) -> anyhow::Result<()> {
+    let Some(command) = args.command
+    else {
+        anyhow::bail!("you have not specified what to read: palette, sprite or screen");
+    };
+    let output_fname = &args.output;
+    let mode = Mode::from(args.mode);
 
-    let mode0ratio = matches.get_flag("MODE0RATIO");
+    let mode0ratio = args.mode0ratio;
     // read the data file
-    let data = fs_err::read(input_fname).expect("Unable to read input file");
+    let data = fs_err::read(&args.input)?;
 
     // remove header if any
     let data = if data.len() >= 128
@@ -1907,7 +1022,7 @@ pub fn process_cpc2img(matches: &ArgMatches, _args: Command) -> anyhow::Result<(
     // Rendering a palette file as an image is a Gate Array affair: both formats
     // it reads (my 17-byte one, and OCP's) store ink numbers. It also ignores
     // the palette the user asked for - the file *is* the palette.
-    if matches.subcommand_matches("palette").is_some() {
+    if matches!(command, Cpc2ImgCommand::Palette) {
         let palettes = if data.len() % 17 == 0 {
             // this is my gate array format
             data.chunks(17)
@@ -1943,9 +1058,9 @@ pub fn process_cpc2img(matches: &ArgMatches, _args: Command) -> anyhow::Result<(
         return Ok(());
     }
 
-    match get_requested_palette(matches)? {
+    match get_requested_palette(&args.palette)? {
         AnyLockablePalette::GateArray(palette) => {
-            let mut matrix = cpc2img_decode(matches, data, mode, palette.as_palette());
+            let mut matrix = cpc2img_decode(command, data, mode, palette.as_palette());
             if mode0ratio {
                 matrix.double_horizontally();
             }
@@ -1955,7 +1070,7 @@ pub fn process_cpc2img(matches: &ArgMatches, _args: Command) -> anyhow::Result<(
                 .expect("Error while saving the file");
         },
         AnyLockablePalette::Asic(palette) => {
-            let mut matrix = cpc2img_decode(matches, data, mode, palette.as_palette());
+            let mut matrix = cpc2img_decode(command, data, mode, palette.as_palette());
             if mode0ratio {
                 matrix.double_horizontally();
             }
@@ -1969,27 +1084,8 @@ pub fn process_cpc2img(matches: &ArgMatches, _args: Command) -> anyhow::Result<(
     Ok(())
 }
 
-pub fn process_img2cpc(
-    matches: &ArgMatches,
-    _args: Command,
-    o: &dyn EventObserver
-) -> anyhow::Result<()> {
-    // Note: clap automatically handles --help, no need to check manually
-    // Removed: if matches.get_flag("help") { ... }
-
-    #[cfg(feature = "xferlib")]
-    let has_m4 = matches.subcommand_matches("m4").is_some();
-    #[cfg(not(feature = "xferlib"))]
-    let has_m4 = false;
-
-    if !has_m4
-        && matches.subcommand_matches("dsk").is_none()
-        && matches.subcommand_matches("sna").is_none()
-        && matches.subcommand_matches("sprite").is_none()
-        && matches.subcommand_matches("tile").is_none()
-        && matches.subcommand_matches("exec").is_none()
-        && matches.subcommand_matches("scr").is_none()
-    {
+pub fn process_img2cpc(args: &Img2CpcArgs, o: &dyn EventObserver) -> anyhow::Result<()> {
+    if args.command.is_none() {
         o.emit_stderr("[ERROR] you have not specified any action to do.");
         std::process::exit(exitcode::USAGE);
     }
@@ -1998,25 +1094,24 @@ pub fn process_img2cpc(
     // to `main` to be printed, rather than unwinding with a backtrace over it.
     // (The observer this runs with discards what it is given, so reporting it
     // here would report it to nobody.)
-    convert(matches, o)?;
+    convert(args, o)?;
 
     #[cfg(feature = "xferlib")]
-    if let Some(sub_m4) = matches.subcommand_matches("m4") {
+    if let Some(Img2CpcCommand::M4 {
+        #[cfg(feature = "watch")]
+        watch,
+        ..
+    }) = &args.command
+    {
         o.emit_stderr("hmmm seems to not be coded yet");
         #[cfg(feature = "watch")]
-        if sub_m4.contains_id("WATCH") {
+        if *watch {
             let (tx, rx) = std::sync::mpsc::channel();
             let mut watcher: RecommendedWatcher = RecommendedWatcher::new(
                 move |res| tx.send(res).unwrap(),
                 notify::Config::default()
             )?;
-            watcher.watch(
-                matches
-                    .get_one::<Utf8PathBuf>("SOURCE")
-                    .unwrap()
-                    .as_std_path(),
-                RecursiveMode::NonRecursive
-            )?;
+            watcher.watch(args.source.as_std_path(), RecursiveMode::NonRecursive)?;
 
             for res in rx {
                 match res {
@@ -2028,7 +1123,7 @@ pub fn process_img2cpc(
                         kind: notify::event::EventKind::Create(_),
                         ..
                     }) => {
-                        if let Err(e) = convert(matches, o) {
+                        if let Err(e) = convert(args, o) {
                             return Err(Error::msg(format!(
                                 "[ERROR] Unable to convert the image {e}"
                             )));
@@ -2043,113 +1138,9 @@ pub fn process_img2cpc(
     Ok(())
 }
 
-/// Palette specification for the fade command (no unlock-pens option).
-#[derive(clap::Args, Clone, Debug)]
-pub struct FadePaletteArgs {
-    /// OCP PAL file. The first palette among 12 is used
-    #[arg(long, value_parser = cpclib::common::existing_utf8pathbuf_value_parser)]
-    pub pal: Option<Utf8PathBuf>,
-
-    /// Separated list of ink numbers. Use ',' as separator
-    #[arg(long, conflicts_with = "pal")]
-    pub pens: Option<String>,
-
-    /// Ink number of pen 0
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen0: Option<u8>,
-    /// Ink number of pen 1
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen1: Option<u8>,
-    /// Ink number of pen 2
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen2: Option<u8>,
-    /// Ink number of pen 3
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen3: Option<u8>,
-    /// Ink number of pen 4
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen4: Option<u8>,
-    /// Ink number of pen 5
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen5: Option<u8>,
-    /// Ink number of pen 6
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen6: Option<u8>,
-    /// Ink number of pen 7
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen7: Option<u8>,
-    /// Ink number of pen 8
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen8: Option<u8>,
-    /// Ink number of pen 9
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen9: Option<u8>,
-    /// Ink number of pen 10
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen10: Option<u8>,
-    /// Ink number of pen 11
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen11: Option<u8>,
-    /// Ink number of pen 12
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen12: Option<u8>,
-    /// Ink number of pen 13
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen13: Option<u8>,
-    /// Ink number of pen 14
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen14: Option<u8>,
-    /// Ink number of pen 15
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen15: Option<u8>,
-    /// Ink number of pen 16 (border)
-    #[arg(long, conflicts_with = "pens", conflicts_with = "pal")]
-    pub pen16: Option<u8>
-}
-
 impl FadePaletteArgs {
     pub fn to_lockable_palette(&self) -> Result<LockablePalette, AmsdosError> {
-        if let Some(pens) = &self.pens {
-            let numbers = pens
-                .split(',')
-                .map(|ink| {
-                    cpclib::common::parse_value::<_, ()>
-                        .parse(BStr::new(ink))
-                        .unwrap_or_else(|_| {
-                            Ink::from(ink.replace("GA_", "")).gate_array_value() as _
-                        })
-                })
-                .map(|n: u32| Ink::from(n))
-                .collect::<Vec<_>>();
-            Ok(LockablePalette::unlocked(numbers.into()))
-        }
-        else if let Some(fname) = &self.pal {
-            let (mut data, _header) = cpclib::disc::read(fname)?;
-            let data = data.make_contiguous();
-            let pal = OcpPalette::from_buffer(data)?;
-            Ok(LockablePalette::unlocked(pal.palette(0).clone()))
-        }
-        else {
-            let mut palette = PaletteInk::empty();
-            let mut one_pen_set = false;
-            let pen_values = [
-                self.pen0, self.pen1, self.pen2, self.pen3, self.pen4, self.pen5, self.pen6,
-                self.pen7, self.pen8, self.pen9, self.pen10, self.pen11, self.pen12, self.pen13,
-                self.pen14, self.pen15
-            ];
-            for (i, pen) in pen_values.iter().enumerate() {
-                if let Some(ink) = pen {
-                    one_pen_set = true;
-                    palette.set(i as i32, *ink);
-                }
-            }
-            if one_pen_set {
-                Ok(LockablePalette::locked(palette))
-            }
-            else {
-                Ok(LockablePalette::unlocked(palette))
-            }
-        }
+        requested_inks(self.pens.as_deref(), self.pal.as_deref(), &self.inks, false)
     }
 }
 
@@ -2275,7 +1266,10 @@ fn fade_display_preview<C: AmstradColor>(palettes: &[Palette<C>], o: &dyn EventO
     }
 }
 
-pub fn fade_handle_matches(matches: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
+pub fn fade_handle_matches(
+    matches: &clap::ArgMatches,
+    o: &dyn EventObserver
+) -> Result<(), String> {
     use clap::FromArgMatches;
     let args = FadeArgs::from_arg_matches(matches).map_err(|e| e.to_string())?;
     fade_process(&args, o)

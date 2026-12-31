@@ -1,20 +1,21 @@
 use clap::{Arg, ArgAction, Parser};
+use cpclib_amsdos::dskmanager::{DskManagerArgs, dsk_manager_handle};
 use cpclib_catalog::cli::CatalogApp;
 use cpclib_common::clap::{self, Command, CommandFactory};
 use cpclib_runner::event::EventObserver;
-use cpclib_runner::runner::exec::RunnerWithClapMatches;
+use cpclib_runner::runner::exec::{RunnerWithClapDerive, RunnerWithClapMatches};
 
 use super::{Runner, RunnerWithClap};
 use crate::task::{CATALOG_CMDS, DISC_CMDS};
 
 // Using the macro to generate DiscManagerRunner
-crate::define_custom_builder_runner! {
-    o: simple: DiscManagerRunner,
-    cpclib_amsdos::dskmanager::dsk_manager_build_arg_parser(),
+crate::define_clap_derive_runner! {
+    o:
+    DiscManagerRunner,
+    DskManagerArgs,
     DISC_CMDS[0],
-    cpclib_disc::built_info::PKG_NAME,
-    cpclib_disc::built_info::PKG_VERSION,
-    |matches, o| cpclib_amsdos::dskmanager::dsk_manager_handle(&matches, o).map_err(|e| e.to_string())
+    format!("{} {}", cpclib_disc::built_info::PKG_NAME, cpclib_disc::built_info::PKG_VERSION),
+    |cli, o| dsk_manager_handle(&cli, o).map_err(|e| e.to_string())
 }
 
 // Note: CatalogRunner needs manual implementation because it uses
