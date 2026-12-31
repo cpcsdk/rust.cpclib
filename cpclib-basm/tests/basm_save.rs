@@ -3,13 +3,13 @@ use std::sync::Arc;
 use cpclib_asm::ParserOptions;
 use cpclib_asm::file::load_file;
 use cpclib_basm::*;
+use cpclib_common::clap::Parser;
 
 /// ! This test file has been created to track some wrong memory handling when saving data with banksets
 
 #[test]
 fn test_save_ascii() {
-    let args_parser = build_args_parser();
-    let args = args_parser.get_matches_from([
+    let args = BasmArgs::parse_from([
         "basm",
         "-I",
         ".",
@@ -41,8 +41,7 @@ fn test_save_ascii() {
 
 #[test]
 fn bankset_check_save() {
-    let args_parser = build_args_parser();
-    let args = args_parser.get_matches_from(["basm", "-I", "tests/asm/", "good_bankset.asm"]);
+    let args = BasmArgs::parse_from(["basm", "-I", "tests/asm/", "good_bankset.asm"]);
     let (env, _) = process(&args, Arc::new(())).expect("Unable to assemble the file");
 
     let sna = env.sna();

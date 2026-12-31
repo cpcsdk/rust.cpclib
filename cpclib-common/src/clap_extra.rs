@@ -51,7 +51,7 @@ pub fn clap_parse_number<T: TryFrom<u32>>(arg: &str) -> Result<T, String> {
     T::try_from(number).map_err(|_| {
         format!(
             "{number} is too big (maximum: {})",
-            (1u64 << (8 * size_of::<T>())) - 1
+            u64::MAX >> (64 - 8 * size_of::<T>())
         )
     })
 }

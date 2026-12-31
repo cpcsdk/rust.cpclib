@@ -17,7 +17,8 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use cpclib_basm::{build_args_parser, process};
+use cpclib_basm::{BasmArgs, process};
+use cpclib_common::clap::Parser;
 
 #[test]
 fn includes_named_by_a_variable_do_not_block_basm() {
@@ -28,7 +29,7 @@ fn includes_named_by_a_variable_do_not_block_basm() {
     let (done, wait) = mpsc::channel();
     std::thread::spawn(move || {
         for _ in 0..200 {
-            let args = build_args_parser().get_matches_from([
+            let args = BasmArgs::parse_from([
                 "basm",
                 "-I",
                 "tests/asm/",

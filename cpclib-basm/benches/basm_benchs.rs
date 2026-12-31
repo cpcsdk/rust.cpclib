@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use camino_tempfile::NamedUtf8TempFile;
 use cpclib_asm::assemble;
-use cpclib_basm::{build_args_parser, process};
+use cpclib_basm::{BasmArgs, process};
+use cpclib_common::clap::Parser;
 use cpclib_common::itertools::Itertools;
 use criterion::{Criterion, criterion_group, criterion_main};
 use fs_err as fs;
@@ -14,9 +15,8 @@ use globset::Glob;
 fn command_for_generated_test(fname: &str, output_file: &NamedUtf8TempFile) {
     let output_fname = output_file.path().as_os_str().to_str().unwrap();
 
-    let args_parser = build_args_parser();
     let args =
-        args_parser.get_matches_from(["basm", "-I", "tests/asm/", "-i", "-o", output_fname, fname]);
+        BasmArgs::parse_from(["basm", "-I", "tests/asm/", "-i", "-o", output_fname, fname]);
     process(&args, Arc::from(())).expect("basm failed");
 }
 
