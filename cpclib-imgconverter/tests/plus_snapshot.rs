@@ -7,8 +7,9 @@
 //! Those fields arrived with version 3 of the snapshot format, so a Plus
 //! snapshot is written as V3 where a CPC one stays V2.
 
+use cpclib_common::clap::Parser;
 use cpclib_common::event::DiscardObserver;
-use cpclib_imgconverter::{build_img2cpc_args_parser, process_img2cpc};
+use cpclib_imgconverter::{Img2CpcArgs, process_img2cpc};
 
 const VERSION: usize = 0x10;
 const CPC_TYPE: usize = 0x6D;
@@ -24,9 +25,7 @@ fn snapshot_header(extra: &[&str], name: &str) -> Vec<u8> {
     argv.extend_from_slice(extra);
     argv.extend_from_slice(&["tests/plus_sprite.png", "sna", &out]);
 
-    let args = build_img2cpc_args_parser();
-    let matches = args.clone().get_matches_from(argv);
-    process_img2cpc(&matches, args, &DiscardObserver).expect("the conversion must succeed");
+    process_img2cpc(&Img2CpcArgs::parse_from(argv), &DiscardObserver).expect("the conversion must succeed");
 
     let mut header = std::fs::read(&out).expect("the snapshot must have been written");
     header.truncate(0x100);

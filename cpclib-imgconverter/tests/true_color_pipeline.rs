@@ -7,16 +7,15 @@
 //! than any CPC mode's pen budget), following the in-process pattern
 //! `plus_snapshot.rs` already uses.
 
+use cpclib_common::clap::Parser;
 use cpclib_common::event::DiscardObserver;
 use cpclib_image::ink::Ink;
-use cpclib_imgconverter::{build_img2cpc_args_parser, process_img2cpc};
+use cpclib_imgconverter::{Img2CpcArgs, process_img2cpc};
 
 const FIXTURE: &str = "tests/gradient_truecolor.png";
 
 fn run(argv: &[&str]) -> anyhow::Result<()> {
-    let args = build_img2cpc_args_parser();
-    let matches = args.clone().get_matches_from(argv);
-    process_img2cpc(&matches, args, &DiscardObserver)
+    process_img2cpc(&Img2CpcArgs::parse_from(argv), &DiscardObserver)
 }
 
 /// Runs a `sprite` conversion of the fixture and returns the inks the
