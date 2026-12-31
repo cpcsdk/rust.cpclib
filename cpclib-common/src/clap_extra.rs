@@ -42,5 +42,33 @@ pub fn existing_utf8pathbuf_value_parser(p: &str) -> Result<Utf8PathBuf, String>
 pub fn clap_parse_any_positive_number(arg: &str) -> Result<u32, String> {
     parse_value::<_, ContextError>
         .parse(arg.as_bytes())
-        .map_err(|e| format!("Error when parsingthe number. {e}"))
+        .map_err(|e| format!("Error when parsing the number. {e}"))
+}
+
+/// A number of any type, written as `clap_parse_any_positive_number` reads them.
+pub fn clap_parse_number<T: TryFrom<u32>>(arg: &str) -> Result<T, String> {
+    let number = clap_parse_any_positive_number(arg)?;
+    T::try_from(number).map_err(|_| {
+        format!(
+            "{number} is too big (maximum: {})",
+            (1u64 << (8 * size_of::<T>())) - 1
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clap_parse_number;
+
+    #[test]
+    fn numbers_have_a_prefix_and_a_size() {
+        assert_eq!(clap_parse_number::<u8>("0x1F"), Ok(31));
+        assert_eq!(clap_parse_number::<u8>("007"), Ok(7));
+        assert_eq!(clap_parse_number::<u16>("&C000"), Ok(0xC000));
+        assert_eq!(
+            clap_parse_number::<u8>("256"),
+            Err("256 is too big (maximum: 255)".to_string())
+        );
+        assert!(clap_parse_number::<u8>("ten").is_err());
+    }
 }
