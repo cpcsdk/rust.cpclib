@@ -42,13 +42,6 @@ pub fn build_command() -> Command {
                     .value_parser(|machines: &str| machines.parse::<Machines>())
             )
     };
-    let lz4 = || {
-        Arg::new("LZ4")
-            .long("lz4")
-            .help("Compress the file (one that is compressed stays so)")
-            .action(ArgAction::SetTrue)
-    };
-
     Command::new("crocli")
         .about("Command line tool for the CRO files, the containers of ROMs of the Amstrad CPC")
         .version(env!("CARGO_PKG_VERSION"))
@@ -97,7 +90,6 @@ pub fn build_command() -> Command {
                             .help("The name of the ROM, that of its file unless told")
                     )
             )
-            .arg(lz4())
         )
         .subcommand(
             described(
@@ -107,7 +99,6 @@ pub fn build_command() -> Command {
                     .arg(group().required(true))
                     .arg(number("NUMBER", "number", "The new number of the group"))
             )
-            .arg(lz4())
         )
         .subcommand(
             Command::new("remove")
@@ -119,7 +110,6 @@ pub fn build_command() -> Command {
                         .action(ArgAction::Append)
                         .value_delimiter(',')
                 )
-                .arg(lz4())
         )
         .subcommand(
             Command::new("extract")
@@ -135,24 +125,6 @@ pub fn build_command() -> Command {
                     "The number of the group (folder: every group unless told; file: the only one, unless told)"
                 ))
         )
-        .subcommand(
-            Command::new("pack")
-                .about("Compress a CRO (LZ4 frame)")
-                .arg(cro(true))
-                .arg(output())
-        )
-        .subcommand(
-            Command::new("unpack")
-                .about("Uncompress a CRO")
-                .arg(cro(true))
-                .arg(output())
-        )
-}
-
-fn output() -> Arg {
-    Arg::new("OUTPUT")
-        .help("The file to write, the CRO itself unless told")
-        .value_parser(|p: &str| utf8pathbuf_value_parser(false)(p))
 }
 
 /// Runs the command `args` is about.
@@ -172,7 +144,7 @@ pub fn run(args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
             let group = group_mut(&mut file.cro, number)?;
             describe(group, args);
             group.number = renumbered.unwrap_or(number);
-            file.save(args)?;
+            file.save()?;
         },
         "remove" => {
             let mut file = File::open(path)?;
@@ -194,17 +166,9 @@ pub fn run(args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
                 },
                 None => file.cro.groups.retain(|group| group.number != number)
             }
-            file.save(args)?;
+            file.save()?;
         },
         "extract" => extract(&File::open(path)?.cro, args, o)?,
-        "pack" | "unpack" => {
-            let mut file = File::open(path)?;
-            file.compressed = command == "pack";
-            if let Some(output) = args.get_one::<Utf8PathBuf>("OUTPUT") {
-                file.path = output.clone();
-            }
-            file.write()?;
-        },
         _ => unreachable!("clap knows the commands")
     }
     Ok(())
@@ -213,31 +177,19 @@ pub fn run(args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
 /// A CRO and where it is.
 struct File {
     path: Utf8PathBuf,
-    cro: Cro,
-    compressed: bool
+    cro: Cro
 }
 
 impl File {
     fn open(path: &Utf8Path) -> Result<Self, String> {
-        let data = read(path)?;
         Ok(Self {
             path: path.to_owned(),
-            cro: Cro::from_buffer(&data).map_err(|e| format!("{path}: {e}"))?,
-            compressed: !Cro::is_cro(&data)
+            cro: Cro::load(path).map_err(|e| format!("{path}: {e}"))?
         })
     }
 
-    fn save(mut self, args: &ArgMatches) -> Result<(), String> {
-        self.compressed |= args.get_flag("LZ4");
-        self.write()
-    }
-
-    fn write(&self) -> Result<(), String> {
-        let data = match self.compressed {
-            true => self.cro.to_compressed_bytes(),
-            false => self.cro.to_bytes()
-        };
-        write(&self.path, &data)
+    fn save(&self) -> Result<(), String> {
+        self.cro.save(&self.path).map_err(|e| e.to_string())
     }
 }
 
@@ -292,8 +244,7 @@ fn add(path: &Utf8Path, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), 
         false => {
             File {
                 path: path.to_owned(),
-                cro: Cro::default(),
-                compressed: false
+                cro: Cro::default()
             }
         },
     };
@@ -363,7 +314,7 @@ fn add(path: &Utf8Path, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), 
     for (group, problem) in file.cro.problems() {
         o.emit_stderr(&format!("Group {group}: {problem}\n"));
     }
-    file.save(args)
+    file.save()
 }
 
 fn extract(cro: &Cro, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {

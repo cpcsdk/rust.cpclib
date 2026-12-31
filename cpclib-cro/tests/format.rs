@@ -64,11 +64,6 @@ fn what_is_written_is_read_again() {
         u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize
     );
     assert_eq!(Cro::from_buffer(&bytes).unwrap(), cro);
-
-    let packed = cro.to_compressed_bytes();
-    assert!(packed.len() < bytes.len() / 50, "{} bytes", packed.len());
-    assert_eq!(Cro::from_buffer(&packed).unwrap(), cro);
-    assert!(Cro::from_buffer(&packed[..packed.len() / 2]).is_err());
 }
 
 #[test]

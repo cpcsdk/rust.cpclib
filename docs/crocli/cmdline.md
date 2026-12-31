@@ -31,7 +31,6 @@ crocli add set.cro basic.rom utopia.rom --kind high --logical 5 --group 1
 | `--label` | The label of the group |
 | `--mask` | The mask of the addresses read in the group: a memory of 32 KB seen everywhere is `&7FFF` |
 | `--machines` | The machines the group is meant for, separated by commas |
-| `--lz4` | Compress the file |
 
 ## set
 
@@ -58,12 +57,3 @@ crocli extract games.cro second.cpr --group 1
 ```
 
 Writes each ROM in a file of a folder (`G00P02_AMSDOS.rom`: group, page, name), or one group as a `.cpr` or a `.cro` file.
-
-## pack, unpack
-
-```bash
-crocli pack set.cro
-crocli unpack set.cro plain.cro
-```
-
-Compresses or uncompresses a CRO, in place or in another file. Every command takes both; a file that is compressed stays so when it is changed.

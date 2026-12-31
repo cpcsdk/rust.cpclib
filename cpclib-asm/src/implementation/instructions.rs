@@ -151,9 +151,9 @@ impl Compressor for CompressionType {
                 }))
             },
 
-            #[cfg(all(feature = "lz4", not(target_arch = "wasm32")))]
+            #[cfg(feature = "lz4")]
             CompressionType::LZ4 => Ok::<CompressMethod, Box<AssemblerError>>(CompressMethod::Lz4),
-            #[cfg(not(all(feature = "lz4", not(target_arch = "wasm32"))))]
+            #[cfg(not(feature = "lz4"))]
             CompressionType::LZ4 => {
                 Err(Box::new(AssemblerError::AssemblingError {
                     msg: "LZ4 compression not available".to_owned()

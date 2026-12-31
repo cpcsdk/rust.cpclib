@@ -186,6 +186,36 @@ impl RiffChunk {
         Ok((code, chunk, rest.get(size % 2..).unwrap_or(&[])))
     }
 
+    /// The chunks of `data`, one after the other, each as its code and its data. One that is cut
+    /// short ends them with an error.
+    pub fn split_all(mut data: &[u8]) -> impl Iterator<Item = Result<(RiffCode, &[u8]), String>> {
+        std::iter::from_fn(move || {
+            if data.is_empty() {
+                return None;
+            }
+            let chunk = Self::split(data);
+            data = chunk.as_ref().map_or(&[], |(_, _, rest)| rest);
+            Some(chunk.map(|(code, content, _)| (code, content)))
+        })
+    }
+
+    /// The chunk `code` made of `head`, then of other chunks, each padded to an even size as RIFF
+    /// asks.
+    pub fn nest<C: Into<RiffCode>>(
+        code: C,
+        head: &[u8],
+        chunks: impl IntoIterator<Item = RiffChunk>
+    ) -> Self {
+        let mut data = head.to_vec();
+        for chunk in chunks {
+            chunk.write_all(&mut data).expect("a write in memory");
+            if chunk.data.len() % 2 == 1 {
+                data.push(0);
+            }
+        }
+        Self::new(code, data)
+    }
+
     pub fn new<C: Into<RiffCode>>(code: C, data: Vec<u8>) -> Self {
         Self {
             ckid: code.into(),
@@ -218,5 +248,30 @@ impl RiffChunk {
 
     fn update_cksz(&mut self) {
         self.cksz = self.data.len().into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_chunks_are_padded_and_read_again() {
+        let inside = [
+            RiffChunk::new("odd ", vec![1, 2, 3]),
+            RiffChunk::new("even", vec![4, 5])
+        ];
+        let nested = RiffChunk::nest("RIFF", b"TEST", inside.clone());
+        assert_eq!(
+            nested.data(),
+            b"TESTodd \x03\0\0\0\x01\x02\x03\0even\x02\0\0\0\x04\x05"
+        );
+        let read: Result<Vec<_>, _> = RiffChunk::split_all(&nested.data()[4..])
+            .map(|chunk| chunk.map(|(code, data)| RiffChunk::new(code, data.to_vec())))
+            .collect();
+        assert_eq!(read.unwrap(), inside);
+
+        let cut: Vec<_> = RiffChunk::split_all(&nested.data()[4..20]).collect();
+        assert!(cut.len() == 2 && cut[0].is_ok() && cut[1].is_err());
     }
 }

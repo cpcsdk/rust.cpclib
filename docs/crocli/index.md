@@ -11,8 +11,6 @@ A group is what a machine uses at a time:
 - bankable ROMs make a cartridge for the CPC Plus range (a CPR file holds one of them);
 - low, high and Multiface II ROMs make the set of ROMs of a CPC.
 
-CROCLI also reads and writes CRO files compressed as a whole in an LZ4 frame, the format of the `lz4` program: ROMs that look like each other are then stored once.
-
 ## Quick Start
 
 ```bash

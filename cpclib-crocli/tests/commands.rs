@@ -35,7 +35,7 @@ fn a_set_of_roms_is_made_changed_and_taken_apart() {
     ))
     .unwrap();
     crocli(&format!(
-        "add {d}/set.cro {d}/dos.rom --kind high --logical 7 --name AMSDOS --lz4"
+        "add {d}/set.cro {d}/dos.rom --kind high --logical 7 --name AMSDOS"
     ))
     .unwrap();
     let cro = load();
@@ -57,10 +57,6 @@ fn a_set_of_roms_is_made_changed_and_taken_apart() {
         [0, 1, 2, 3, 4]
     );
     assert!(cro.problems().is_empty());
-    assert!(
-        !Cro::is_cro(&fs_err::read(d.join("set.cro")).unwrap()),
-        "compressed"
-    );
     crocli(&format!("info {d}/set.cro")).unwrap();
 
     crocli(&format!("extract {d}/set.cro {d}/out")).unwrap();
@@ -74,11 +70,9 @@ fn a_set_of_roms_is_made_changed_and_taken_apart() {
         "set {d}/set.cro --group 0 --number 0x10 --mask &7FFF"
     ))
     .unwrap();
-    crocli(&format!("unpack {d}/set.cro")).unwrap();
     let cro = load();
     assert_eq!((cro.groups[0].number, cro.groups[0].mask), (16, 0x7FFF));
     assert_eq!(cro.groups[0].roms.len(), 3);
-    assert!(Cro::is_cro(&fs_err::read(d.join("set.cro")).unwrap()));
     assert!(
         crocli(&format!("remove {d}/set.cro --group 16")).is_err(),
         "its only group"

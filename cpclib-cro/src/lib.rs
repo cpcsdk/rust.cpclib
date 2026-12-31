@@ -16,19 +16,15 @@
 //! let again = Cro::from_buffer(&cro.to_bytes()).unwrap();
 //! assert_eq!(again.groups[0].upper_rom(7).unwrap().name, "AMSDOS");
 //! ```
-//!
-//! A CRO may be compressed, as a whole, in an LZ4 frame (what the `lz4` program writes):
-//! [`Cro::to_compressed_bytes`] makes one, and what reads a CRO takes both.
 
 use std::fmt::{self, Display};
 
 use cpclib_common::camino::Utf8Path;
-use cpclib_common::riff::{RiffChunk, RiffCode};
+use cpclib_common::riff::{RiffChunk, RiffLen};
 use cpclib_cpr::{CartridgeBank, Cpr};
 
 mod info;
 mod layout;
-mod lz4;
 mod machines;
 
 pub use layout::{Layout, PlacedGroup, Status, Window};
@@ -44,8 +40,6 @@ pub const CARTRIDGE_MASK: u32 = 0x7FFFF;
 pub const CARTRIDGE_PAGES: u32 = 32;
 
 const FORM: &[u8; 4] = b"CRO ";
-/// The longest CRO a compressed file may hold: a small file must not fill the memory.
-const LONGEST: u64 = 256 << 20;
 
 /// What a ROM is for (`RTYP`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -143,7 +137,7 @@ impl Rom {
             data: Vec::new(),
             extra: Vec::new()
         };
-        for chunk in chunks(data) {
+        for chunk in RiffChunk::split_all(data) {
             let (code, data) = chunk?;
             match code.as_ref() {
                 b"RID " => rom.name = text(data),
@@ -157,23 +151,17 @@ impl Rom {
         Ok(rom)
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
-        nested(out, b"ROM ", |out| {
-            if !self.name.is_empty() {
-                chunk(out, b"RID ", self.name.as_bytes());
-            }
-            for (code, value) in [
-                (b"RTYP", self.kind.map(u32::from)),
-                (b"RLOG", self.logical),
-                (b"RPHY", self.physical)
-            ] {
-                if let Some(value) = value {
-                    chunk(out, code, &value.to_le_bytes());
-                }
-            }
-            chunk(out, b"RDT ", &self.data);
-            extra(out, &self.extra);
-        });
+    fn chunk(&self) -> RiffChunk {
+        let name = Some(self.name.as_bytes()).filter(|name| !name.is_empty());
+        let number = |value: u32| value.to_le_bytes().to_vec();
+        let known = [
+            ("RID ", name.map(<[u8]>::to_vec)),
+            ("RTYP", self.kind.map(u32::from).map(number)),
+            ("RLOG", self.logical.map(number)),
+            ("RPHY", self.physical.map(number)),
+            ("RDT ", Some(self.data.clone()))
+        ];
+        nested("ROM ", known, [], &self.extra)
     }
 }
 
@@ -383,7 +371,7 @@ impl Group {
 
     fn read(rank: usize, data: &[u8]) -> Result<Self, String> {
         let mut group = Self::new(rank as u32, "");
-        for chunk in chunks(data) {
+        for chunk in RiffChunk::split_all(data) {
             let (code, data) = chunk?;
             match code.as_ref() {
                 b"GNUM" => group.number = value(data).unwrap_or(group.number),
@@ -397,21 +385,17 @@ impl Group {
         Ok(group)
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
-        nested(out, b"GRRO", |out| {
-            chunk(out, b"GNUM", &self.number.to_le_bytes());
-            if !self.label.is_empty() {
-                chunk(out, b"GLBL", self.label.as_bytes());
-            }
-            chunk(out, b"GMSK", &self.mask.to_le_bytes());
-            if self.machines != Machines::default() {
-                chunk(out, b"GTGT", &u32::from(self.machines).to_le_bytes());
-            }
-            for rom in &self.roms {
-                rom.write(out);
-            }
-            extra(out, &self.extra);
-        });
+    fn chunk(&self) -> RiffChunk {
+        let label = Some(self.label.as_bytes()).filter(|label| !label.is_empty());
+        let machines = Some(self.machines).filter(|machines| *machines != Machines::default());
+        let number = |value: u32| value.to_le_bytes().to_vec();
+        let known = [
+            ("GNUM", Some(number(self.number))),
+            ("GLBL", label.map(<[u8]>::to_vec)),
+            ("GMSK", Some(number(self.mask))),
+            ("GTGT", machines.map(u32::from).map(number))
+        ];
+        nested("GRRO", known, self.roms.iter().map(Rom::chunk), &self.extra)
     }
 }
 
@@ -433,25 +417,21 @@ impl From<Vec<Group>> for Cro {
 }
 
 impl Cro {
-    /// Whether `data` starts as a CRO does. (One that is compressed is known only once it is
-    /// uncompressed.)
+    /// Whether `data` starts as a CRO does.
     pub fn is_cro(data: &[u8]) -> bool {
         data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == FORM
     }
 
-    /// The CRO of `data`, compressed or not.
+    /// The CRO of `data`.
     pub fn from_buffer(data: &[u8]) -> Result<Self, String> {
-        if lz4::is_frame(data) {
-            return Self::from_buffer(&uncompressed(data)?);
-        }
         if !Self::is_cro(data) {
             return Err("not a CRO file".to_owned());
         }
         // what the header says to be the end, or the end of the file when it says more
-        let end = u32::from_le_bytes(data[4..8].try_into().expect("four bytes")) as usize;
+        let end = RiffLen::from(&data[4..8]).value() as usize;
         let end = end.saturating_add(8).clamp(12, data.len());
         let mut cro = Self::default();
-        for chunk in chunks(&data[12..end]) {
+        for chunk in RiffChunk::split_all(&data[12..end]) {
             let (code, data) = chunk?;
             match code.as_ref() {
                 b"GRRO" => {
@@ -473,20 +453,11 @@ impl Cro {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
+        let groups = self.groups.iter().map(Group::chunk);
+        let file = RiffChunk::nest("RIFF", FORM, groups.chain(self.extra.iter().cloned()));
         let mut out = Vec::new();
-        nested(&mut out, b"RIFF", |out| {
-            out.extend(FORM);
-            for group in &self.groups {
-                group.write(out);
-            }
-            extra(out, &self.extra);
-        });
+        file.write_all(&mut out).expect("a write in memory");
         out
-    }
-
-    /// The file in an LZ4 frame: its ROMs are compressed together, what they share is there once.
-    pub fn to_compressed_bytes(&self) -> Vec<u8> {
-        lz4::packed(&self.to_bytes())
     }
 
     pub fn save<P: AsRef<Utf8Path>>(&self, filename: P) -> Result<(), std::io::Error> {
@@ -527,35 +498,6 @@ impl Cro {
     }
 }
 
-fn uncompressed(data: &[u8]) -> Result<Vec<u8>, String> {
-    let plain = lz4::unpacked(data, LONGEST)?;
-    // (and not a frame in a frame: a few bytes would uncompress for ever)
-    if Cro::is_cro(&plain) {
-        Ok(plain)
-    }
-    else {
-        Err("no CRO in the LZ4 frame".to_owned())
-    }
-}
-
-/// The chunks of `data`, one after the other; what is cut short ends them with an error.
-fn chunks(mut data: &[u8]) -> impl Iterator<Item = Result<(RiffCode, &[u8]), String>> {
-    std::iter::from_fn(move || {
-        if data.is_empty() {
-            return None;
-        }
-        Some(RiffChunk::split(data).map(|(code, chunk, rest)| {
-            data = rest;
-            (code, chunk)
-        }))
-        .inspect(|chunk| {
-            if chunk.is_err() {
-                data = &[];
-            }
-        })
-    })
-}
-
 /// A number: four bytes, or none of ours.
 fn value(data: &[u8]) -> Option<u32> {
     data.try_into().ok().map(u32::from_le_bytes)
@@ -568,26 +510,15 @@ fn text(data: &[u8]) -> String {
         .to_owned()
 }
 
-/// Writes the chunk `code`, padded to an even size.
-fn chunk(out: &mut Vec<u8>, code: &[u8; 4], data: &[u8]) {
-    nested(out, code, |out| out.extend(data));
-}
-
-/// Writes the chunk `code` of what `content` writes.
-fn nested(out: &mut Vec<u8>, code: &[u8; 4], content: impl FnOnce(&mut Vec<u8>)) {
-    out.extend(code);
-    let at = out.len();
-    out.extend([0; 4]);
-    content(out);
-    let size = (out.len() - at - 4) as u32;
-    out[at..at + 4].copy_from_slice(&size.to_le_bytes());
-    if size % 2 == 1 {
-        out.push(0);
-    }
-}
-
-fn extra(out: &mut Vec<u8>, extra: &[RiffChunk]) {
-    for unknown in extra {
-        chunk(out, unknown.code(), unknown.data());
-    }
+/// The chunk `code` of the chunks the file has of `known`, then of `inside`, then of `extra`.
+fn nested<const N: usize>(
+    code: &str,
+    known: [(&str, Option<Vec<u8>>); N],
+    inside: impl IntoIterator<Item = RiffChunk>,
+    extra: &[RiffChunk]
+) -> RiffChunk {
+    let known = known
+        .into_iter()
+        .filter_map(|(code, data)| Some(RiffChunk::new(code, data?)));
+    RiffChunk::nest(code, &[], known.chain(inside).chain(extra.iter().cloned()))
 }

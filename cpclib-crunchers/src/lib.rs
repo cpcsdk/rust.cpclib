@@ -13,7 +13,7 @@ pub mod apultra;
 #[cfg(all(feature = "exomizer", not(target_arch = "wasm32")))]
 pub mod exomizer;
 
-#[cfg(all(feature = "lz4", not(target_arch = "wasm32")))]
+#[cfg(feature = "lz4")]
 pub mod lz4;
 
 #[cfg(all(feature = "pucrunch", not(target_arch = "wasm32")))]
@@ -45,7 +45,7 @@ pub enum CompressMethod {
     Apultra,
     #[cfg(all(feature = "exomizer", not(target_arch = "wasm32")))]
     Exomizer,
-    #[cfg(all(feature = "lz4", not(target_arch = "wasm32")))]
+    #[cfg(feature = "lz4")]
     Lz4,
     #[cfg(feature = "lz48")]
     Lz48,
@@ -131,7 +131,7 @@ impl CompressMethod {
             CompressMethod::Apultra => Ok(apultra::compress(data).into()),
             #[cfg(all(feature = "exomizer", not(target_arch = "wasm32")))]
             CompressMethod::Exomizer => Ok(exomizer::compress(data).into()),
-            #[cfg(all(feature = "lz4", not(target_arch = "wasm32")))]
+            #[cfg(feature = "lz4")]
             CompressMethod::Lz4 => Ok(lz4::compress(data).into()),
             #[cfg(feature = "lz48")]
             CompressMethod::Lz48 => Ok(lz48::lz48_encode_legacy(data).into()),

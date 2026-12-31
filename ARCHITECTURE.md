@@ -62,7 +62,7 @@ cpclib is a large Cargo workspace containing 40+ crates organized into several f
   - Create and inspect cartridge files
 
 - **`cpclib-cro`**
-  - CRO files: containers of groups of ROMs (cartridges, firmware sets), plain or LZ4 compressed
+  - CRO files: containers of groups of ROMs (cartridges, firmware sets)
   - Conversion from and to CPR, the memory layout of a board that holds them
 
 - **`cpclib-crocli`**
