@@ -84,6 +84,8 @@ jobs:
       env:
         CARGO_BUILD_JOBS: 2
         CARGO_INCREMENTAL: 0
+        # with them, the disk of the runner is full before the end
+        CARGO_PROFILE_DEV_DEBUG: 0
       run: .github/scripts/release.py compile
 
   publish:
