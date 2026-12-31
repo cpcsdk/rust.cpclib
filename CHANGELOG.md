@@ -7,16 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
 ### Added
 - `cpclib-cro`, `cpclib-crocli` add these crates: CRO files, the containers of ROMs of <https://github.com/Logon-System/CRO-Format> (groups of cartridge pages, or of firmware, upper and Multiface ROMs). The library reads and writes them, converts them from and to CPR (`Cro::from_cprs` makes one of a list of cartridges with their labels), and lays their groups out in the memory of a board; `crocli` makes, shows, changes and takes them apart, and is the `cro` command of `bndbuild`
 
 ### Changed
 - `cpclib-crunchers`, `crunch`, `basm` the LZ4 cruncher is a new one, in Rust: it looks for the cheapest way through all the matches, makes the same raw blocks for the same decruncher, never larger than before, and exists on wasm too
-- The image tools read and write PNG (APNG included), GIF, JPEG and BMP only: the other formats of the `image` crate are no longer built, its AVIF encoder among them, which weighed several MB in every program that handles a picture
-- `basm` `(IX)` and `(IY)` without a displacement are fake instructions in every instruction but `JP`: they are assembled as `(IX+0)` and `(IY+0)`, with the warning of the fake instructions (the `fake-instruction` category, which can be disabled)
 
 ### Fixed
 - `cpclib-crunchers`, `crunch` LZ4 crunched to nothing, without an error, what takes more than 64 KB once crunched
+
+## [0.13.2] - 2026-12-30
+
+### Changed
+- The image tools read and write PNG (APNG included), GIF, JPEG and BMP only: the other formats of the `image` crate are no longer built, its AVIF encoder among them, which weighed several MB in every program that handles a picture
+
+## [0.13.1] - 2026-12-29
+
+(The tag `v0.13.0` was never published.)
+
+### Added
+- `cpclib-parados` add this crate: the layouts of ParaDOS's two formats of 10 sectors (`&91` and `&81`), with which the AMSDOS managers read and write such discs
+- `cpclib-amsdos` add this crate: what `cpclib-disc` had of AMSDOS (the catalogue, the files, their headers, and the `dsk_manager` and `hideur` programs)
+
+### Changed
+- `cpclib-disc` keeps the images of discs only: AMSDOS is in `cpclib-amsdos`, whose managers are given the layout of the disc
+
+## [0.12.2] - 2026-12-29
+
+### Changed
+- `basm` `(IX)` and `(IY)` without a displacement are fake instructions in every instruction but `JP`: they are assembled as `(IX+0)` and `(IY+0)`, with the warning of the fake instructions (the `fake-instruction` category, which can be disabled)
+
+### Fixed
 - `basm` `LD r,(IX)` and `LD r,(IY)` (for `B`, `C`, `D`, `E`, `H` and `L`), `LD (IX),n` and `LD (IY),n` are assembled as `(IX+0)` and `(IY+0)`: the byte of the displacement was missing, and the Z80 took the next one for it. `JP (IX)` does not change
 
 ## [0.12.1] - 2026-12-26
@@ -139,5 +162,6 @@ See git history for detailed changes in earlier versions.
 - **0.5.0**: WASM bindings
 - **0.1.0**: Initial releases for newer crates
 
-[Unreleased]: https://github.com/cpcsdk/rust.cpclib/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/cpcsdk/rust.cpclib/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/cpcsdk/rust.cpclib/compare/v0.13.2...v0.14.0
 [0.12.0]: https://github.com/cpcsdk/rust.cpclib/releases/tag/v0.12.0
