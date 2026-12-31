@@ -10,21 +10,9 @@
     warnings
 )]
 #![deny(clippy::pedantic)]
-#![allow(unused)]
 
-use std::env;
-use std::path::Path;
-use std::time::Duration;
-
-use cpclib_common::clap::{self, ArgAction, Command};
-use cpclib_disc as disc;
-use cpclib_sna as sna;
-use cpclib_xfer as xfer;
-use cpclib_xfertool::{build_args_parser, built_info, process};
-#[cfg(feature = "watch")]
-use crossbeam_channel::unbounded;
-#[cfg(feature = "watch")]
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use cpclib_common::clap::{CommandFactory, FromArgMatches};
+use cpclib_xfertool::{XferArgs, built_info, process};
 
 fn main() -> anyhow::Result<()> {
     let desc_before = format!(
@@ -33,7 +21,6 @@ fn main() -> anyhow::Result<()> {
         built_info::BUILT_TIME_UTC
     );
 
-    let matches = build_args_parser().before_help(desc_before).get_matches();
-
-    process(&matches, &())
+    let matches = XferArgs::command().before_help(desc_before).get_matches();
+    process(&XferArgs::from_arg_matches(&matches)?, &())
 }

@@ -3,207 +3,168 @@ pub mod interact;
 pub mod parser;
 
 use cpclib_common::camino::Utf8PathBuf;
-use cpclib_common::{clap, utf8pathbuf_value_parser};
+use cpclib_common::clap::{self, Command, CommandFactory, Parser, Subcommand};
+use cpclib_common::existing_utf8pathbuf_value_parser;
 use cpclib_xfer::{CpcXfer, send_and_run_file};
 #[cfg(feature = "watch")]
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-
-use crate::clap::{ArgAction, Command};
 
 pub mod built_info {
     include!(concat!(env!("OUT_DIR"), "/built.rs"));
 }
 
-pub fn build_args_parser() -> clap::Command {
-    let y_command =         Command::new("-y")
-    .about("Upload a file on the M4 in the /tmp folder and launch it. V3 snapshots are automatically downgraded to V2 version");
+/// RUST version of the communication tool between a PC and a CPC through the CPC Wifi card
+#[derive(Parser, Debug)]
+#[command(name = "CPC xfer to M4", author = "Krusty/Benediction", version = built_info::PKG_VERSION)]
+pub struct XferArgs {
+    /// Specify the address of the M4. This argument is optional. If not set up, the content of the environment variable CPCIP is used.
+    #[arg(value_name = "CPCADDR")]
+    pub address: Option<String>,
 
-    let y_command = if cfg!(feature = "watch") {
-        y_command.arg(
-            clap::Arg::new("WATCH")
-                .help("Watch the file and resend it on the M4 if modified (so xfer does not end when started with this option).")
-                .short('w')
-                .long("watch")
-                .action(ArgAction::SetTrue)
-        )
-    }
-    else {
-        y_command
-    };
-
-    let y_command = y_command.arg(
-        clap::Arg::new("fname")
-        .help("Filename to send and execute. Can be an executable (Amsdos header expected) or a snapshot V2")
-        .value_parser(
-            |p: &str| {utf8pathbuf_value_parser(true)(p)}
-        )
-        .required(true)
-    );
-
-    let cmd = clap::Command::new("CPC xfer to M4")
-    .author("Krusty/Benediction")
-    .version(built_info::PKG_VERSION)
-    .about("RUST version of the communication tool between a PC and a CPC through the CPC Wifi card")
-    .arg(
-        clap::Arg::new("CPCADDR")
-        .help("Specify the address of the M4. This argument is optional. If not set up, the content of the environment variable CPCIP is used.")
-        .required(false)
-    )
-    .subcommand(
-        Command::new("-r")
-        .about("Reboot M4.")
-    )
-    .subcommand(
-        Command::new("-s")
-        .about("Reboot CPC.")
-    )
-    .subcommand(
-        Command::new("-p")
-        .about("Upload the given file in the current folder or the provided one")
-        .arg(
-            clap::Arg::new("fname")
-            .help("Filename to send to the CPC")
-            .value_parser(
-                |p: &str| {utf8pathbuf_value_parser(true)(p)}
-            )
-            .required(true)
-        )/* To implement when needed
-        .arg(
-            clap::with_name("destination")
-            .help("Destination folder.")
-            .required(false)
-        )*/
-    )
-    .subcommand(
-        y_command
-    )
-    .subcommand(
-        Command::new("-x")
-        .about("Execute a file on the cpc (executable or snapshot)")
-        .arg(
-            clap::Arg::new("fname")
-            .help("Filename to execute on the CPC")
-        )
-    )
-    .subcommand(
-        Command::new("--ls")
-        .about("Display contents of the M4")
-    )
-    .subcommand(
-        Command::new("--pwd")
-        .about("Display the current working directory selected on the M4")
-    )
-    .subcommand(
-        Command::new("--cd")
-        .about("Change of current directory in the M4.")
-        .arg(
-            clap::Arg::new("directory")
-            .help("Directory to move on. Must exists")
-            .required(true)
-        )
-    );
-
-    if cfg!(feature = "interactive") {
-        cmd.subcommand(Command::new("--interactive").about("Start an interactive session"))
-    }
-    else {
-        cmd
-    }
+    #[command(subcommand)]
+    pub command: Option<XferCommand>
 }
 
-pub fn process(
-    matches: &clap::ArgMatches,
-    o: &dyn cpclib_common::event::EventObserver
-) -> anyhow::Result<()> {
+#[derive(Subcommand, Debug)]
+pub enum XferCommand {
+    /// Reboot M4.
+    #[command(name = "-r")]
+    ResetM4,
+    /// Reboot CPC.
+    #[command(name = "-s")]
+    ResetCpc,
+    /// Upload the given file in the current folder or the provided one
+    #[command(name = "-p")]
+    Upload {
+        /// Filename to send to the CPC
+        #[arg(value_parser = existing_utf8pathbuf_value_parser)]
+        fname: Utf8PathBuf
+    },
+    /// Upload a file on the M4 in the /tmp folder and launch it. V3 snapshots are automatically downgraded to V2 version
+    #[command(name = "-y")]
+    UploadAndRun {
+        /// Watch the file and resend it on the M4 if modified (so xfer does not end when started with this option).
+        #[cfg(feature = "watch")]
+        #[arg(short, long)]
+        watch: bool,
+
+        /// Filename to send and execute. Can be an executable (Amsdos header expected) or a snapshot V2
+        #[arg(value_parser = existing_utf8pathbuf_value_parser)]
+        fname: Utf8PathBuf
+    },
+    /// Execute a file on the cpc (executable or snapshot)
+    #[command(name = "-x")]
+    Run {
+        /// Filename to execute on the CPC
+        fname: String
+    },
+    /// Display contents of the M4
+    #[command(name = "--ls")]
+    Ls,
+    /// Display the current working directory selected on the M4
+    #[command(name = "--pwd")]
+    Pwd,
+    /// Change of current directory in the M4.
+    #[command(name = "--cd")]
+    Cd {
+        /// Directory to move on. Must exists
+        directory: String
+    },
+    /// Start an interactive session
+    #[cfg(feature = "interactive")]
+    #[command(name = "--interactive")]
+    Interactive
+}
+
+/// Build the clap Command for xfertool
+pub fn build_args_parser() -> Command {
+    XferArgs::command()
+}
+
+pub fn process(args: &XferArgs, o: &dyn cpclib_common::event::EventObserver) -> anyhow::Result<()> {
+    let failed = |e: &dyn std::fmt::Display| anyhow::Error::msg(e.to_string());
+
     // Retreivethe hostname from the args or from the environment
-    let hostname: String = match matches.get_one::<String>("CPCADDR") {
-        Some(cpcaddr) => cpcaddr.to_string(),
-        None => {
-            match std::env::var("CPCIP") {
-                Ok(cpcaddr) => cpcaddr,
-                Err(_) => {
-                    return Err(anyhow::Error::msg(
-                        "You should provide the CPCADDR argument or set the CPCIP environmeent variable"
-                    ));
-                }
-            }
-        },
-    };
+    let hostname =
+        match &args.address {
+            Some(address) => address.clone(),
+            None => std::env::var("CPCIP").map_err(|_| {
+                anyhow::Error::msg(
+                    "You should provide the CPCADDR argument or set the CPCIP environmeent variable"
+                )
+            })?
+        };
 
     let xfer = CpcXfer::new(hostname);
 
-    if let Some("-r") = matches.subcommand_name() {
-        xfer.reset_m4()
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
-    }
-    else if let Some("-s") = matches.subcommand_name() {
-        xfer.reset_cpc()
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
-    }
-    else if let Some(p_opt) = matches.subcommand_matches("-p") {
-        let fname: &Utf8PathBuf = p_opt.get_one("fname").unwrap();
-        send_and_run_file(&xfer, fname, false).map_err(|e| anyhow::Error::msg(e.to_string()))?;
-    }
-    else if let Some(y_opt) = matches.subcommand_matches("-y") {
-        let fname: &Utf8PathBuf = y_opt.get_one("fname").unwrap();
+    match &args.command {
+        None => {},
+        Some(XferCommand::ResetM4) => xfer.reset_m4().map_err(|e| failed(&e))?,
+        Some(XferCommand::ResetCpc) => xfer.reset_cpc().map_err(|e| failed(&e))?,
+        Some(XferCommand::Upload { fname }) => {
+            send_and_run_file(&xfer, fname, false).map_err(|e| failed(&e))?;
+        },
+        Some(XferCommand::UploadAndRun {
+            fname,
+            #[cfg(feature = "watch")]
+            watch
+        }) => {
+            // Simple file sending
+            send_and_run_file(&xfer, fname, true).map_err(|e| failed(&e))?;
 
-        // Simple file sending
-        send_and_run_file(&xfer, fname, true).map_err(|e| anyhow::Error::msg(e.to_string()))?;
-
-        #[cfg(feature = "watch")]
-        if y_opt.get_flag("WATCH") {
-            o.emit_stdout(
-                "I will not stop and redo the operation when detecting a modification of the file\n"
-            );
-            let (tx, rx) = std::sync::mpsc::channel();
-            let mut watcher = RecommendedWatcher::new(
-                move |res| tx.send(res).unwrap(),
-                notify::Config::default()
-            )?;
-
-            watcher.watch(std::path::Path::new(&fname), RecursiveMode::NonRecursive)?;
-
-            for res in rx {
-                if let Ok(notify::event::Event {
-                    kind: notify::event::EventKind::Modify(_) | notify::event::EventKind::Create(_),
-                    ..
-                }) = res
-                {
-                    let _ = send_and_run_file(&xfer, fname, true);
-                }
+            #[cfg(feature = "watch")]
+            if *watch {
+                send_when_modified(&xfer, fname, o)?;
             }
-        }
-    }
-    else if let Some(x_opt) = matches.subcommand_matches("-x") {
-        let fname = x_opt.get_one::<String>("fname").unwrap();
-        xfer.run(fname)
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?; // .expect("Unable to launch file on CPC.");
-    }
-    else if let Some(_ls_opt) = matches.subcommand_matches("--ls") {
-        let content = xfer
-            .current_folder_content()
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
-        for file in content.files() {
-            o.emit_stdout(&format!("{file:?}\n"));
-        }
-    }
-    else if let Some(_pwd_opt) = matches.subcommand_matches("--pwd") {
-        let cwd = xfer
-            .current_working_directory()
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
-        o.emit_stdout(&format!("{cwd}\n"));
-    }
-    else if let Some(cd_opt) = matches.subcommand_matches("--cd") {
-        xfer.cd(cd_opt.get_one::<String>("directory").unwrap())
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
-    }
-    else if let Some(_interactive_opt) = matches.subcommand_matches("--interactive") {
+        },
+        Some(XferCommand::Run { fname }) => xfer.run(fname).map_err(|e| failed(&e))?,
+        Some(XferCommand::Ls) => {
+            let content = xfer.current_folder_content().map_err(|e| failed(&e))?;
+            for file in content.files() {
+                o.emit_stdout(&format!("{file:?}\n"));
+            }
+        },
+        Some(XferCommand::Pwd) => {
+            let cwd = xfer.current_working_directory().map_err(|e| failed(&e))?;
+            o.emit_stdout(&format!("{cwd}\n"));
+        },
+        Some(XferCommand::Cd { directory }) => {
+            xfer.cd(directory).map_err(|e| failed(&e))?;
+        },
         #[cfg(feature = "interactive")]
-        {
+        Some(XferCommand::Interactive) => {
             o.emit_stdout("Benediction welcomes you to the interactive mode for M4.\n");
             interact::XferInteractor::start(&xfer);
         }
     }
 
+    Ok(())
+}
+
+/// Sends and runs the file again each time it is modified, for ever.
+#[cfg(feature = "watch")]
+fn send_when_modified(
+    xfer: &CpcXfer,
+    fname: &Utf8PathBuf,
+    o: &dyn cpclib_common::event::EventObserver
+) -> anyhow::Result<()> {
+    o.emit_stdout(
+        "I will not stop and redo the operation when detecting a modification of the file\n"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut watcher =
+        RecommendedWatcher::new(move |res| tx.send(res).unwrap(), notify::Config::default())?;
+
+    watcher.watch(fname.as_std_path(), RecursiveMode::NonRecursive)?;
+
+    for res in rx {
+        if let Ok(notify::event::Event {
+            kind: notify::event::EventKind::Modify(_) | notify::event::EventKind::Create(_),
+            ..
+        }) = res
+        {
+            let _ = send_and_run_file(xfer, fname, true);
+        }
+    }
     Ok(())
 }

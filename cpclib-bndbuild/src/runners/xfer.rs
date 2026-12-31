@@ -1,15 +1,17 @@
 use cpclib_runner::event::EventObserver;
 #[allow(unused_imports)]
-use cpclib_runner::runner::{Runner, RunnerWithClap};
+use cpclib_runner::runner::Runner;
+use cpclib_runner::runner::exec::RunnerWithClapDerive;
+use cpclib_xfertool::{XferArgs, built_info, process};
 
 use crate::task::XFER_CMDS;
 
 // Using the macro to generate all the boilerplate
-crate::define_custom_builder_runner! {
-    o: simple: XferRunner,
-    cpclib_xfertool::build_args_parser(),
+crate::define_clap_derive_runner! {
+    o:
+    XferRunner,
+    XferArgs,
     XFER_CMDS[0],
-    cpclib_xfertool::built_info::PKG_NAME,
-    cpclib_xfertool::built_info::PKG_VERSION,
-    |matches, o| cpclib_xfertool::process(&matches, o).map_err(|e| e.to_string())
+    format!("{} {}", built_info::PKG_NAME, built_info::PKG_VERSION),
+    |cli, o| process(&cli, o).map_err(|e| e.to_string())
 }
