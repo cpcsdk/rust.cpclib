@@ -417,6 +417,30 @@ impl From<Vec<Group>> for Cro {
 }
 
 impl Cro {
+    /// The cartridges `cprs`, each with its label: a group each, numbered from 0 in their order.
+    ///
+    /// ```no_run
+    /// # use cpclib_cpr::Cpr;
+    /// # use cpclib_cro::Cro;
+    /// let (menu, game) = (Cpr::load("menu.cpr")?, Cpr::load("game.cpr")?);
+    /// Cro::from_cprs([("Menu", &menu), ("Game", &game)]).save("all.cro").unwrap();
+    /// # Ok::<(), String>(())
+    /// ```
+    pub fn from_cprs<'a, L: Into<String>>(cprs: impl IntoIterator<Item = (L, &'a Cpr)>) -> Self {
+        let mut cro = Self::default();
+        for (label, cpr) in cprs {
+            cro.add_cpr(label, cpr);
+        }
+        cro
+    }
+
+    /// The cartridge `cpr` in a new group, whose number is given back: the first one free.
+    pub fn add_cpr(&mut self, label: impl Into<String>, cpr: &Cpr) -> u32 {
+        let number = self.free_number();
+        self.groups.push(Group::from_cpr(number, label, cpr));
+        number
+    }
+
     /// Whether `data` starts as a CRO does.
     pub fn is_cro(data: &[u8]) -> bool {
         data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == FORM

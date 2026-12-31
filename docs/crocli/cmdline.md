@@ -18,6 +18,7 @@ Adds files to a CRO, made when it does not exist.
 
 ```bash
 crocli add set.cro basic.rom utopia.rom --kind high --logical 5 --group 1
+crocli add games.cro menu.cpr one.cpr two.cpr --label Menu --label "Game one" --label "Game two"
 ```
 
 - A `.cpr` file becomes a group of bankable ROMs; the groups of a `.cro` file are added as they are. They take the first number free when theirs is taken, or the one of `--group`.
@@ -30,7 +31,7 @@ crocli add set.cro basic.rom utopia.rom --kind high --logical 5 --group 1
 | `--logical` | The number the CPC selects the first ROM file by; the next ones follow |
 | `--page` | The page of the first ROM file; the first one free unless told |
 | `--name` | The name of the ROM, that of its file unless told |
-| `--label` | The label of the group |
+| `--label` | The label of the group; given as many times as there are files, that of each |
 | `--mask` | The mask of the addresses read in the group: a memory of 32 KB seen everywhere is `&7FFF` |
 | `--machines` | The machines the group is meant for, separated by commas |
 

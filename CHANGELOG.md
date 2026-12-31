@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `cpclib-cro`, `cpclib-crocli` add these crates: CRO files, the containers of ROMs of <https://github.com/Logon-System/CRO-Format> (groups of cartridge pages, or of firmware, upper and Multiface ROMs). The library reads and writes them, converts them from and to CPR, and lays their groups out in the memory of a board; `crocli` makes, shows, changes and takes them apart, and is the `cro` command of `bndbuild`
+- `cpclib-cro`, `cpclib-crocli` add these crates: CRO files, the containers of ROMs of <https://github.com/Logon-System/CRO-Format> (groups of cartridge pages, or of firmware, upper and Multiface ROMs). The library reads and writes them, converts them from and to CPR (`Cro::from_cprs` makes one of a list of cartridges with their labels), and lays their groups out in the memory of a board; `crocli` makes, shows, changes and takes them apart, and is the `cro` command of `bndbuild`
 
 ### Changed
 - `cpclib-crunchers`, `crunch`, `basm` the LZ4 cruncher is a new one, in Rust: it looks for the cheapest way through all the matches, makes the same raw blocks for the same decruncher, never larger than before, and exists on wasm too

@@ -67,6 +67,10 @@ pub struct AddArgs {
     #[arg(long)]
     pub name: Option<String>,
 
+    /// The label of the group; given as many times as there are files, that of each
+    #[arg(long)]
+    pub label: Vec<String>,
+
     #[command(flatten)]
     pub described: Described
 }
@@ -84,6 +88,10 @@ pub struct SetArgs {
     /// The new number of the group
     #[arg(long, value_parser = clap_parse_any_positive_number)]
     pub number: Option<u32>,
+
+    /// The label of the group
+    #[arg(long)]
+    pub label: Option<String>,
 
     #[command(flatten)]
     pub described: Described
@@ -119,13 +127,9 @@ pub struct ExtractArgs {
     pub group: Option<u32>
 }
 
-/// What a group says of itself.
+/// What a group says of itself, with its label.
 #[derive(Args, Debug)]
 pub struct Described {
-    /// The label of the group
-    #[arg(long)]
-    pub label: Option<String>,
-
     /// The mask of the addresses read in the group
     #[arg(long, value_parser = clap_parse_any_positive_number)]
     pub mask: Option<u32>,
@@ -215,8 +219,8 @@ fn settle(group: &mut Group) {
     }
 }
 
-fn describe(group: &mut Group, described: &Described) {
-    if let Some(label) = &described.label {
+fn describe(group: &mut Group, label: Option<&String>, described: &Described) {
+    if let Some(label) = label {
         group.label = label.clone();
     }
     group.mask = described.mask.unwrap_or(group.mask);
@@ -237,7 +241,7 @@ fn set(args: &SetArgs) -> Result<(), String> {
         return Err("another group has the new number".to_owned());
     }
     let group = group_mut(&mut file.cro, args.group)?;
-    describe(group, &args.described);
+    describe(group, args.label.as_ref(), &args.described);
     group.number = number;
     file.save()
 }
@@ -279,7 +283,15 @@ fn add(args: &AddArgs, o: &impl EventObserver) -> Result<(), String> {
     let mut page = args.page;
     let kind = RomKind::from(args.kind);
 
-    for path in &args.files {
+    if args.label.len() > 1 && args.label.len() != args.files.len() {
+        return Err(format!(
+            "{} labels for {} files: one for all, or one each",
+            args.label.len(),
+            args.files.len()
+        ));
+    }
+    for (rank, path) in args.files.iter().enumerate() {
+        let label = args.label.get(rank).or(args.label.first());
         let data = read(path)?;
         let name = path.file_stem().unwrap_or_default();
         let wrong = |e: String| format!("{path}: {e}");
@@ -302,7 +314,7 @@ fn add(args: &AddArgs, o: &impl EventObserver) -> Result<(), String> {
                     file.cro.groups.push(Group::new(number, ""));
                 }
                 let group = file.cro.group_mut(number).expect("a group");
-                describe(group, &args.described);
+                describe(group, label, &args.described);
                 let name = args.name.as_deref().unwrap_or(name);
                 for data in data.chunks(PAGE) {
                     let at = page.unwrap_or(group.span() as u32);
@@ -328,7 +340,7 @@ fn add(args: &AddArgs, o: &impl EventObserver) -> Result<(), String> {
                 None if file.cro.group(group.number).is_some() => file.cro.free_number(),
                 None => group.number
             };
-            describe(&mut group, &args.described);
+            describe(&mut group, label, &args.described);
             file.cro.groups.push(group);
         }
     }

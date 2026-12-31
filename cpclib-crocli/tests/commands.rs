@@ -118,3 +118,29 @@ fn cartridges_become_groups_and_groups_cartridges() {
         cro.groups[1..2]
     );
 }
+
+#[test]
+fn each_cartridge_has_its_label() {
+    let dir = tempdir().unwrap();
+    let d = dir.path();
+    let mut cpr = Cpr::empty();
+    cpr.add_bank(CartridgeBank::new(0));
+    for name in ["a", "b"] {
+        cpr.save(d.join(format!("{name}.cpr"))).unwrap();
+    }
+    let labels = |cro: &str| {
+        let cro = Cro::load(d.join(cro)).unwrap();
+        cro.groups
+            .into_iter()
+            .map(|group| group.label)
+            .collect::<Vec<_>>()
+    };
+    crocli(&format!(
+        "add {d}/each.cro {d}/a.cpr {d}/b.cpr --label One --label Two"
+    ))
+    .unwrap();
+    assert_eq!(labels("each.cro"), ["One", "Two"]);
+    crocli(&format!("add {d}/all.cro {d}/a.cpr {d}/b.cpr --label Same")).unwrap();
+    assert_eq!(labels("all.cro"), ["Same", "Same"]);
+    crocli(&format!("add {d}/no.cro {d}/a.cpr --label One --label Two")).unwrap_err();
+}

@@ -235,3 +235,22 @@ fn machines_have_a_preferred_one() {
     assert!(Machines::from(0x80).is_empty(), "a bit of the future");
     assert!("CPC 5512".parse::<Machines>().is_err());
 }
+
+#[test]
+fn a_list_of_cartridges_and_their_labels() {
+    let cartridge = |page| {
+        let mut cpr = Cpr::empty();
+        cpr.add_bank(CartridgeBank::new(page));
+        cpr
+    };
+    let cprs = [("Menu", cartridge(0)), ("Game", cartridge(3))];
+    let mut cro = Cro::from_cprs(cprs.iter().map(|(label, cpr)| (*label, cpr)));
+    assert_eq!(cro.add_cpr("More", &cprs[0].1), 2);
+    let cro = Cro::from_buffer(&cro.to_bytes()).unwrap();
+    let labels = cro.groups.iter().map(|g| (g.number, g.label.as_str()));
+    assert_eq!(
+        labels.collect::<Vec<_>>(),
+        [(0, "Menu"), (1, "Game"), (2, "More")]
+    );
+    assert_eq!(cro.groups[1].to_cpr().unwrap(), cprs[1].1);
+}
