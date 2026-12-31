@@ -2,7 +2,9 @@
 
 Numbers are written as everywhere in the toolchain: `16`, `0x10`, `&10`, `#10`, `%10000`.
 
-## info
+## Commands
+
+### info
 
 ```bash
 crocli info set.cro
@@ -10,7 +12,7 @@ crocli info set.cro
 
 Shows each group, its ROMs, and what is wrong in them: two ROMs in the same page of a cartridge, two high ROMs of the same number, an empty ROM...
 
-## add
+### add
 
 Adds files to a CRO, made when it does not exist.
 
@@ -32,7 +34,7 @@ crocli add set.cro basic.rom utopia.rom --kind high --logical 5 --group 1
 | `--mask` | The mask of the addresses read in the group: a memory of 32 KB seen everywhere is `&7FFF` |
 | `--machines` | The machines the group is meant for, separated by commas |
 
-## set
+### set
 
 ```bash
 crocli set set.cro --group 1 --number 2 --label "With Utopia" --machines 6128,6128+
@@ -40,7 +42,7 @@ crocli set set.cro --group 1 --number 2 --label "With Utopia" --machines 6128,61
 
 Changes the number, the label, the mask or the machines of a group.
 
-## remove
+### remove
 
 ```bash
 crocli remove set.cro --group 1
@@ -49,7 +51,7 @@ crocli remove set.cro --group 0 --page 2,3
 
 Removes a group, or some of its ROMs.
 
-## extract
+### extract
 
 ```bash
 crocli extract set.cro folder

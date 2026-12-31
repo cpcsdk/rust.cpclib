@@ -1,78 +1,50 @@
-use std::marker::PhantomData;
-
+use cpclib_crocli::CroCliArgs;
 use cpclib_runner::event::EventObserver;
-use cpclib_runner::runner::exec::RunnerWithClapMatches;
-use cpclib_runner::runner::{Runner, RunnerWithClap};
+#[allow(unused_imports)]
+use cpclib_runner::runner::Runner;
+use cpclib_runner::runner::exec::RunnerWithClapDerive;
 
-use crate::built_info;
 use crate::task::CRO_CMDS;
 
-pub const CROCLI_CMD: &str = "CROCLI";
-
-pub struct CroCliRunner<E: EventObserver> {
-    command: clap::Command,
-    _phantom: PhantomData<E>
+// Using the macro to generate all the boilerplate
+crate::define_clap_derive_runner! {
+    o:
+    CroCliRunner,
+    CroCliArgs,
+    CRO_CMDS[0],
+    concat!("cpclib-crocli ", env!("CARGO_PKG_VERSION")),
+    |cli, o| cpclib_crocli::run(&cli, o)
 }
 
-impl<E: EventObserver> Default for CroCliRunner<E> {
-    fn default() -> Self {
-        let command = cpclib_crocli::build_command();
-        let command = command
-            .name("cro")
-            .no_binary_name(true)
-            .disable_help_flag(true)
-            .disable_version_flag(true)
-            .arg(
-                clap::Arg::new("help")
-                    .long("help")
-                    .short('h')
-                    .action(clap::ArgAction::SetTrue)
-                    .exclusive(true)
-            )
-            .arg(
-                clap::Arg::new("version")
-                    .long("version")
-                    .short('V')
-                    .help("Print version")
-                    .action(clap::ArgAction::SetTrue)
-                    .exclusive(true)
-            )
-            .after_help(format!(
-                "cro {} embedded by {} {}",
-                env!("CARGO_PKG_VERSION"),
-                built_info::PKG_NAME,
-                built_info::PKG_VERSION
-            ));
-        Self {
-            command,
-            _phantom: Default::default()
+#[cfg(test)]
+mod test {
+    use cpclib_common::event::CapturingObserver;
+    use cpclib_runner::runner::Runner;
+
+    #[test]
+    fn test_cro_help_and_version_flags_captured() {
+        for (flag, told) in [
+            ("--help", "extract"),
+            ("--version", env!("CARGO_PKG_VERSION"))
+        ] {
+            let runner = super::CroCliRunner::default();
+            let obs = CapturingObserver::new();
+            assert!(
+                runner.inner_run(&[flag], &obs).is_ok(),
+                "{flag} should succeed"
+            );
+            let said = obs.stdout_joined();
+            assert!(said.contains(told), "{flag}: {said}");
         }
     }
-}
 
-impl<E: EventObserver> RunnerWithClap for CroCliRunner<E> {
-    fn get_clap_command(&self) -> &clap::Command {
-        &self.command
-    }
-}
-
-impl<E: EventObserver> RunnerWithClapMatches for CroCliRunner<E> {}
-
-impl<E: EventObserver> Runner for CroCliRunner<E> {
-    type EventObserver = E;
-
-    fn inner_run<S: AsRef<str>>(&self, itr: &[S], o: &E) -> Result<(), String> {
-        let matches = self.get_matches(itr, o)?;
-
-        if matches.is_none() {
-            return Ok(());
-        }
-        let args = matches.unwrap();
-
-        cpclib_crocli::run(&args, o)
-    }
-
-    fn get_command(&self) -> &str {
-        CRO_CMDS[0]
+    #[test]
+    fn test_cro_without_command_is_an_error() {
+        let runner = super::CroCliRunner::default();
+        assert!(
+            runner
+                .inner_run::<&str>(&[], &CapturingObserver::new())
+                .is_err()
+        );
     }
 }

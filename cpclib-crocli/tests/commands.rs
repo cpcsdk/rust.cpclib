@@ -1,15 +1,15 @@
 //! Every command, on files made here.
 
 use camino_tempfile::tempdir;
+use clap::Parser;
 use cpclib_cpr::{CartridgeBank, Cpr};
 use cpclib_cro::{Cro, Machines, RomKind};
+use cpclib_crocli::CroCliArgs;
 
 fn crocli(args: &str) -> Result<(), String> {
     let args = ["crocli"].into_iter().chain(args.split_whitespace());
-    let matches = cpclib_crocli::build_command()
-        .try_get_matches_from(args)
-        .map_err(|e| e.to_string())?;
-    cpclib_crocli::run(&matches, &())
+    let args = CroCliArgs::try_parse_from(args).map_err(|e| e.to_string())?;
+    cpclib_crocli::run(&args, &())
 }
 
 #[test]

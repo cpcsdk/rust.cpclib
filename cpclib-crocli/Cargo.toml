@@ -11,6 +11,7 @@ homepage.workspace = true
 include = ["/src"]
 
 [dependencies]
+clap = { workspace = true, features = ["derive"] }
 cpclib-amsdos.workspace = true
 cpclib-common = { workspace = true, features = ["cmdline"] }
 cpclib-cpr.workspace = true

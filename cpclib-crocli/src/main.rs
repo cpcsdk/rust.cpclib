@@ -1,22 +1,10 @@
 use std::process::ExitCode;
 
-use cpclib_common::event::EventObserver;
-
-#[derive(Debug)]
-struct Console;
-
-impl EventObserver for Console {
-    fn emit_stdout(&self, s: &str) {
-        print!("{s}")
-    }
-
-    fn emit_stderr(&self, s: &str) {
-        eprint!("{s}")
-    }
-}
+use clap::Parser;
+use cpclib_crocli::CroCliArgs;
 
 fn main() -> ExitCode {
-    match cpclib_crocli::run(&cpclib_crocli::build_command().get_matches(), &Console) {
+    match cpclib_crocli::run(&CroCliArgs::parse(), &()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");

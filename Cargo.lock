@@ -2579,6 +2579,7 @@ name = "cpclib-crocli"
 version = "0.13.2"
 dependencies = [
  "camino-tempfile",
+ "clap",
  "cpclib-amsdos",
  "cpclib-common",
  "cpclib-cpr",

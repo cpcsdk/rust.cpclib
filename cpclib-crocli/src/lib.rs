@@ -1,177 +1,177 @@
 //! `crocli`: makes, shows and takes apart CRO files, the containers of ROMs.
 
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use cpclib_amsdos::split_header;
 use cpclib_common::camino::{Utf8Path, Utf8PathBuf};
-use cpclib_common::clap::{Arg, ArgAction, ArgMatches, Command};
 use cpclib_common::event::EventObserver;
 use cpclib_common::{clap_parse_any_positive_number, utf8pathbuf_value_parser};
 use cpclib_cpr::Cpr;
 use cpclib_cro::{Cro, Group, Machines, PAGE, Rom, RomKind};
 
-const KINDS: [(&str, RomKind); 4] = [
-    ("low", RomKind::Low),
-    ("high", RomKind::High),
-    ("bankable", RomKind::Bankable),
-    ("mf2", RomKind::Multiface2)
-];
-
-/// Build the clap Command for crocli
-pub fn build_command() -> Command {
-    let cro = |must_exist: bool| {
-        Arg::new("CRO")
-            .help("The CRO file")
-            .required(true)
-            .value_parser(move |p: &str| utf8pathbuf_value_parser(must_exist)(p))
-    };
-    let number = |id: &'static str, long: &'static str, help: &'static str| {
-        Arg::new(id)
-            .long(long)
-            .help(help)
-            .value_parser(clap_parse_any_positive_number)
-    };
-    let group = || number("GROUP", "group", "The number of the group");
-    // what a group says of itself
-    let described = |command: Command| {
-        command
-            .arg(Arg::new("LABEL").long("label").help("The label of the group"))
-            .arg(number("MASK", "mask", "The mask of the addresses read in the group"))
-            .arg(
-                Arg::new("MACHINES")
-                    .long("machines")
-                    .help("The machines the group is meant for, separated by commas: 464, 664, 6128, 464+, 6128+, GX4000")
-                    .value_parser(|machines: &str| machines.parse::<Machines>())
-            )
-    };
-    Command::new("crocli")
-        .about("Command line tool for the CRO files, the containers of ROMs of the Amstrad CPC")
-        .version(env!("CARGO_PKG_VERSION"))
-        .subcommand_required(true)
-        .arg_required_else_help(true)
-        .subcommand(
-            Command::new("info")
-                .about("Show the groups of a CRO, their ROMs, and what is wrong in them")
-                .arg(cro(true))
-        )
-        .subcommand(
-            described(
-                Command::new("add")
-                    .about("Add ROMs, cartridges (.cpr) or the groups of other CRO files to a CRO, made when it does not exist")
-                    .arg(cro(false))
-                    .arg(
-                        Arg::new("FILES")
-                            .help("ROM files (without or with their AMSDOS header), .cpr or .cro files")
-                            .required(true)
-                            .num_args(1..)
-                            .value_parser(|p: &str| utf8pathbuf_value_parser(true)(p))
-                    )
-                    .arg(group().help(
-                        "The number of the group (ROMs: 0 unless told, made when there is none; .cpr and .cro: the first number free)"
-                    ))
-                    .arg(
-                        Arg::new("KIND")
-                            .long("kind")
-                            .help("What the ROM files are")
-                            .value_parser(KINDS.map(|(name, _)| name))
-                            .default_value("bankable")
-                    )
-                    .arg(number(
-                        "LOGICAL",
-                        "logical",
-                        "The number the CPC selects the first ROM file by; the next ones follow"
-                    ))
-                    .arg(number(
-                        "PAGE",
-                        "page",
-                        "The page of the first ROM file, the first one free unless told; the next ones follow"
-                    ))
-                    .arg(
-                        Arg::new("NAME")
-                            .long("name")
-                            .help("The name of the ROM, that of its file unless told")
-                    )
-            )
-        )
-        .subcommand(
-            described(
-                Command::new("set")
-                    .about("Change what a group says of itself")
-                    .arg(cro(true))
-                    .arg(group().required(true))
-                    .arg(number("NUMBER", "number", "The new number of the group"))
-            )
-        )
-        .subcommand(
-            Command::new("remove")
-                .about("Remove a group, or some of its ROMs")
-                .arg(cro(true))
-                .arg(group().required(true))
-                .arg(
-                    number("PAGE", "page", "The pages of the ROMs to remove, instead of the whole group")
-                        .action(ArgAction::Append)
-                        .value_delimiter(',')
-                )
-        )
-        .subcommand(
-            Command::new("extract")
-                .about("Write the ROMs of a CRO in a folder, or one of its groups as a .cpr or a .cro file")
-                .arg(cro(true))
-                .arg(
-                    Arg::new("OUTPUT")
-                        .help("The folder, the .cpr or the .cro file")
-                        .required(true)
-                        .value_parser(|p: &str| utf8pathbuf_value_parser(false)(p))
-                )
-                .arg(group().help(
-                    "The number of the group (folder: every group unless told; file: the only one, unless told)"
-                ))
-        )
+/// Command line tool for the CRO files, the containers of ROMs of the Amstrad CPC
+#[derive(Parser, Debug)]
+#[command(name = "crocli", version)]
+pub struct CroCliArgs {
+    #[command(subcommand)]
+    pub command: CroCommand
 }
 
-/// Runs the command `args` is about.
-pub fn run(args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
-    let (command, args) = args.subcommand().ok_or("no command")?;
-    let path = args.get_one::<Utf8PathBuf>("CRO").expect("required");
-    match command {
-        "info" => info(&File::open(path)?.cro, o),
-        "add" => add(path, args, o)?,
-        "set" => {
-            let mut file = File::open(path)?;
-            let number = wanted(args).expect("required");
-            let renumbered = args.get_one::<u32>("NUMBER").copied();
-            if renumbered.is_some_and(|new| new != number && file.cro.group(new).is_some()) {
-                return Err("another group has the new number".to_owned());
-            }
-            let group = group_mut(&mut file.cro, number)?;
-            describe(group, args);
-            group.number = renumbered.unwrap_or(number);
-            file.save()?;
-        },
-        "remove" => {
-            let mut file = File::open(path)?;
-            let number = wanted(args).expect("required");
-            let group = group_mut(&mut file.cro, number)?;
-            match args.get_many::<u32>("PAGE") {
-                Some(pages) => {
-                    for page in pages {
-                        let rank = group
-                            .placed()
-                            .position(|(placed, _)| placed == *page)
-                            .ok_or_else(|| format!("no ROM in page {page} of group {number}"))?;
-                        settle(group);
-                        group.roms.remove(rank);
-                    }
-                },
-                None if file.cro.groups.len() == 1 => {
-                    return Err("a CRO has one group at least".to_owned());
-                },
-                None => file.cro.groups.retain(|group| group.number != number)
-            }
-            file.save()?;
-        },
-        "extract" => extract(&File::open(path)?.cro, args, o)?,
-        _ => unreachable!("clap knows the commands")
+#[derive(Subcommand, Debug)]
+pub enum CroCommand {
+    /// Show the groups of a CRO, their ROMs, and what is wrong in them
+    Info(InfoArgs),
+    /// Add ROMs, cartridges (.cpr) or the groups of other CRO files to a CRO, made when it does not exist
+    Add(AddArgs),
+    /// Change what a group says of itself
+    Set(SetArgs),
+    /// Remove a group, or some of its ROMs
+    Remove(RemoveArgs),
+    /// Write the ROMs of a CRO in a folder, or one of its groups as a .cpr or a .cro file
+    Extract(ExtractArgs)
+}
+
+#[derive(Args, Debug)]
+pub struct InfoArgs {
+    /// The CRO file
+    #[arg(value_name = "CRO", value_parser = |p: &str| utf8pathbuf_value_parser(true)(p))]
+    pub cro: Utf8PathBuf
+}
+
+#[derive(Args, Debug)]
+pub struct AddArgs {
+    /// The CRO file
+    #[arg(value_name = "CRO", value_parser = |p: &str| utf8pathbuf_value_parser(false)(p))]
+    pub cro: Utf8PathBuf,
+
+    /// ROM files (without or with their AMSDOS header), .cpr or .cro files
+    #[arg(value_name = "FILES", required = true, value_parser = |p: &str| utf8pathbuf_value_parser(true)(p))]
+    pub files: Vec<Utf8PathBuf>,
+
+    /// The number of the group (ROMs: 0 unless told, made when there is none; .cpr and .cro: the first number free)
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub group: Option<u32>,
+
+    /// What the ROM files are
+    #[arg(long, value_enum, default_value_t = Kind::Bankable)]
+    pub kind: Kind,
+
+    /// The number the CPC selects the first ROM file by; the next ones follow
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub logical: Option<u32>,
+
+    /// The page of the first ROM file, the first one free unless told; the next ones follow
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub page: Option<u32>,
+
+    /// The name of the ROM, that of its file unless told
+    #[arg(long)]
+    pub name: Option<String>,
+
+    #[command(flatten)]
+    pub described: Described
+}
+
+#[derive(Args, Debug)]
+pub struct SetArgs {
+    /// The CRO file
+    #[arg(value_name = "CRO", value_parser = |p: &str| utf8pathbuf_value_parser(true)(p))]
+    pub cro: Utf8PathBuf,
+
+    /// The number of the group
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub group: u32,
+
+    /// The new number of the group
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub number: Option<u32>,
+
+    #[command(flatten)]
+    pub described: Described
+}
+
+#[derive(Args, Debug)]
+pub struct RemoveArgs {
+    /// The CRO file
+    #[arg(value_name = "CRO", value_parser = |p: &str| utf8pathbuf_value_parser(true)(p))]
+    pub cro: Utf8PathBuf,
+
+    /// The number of the group
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub group: u32,
+
+    /// The pages of the ROMs to remove, instead of the whole group
+    #[arg(long, value_delimiter = ',', value_parser = clap_parse_any_positive_number)]
+    pub page: Vec<u32>
+}
+
+#[derive(Args, Debug)]
+pub struct ExtractArgs {
+    /// The CRO file
+    #[arg(value_name = "CRO", value_parser = |p: &str| utf8pathbuf_value_parser(true)(p))]
+    pub cro: Utf8PathBuf,
+
+    /// The folder, the .cpr or the .cro file
+    #[arg(value_name = "OUTPUT", value_parser = |p: &str| utf8pathbuf_value_parser(false)(p))]
+    pub output: Utf8PathBuf,
+
+    /// The number of the group (folder: every group unless told; file: the only one, unless told)
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub group: Option<u32>
+}
+
+/// What a group says of itself.
+#[derive(Args, Debug)]
+pub struct Described {
+    /// The label of the group
+    #[arg(long)]
+    pub label: Option<String>,
+
+    /// The mask of the addresses read in the group
+    #[arg(long, value_parser = clap_parse_any_positive_number)]
+    pub mask: Option<u32>,
+
+    /// The machines the group is meant for, separated by commas: 464, 664, 6128, 464+, 6128+, GX4000
+    #[arg(long, value_parser = |machines: &str| machines.parse::<Machines>())]
+    pub machines: Option<Machines>
+}
+
+/// What a ROM file is.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Low,
+    High,
+    Bankable,
+    Mf2
+}
+
+impl From<Kind> for RomKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Low => Self::Low,
+            Kind::High => Self::High,
+            Kind::Bankable => Self::Bankable,
+            Kind::Mf2 => Self::Multiface2
+        }
     }
-    Ok(())
+}
+
+/// Build the clap Command for crocli
+pub fn build_command() -> clap::Command {
+    CroCliArgs::command()
+}
+
+/// Run crocli with the provided arguments
+pub fn run<O: EventObserver>(args: &CroCliArgs, o: &O) -> Result<(), String> {
+    match &args.command {
+        CroCommand::Info(args) => {
+            info(&File::open(&args.cro)?.cro, o);
+            Ok(())
+        },
+        CroCommand::Add(args) => add(args, o),
+        CroCommand::Set(args) => set(args),
+        CroCommand::Remove(args) => remove(args),
+        CroCommand::Extract(args) => extract(args, o)
+    }
 }
 
 /// A CRO and where it is.
@@ -201,10 +201,6 @@ fn write(path: &Utf8Path, data: &[u8]) -> Result<(), String> {
     fs_err::write(path, data).map_err(|e| e.to_string())
 }
 
-fn wanted(args: &ArgMatches) -> Option<u32> {
-    args.get_one::<u32>("GROUP").copied()
-}
-
 fn group_mut(cro: &mut Cro, number: u32) -> Result<&mut Group, String> {
     cro.group_mut(number)
         .ok_or_else(|| format!("no group {number}"))
@@ -219,46 +215,71 @@ fn settle(group: &mut Group) {
     }
 }
 
-fn describe(group: &mut Group, args: &ArgMatches) {
-    if let Some(label) = args.get_one::<String>("LABEL") {
+fn describe(group: &mut Group, described: &Described) {
+    if let Some(label) = &described.label {
         group.label = label.clone();
     }
-    if let Some(mask) = args.get_one::<u32>("MASK") {
-        group.mask = *mask;
-    }
-    if let Some(machines) = args.get_one::<Machines>("MACHINES") {
-        group.machines = *machines;
-    }
+    group.mask = described.mask.unwrap_or(group.mask);
+    group.machines = described.machines.unwrap_or(group.machines);
 }
 
-fn info(cro: &Cro, o: &dyn EventObserver) {
-    o.emit_stdout(&cro.to_string());
+fn info(cro: &Cro, o: &impl EventObserver) {
+    o.emit_stdout(cro.to_string().trim_end());
     for (group, problem) in cro.problems() {
-        o.emit_stderr(&format!("Group {group}: {problem}\n"));
+        o.emit_stderr(&format!("Group {group}: {problem}"));
     }
 }
 
-fn add(path: &Utf8Path, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
-    let mut file = match path.exists() {
-        true => File::open(path)?,
+fn set(args: &SetArgs) -> Result<(), String> {
+    let mut file = File::open(&args.cro)?;
+    let number = args.number.unwrap_or(args.group);
+    if number != args.group && file.cro.group(number).is_some() {
+        return Err("another group has the new number".to_owned());
+    }
+    let group = group_mut(&mut file.cro, args.group)?;
+    describe(group, &args.described);
+    group.number = number;
+    file.save()
+}
+
+fn remove(args: &RemoveArgs) -> Result<(), String> {
+    let mut file = File::open(&args.cro)?;
+    let alone = file.cro.groups.len() == 1;
+    let group = group_mut(&mut file.cro, args.group)?;
+    if args.page.is_empty() {
+        if alone {
+            return Err("a CRO has one group at least".to_owned());
+        }
+        file.cro.groups.retain(|group| group.number != args.group);
+        return file.save();
+    }
+    for page in &args.page {
+        let rank = group
+            .placed()
+            .position(|(placed, _)| placed == *page)
+            .ok_or_else(|| format!("no ROM in page {page} of group {}", args.group))?;
+        settle(group);
+        group.roms.remove(rank);
+    }
+    file.save()
+}
+
+fn add(args: &AddArgs, o: &impl EventObserver) -> Result<(), String> {
+    let mut file = match args.cro.exists() {
+        true => File::open(&args.cro)?,
         false => {
             File {
-                path: path.to_owned(),
+                path: args.cro.clone(),
                 cro: Cro::default()
             }
         },
     };
     // (the first ROM file only has the numbers told: the next ones follow)
-    let mut logical = args.get_one::<u32>("LOGICAL").copied();
-    let mut page = args.get_one::<u32>("PAGE").copied();
-    let kind = args.get_one::<String>("KIND").expect("a default value");
-    let kind = KINDS
-        .iter()
-        .find(|(name, _)| name == kind)
-        .expect("checked")
-        .1;
+    let mut logical = args.logical;
+    let mut page = args.page;
+    let kind = RomKind::from(args.kind);
 
-    for path in args.get_many::<Utf8PathBuf>("FILES").expect("required") {
+    for path in &args.files {
         let data = read(path)?;
         let name = path.file_stem().unwrap_or_default();
         let wrong = |e: String| format!("{path}: {e}");
@@ -276,13 +297,13 @@ fn add(path: &Utf8Path, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), 
                 if data.is_empty() {
                     return Err(wrong("no ROM in it".to_owned()));
                 }
-                let number = wanted(args).unwrap_or(0);
+                let number = args.group.unwrap_or(0);
                 if file.cro.group(number).is_none() {
                     file.cro.groups.push(Group::new(number, ""));
                 }
                 let group = file.cro.group_mut(number).expect("a group");
-                describe(group, args);
-                let name = args.get_one::<String>("NAME").map_or(name, String::as_str);
+                describe(group, &args.described);
+                let name = args.name.as_deref().unwrap_or(name);
                 for data in data.chunks(PAGE) {
                     let at = page.unwrap_or(group.span() as u32);
                     let chosen = logical.unwrap_or(match kind {
@@ -299,7 +320,7 @@ fn add(path: &Utf8Path, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), 
             }
         };
         for mut group in groups {
-            group.number = match wanted(args) {
+            group.number = match args.group {
                 Some(number) if file.cro.group(number).is_some() => {
                     return Err(format!("there is a group {number} already"));
                 },
@@ -307,19 +328,20 @@ fn add(path: &Utf8Path, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), 
                 None if file.cro.group(group.number).is_some() => file.cro.free_number(),
                 None => group.number
             };
-            describe(&mut group, args);
+            describe(&mut group, &args.described);
             file.cro.groups.push(group);
         }
     }
     for (group, problem) in file.cro.problems() {
-        o.emit_stderr(&format!("Group {group}: {problem}\n"));
+        o.emit_stderr(&format!("Group {group}: {problem}"));
     }
     file.save()
 }
 
-fn extract(cro: &Cro, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), String> {
-    let output = args.get_one::<Utf8PathBuf>("OUTPUT").expect("required");
-    let groups: Vec<&Group> = match wanted(args) {
+fn extract(args: &ExtractArgs, o: &impl EventObserver) -> Result<(), String> {
+    let cro = &File::open(&args.cro)?.cro;
+    let output = &args.output;
+    let groups: Vec<&Group> = match args.group {
         Some(number) => {
             vec![
                 cro.group(number)
@@ -356,7 +378,7 @@ fn extract(cro: &Cro, args: &ArgMatches, o: &dyn EventObserver) -> Result<(), St
                 for (rank, (page, rom)) in group.placed().enumerate() {
                     let path = output.join(file_name(group, rank, page, rom));
                     write(&path, &rom.data)?;
-                    o.emit_stdout(&format!("{path}\n"));
+                    o.emit_stdout(path.as_str());
                 }
             }
             Ok(())
