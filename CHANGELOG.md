@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-31
+
 ### Changed
 - `basm`, `bndbuild`, `img2cpc`, `cpc2img`, `cprcli`, `xfer`, `dsk_manager`, `hideur` their command lines are typed structures (`BasmArgs`, `BndBuildArgs`, `Img2CpcArgs`...), as those of the other tools. Their options are the same, but their libraries take these structures instead of clap's `ArgMatches`, and `cpclib_bndbuild::process` and `process_with_observer` replace `process_matches` and `process_matches_with_observer`
 - Every number given to these tools is read by the parser of `cpclib-common`: `0x10`, `&10`, `#10` or `16`
