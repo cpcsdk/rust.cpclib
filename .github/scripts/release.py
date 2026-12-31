@@ -5,11 +5,13 @@
     release.py check [v0.12.0]   fails when they differ, or are not this tag's
     release.py notes v0.12.0     prints the text of the release's page
     release.py crates            lists the crates of crates.io, in the order to publish them
-    release.py publish           publishes on crates.io those that are not there yet
+    release.py compile           compiles from its package each of those that are not there yet
+    release.py publish           compiles them, asks, and publishes them on crates.io
+    release.py upload            publishes them without compiling nor asking: for the Release
+                                 workflow, which has compiled them and was given an approval
 
-`publish` cannot be undone: a version of a crates.io crate is there for good. It first compiles
-every crate from its package, then asks. It can be stopped and started again: it goes on with
-what is missing. It wants the commit of the tag, and `cargo login` or CARGO_REGISTRY_TOKEN.
+`publish` cannot be undone: a version of a crates.io crate is there for good. It can be stopped
+and started again: it goes on with what is missing. It wants the commit of the tag, and `cargo login` or CARGO_REGISTRY_TOKEN.
 crates.io takes one new crate every ten minutes after the first five: when it says to wait, the
 script waits.
 
@@ -166,12 +168,11 @@ def seconds_to_wait(output):
     return max(0, (parsedate_to_datetime(match[1]) - datetime.now(timezone.utc)).total_seconds()) + 5
 
 
-def publish():
+def to_publish():
+    """The version of the release this commit is, and its crates that are not on crates.io."""
     check(None)
     version = workspace_version()
     todo = missing(version)
-    if not todo:
-        return
     git = ["git", "status", "--porcelain"]
     changes = subprocess.run(git, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout.rstrip()
     if changes:
@@ -179,14 +180,31 @@ def publish():
     tags = subprocess.run(["git", "tag", "--points-at", "HEAD"], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
     if f"v{version}" not in tags.stdout.split():
         fail(f"this commit is not the release's: git checkout v{version}")
+    return version, todo
+
+
+def compile_packages(todo):
+    if not todo:
+        return
     print("Compiling each crate from its package...", flush=True)
     packages = [argument for name in todo for argument in ("--package", name)]
     subprocess.run(["cargo", "publish", "--dry-run", *packages], cwd=ROOT, check=True)
+
+
+def publish():
+    version, todo = to_publish()
+    if not todo:
+        return
+    compile_packages(todo)
     if input(f"Publish {len(todo)} crates as {version}, for good? Type the version: ").strip() != version:
         fail("nothing was published")
+    upload(todo)
+
+
+def upload(todo):
     for done, name in enumerate(todo, 1):
         print(f"[{done}/{len(todo)}] {name}", flush=True)
-        # compiled just above; cargo waits until the crate can be used by the next ones
+        # compiled before; cargo waits until the crate can be used by the next ones
         command = ["cargo", "publish", "--no-verify", "--package", name]
         while True:
             result = subprocess.run(command, cwd=ROOT, stderr=subprocess.PIPE, text=True)
@@ -211,6 +229,10 @@ if __name__ == "__main__":
         notes(arguments[0])
     elif command == "crates" and not arguments:
         missing(workspace_version())
+    elif command == "compile" and not arguments:
+        compile_packages(missing(workspace_version()))
+    elif command == "upload" and not arguments:
+        upload(to_publish()[1])
     elif command == "publish" and not arguments:
         publish()
     else:

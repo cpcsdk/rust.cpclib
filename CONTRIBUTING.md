@@ -180,10 +180,14 @@ Releases are managed by project maintainers. Version numbers follow semantic ver
 3. Merge that into master, and wait for its CI.
 4. Tag the commit and push the tag: `v0.13.0-rc1` for a candidate, then `v0.13.0`.
 
-5. Once the release is out, publish the crates on crates.io, from the tag: `git checkout v0.13.0`, then
-   `.github/scripts/release.py publish`. It compiles each crate from its package, asks, and publishes those that are
-   missing, in their order. It cannot be undone, but it can be stopped and started again. New crates take ten minutes each,
-   because of crates.io's limits.
+5. Once the release is out, the workflow waits for an approval to publish the crates on crates.io: in its page, "Review
+   deployments", then "Approve and deploy". It cannot be undone. When it stops on the way, run the failed job again: it
+   goes on with the crates that are missing. New crates take ten minutes each, because of crates.io's limits.
+
+That last step needs, once, in the settings of the repository, an environment named `crates-io` with "Required reviewers",
+and in it a secret `CARGO_REGISTRY_TOKEN`: a token of crates.io that may publish new crates and updates. Without the
+secret, nothing is published there; without a reviewer, the workflow refuses to. By hand, it is `git checkout v0.13.0`,
+then `.github/scripts/release.py publish`, which compiles each crate from its package and asks before it publishes them.
 
 A crate that is not for crates.io says `publish = false`. The others say in `include` what their package has: a file that
 the crate needs outside of `src` has to be added there.
