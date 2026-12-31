@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use camino_tempfile::NamedUtf8TempFile;
-use cpclib_bndbuild::{build_args_parser, process_matches};
+use cpclib_bndbuild::cpclib_common::clap::Parser;
+use cpclib_bndbuild::{BndBuildArgs, process};
 // use the macro with a workspace-root relative pattern (avoids compile-time missing-resource panic)
 
 fn assemble_with_bndbuild_basm(_bndbuild: &Path, asm_path: &Path) -> Result<Vec<u8>> {
@@ -23,12 +24,9 @@ fn assemble_with_bndbuild_basm(_bndbuild: &Path, asm_path: &Path) -> Result<Vec<
         out_path.as_str()
     ];
 
-    let cmd = build_args_parser();
-    let matches = cmd
-        .try_get_matches_from(args)
-        .map_err(|e| anyhow!(e.to_string()))?;
+    let args = BndBuildArgs::try_parse_from(args).map_err(|e| anyhow!(e.to_string()))?;
 
-    process_matches(&matches)?;
+    process(&args)?;
 
     let mut buf = Vec::new();
     let mut f = fs_err::File::open(out_path.as_str()).context("opening basm output")?;
@@ -56,12 +54,9 @@ fn assemble_with_bndbuild_rasm(_bndbuild: &Path, rasm_path: &Path) -> Result<Vec
         out_path.as_str(),
     ]);
 
-    let cmd = build_args_parser();
-    let matches = cmd
-        .try_get_matches_from(args)
-        .map_err(|e| anyhow!(e.to_string()))?;
+    let args = BndBuildArgs::try_parse_from(args).map_err(|e| anyhow!(e.to_string()))?;
 
-    process_matches(&matches)?;
+    process(&args)?;
 
     let mut buf = Vec::new();
     let mut f = fs_err::File::open(out_path.as_str()).context("opening rasm output")?;

@@ -4,10 +4,10 @@ use camino::Utf8Path;
 use clap::ArgMatches;
 use cpclib_common::clap::{self, Command};
 use cpclib_runner::event::EventObserver;
-use cpclib_runner::runner::exec::RunnerWithClapMatches;
+use cpclib_runner::runner::exec::RunnerWithClapDerive;
 
 use super::{Runner, RunnerWithClap};
-use crate::built_info;
+use crate::{BndBuildArgs, built_info};
 use crate::event::{BndBuilderEvent, BndBuilderObserver, BndBuilderObserverRc};
 use crate::task::BNDBUILD_CMDS;
 
@@ -66,14 +66,12 @@ impl<E: BndBuilderObserver + Clone + 'static> RunnerWithClap for BndBuildRunner<
 
         // The bndbuild --help is a custom value-taking arg (for sub-command help).
         // When explicitly passed on the command line, intercept it and emit via observer.
-        if args.value_source("version") == Some(clap::parser::ValueSource::CommandLine)
-            && args.get_flag("version")
-        {
+        if args.get_flag("version") {
             self.emit_version(e);
             return Ok(None);
         }
 
-        if args.value_source("help") == Some(clap::parser::ValueSource::CommandLine) {
+        if args.contains_id("help") {
             self.emit_help(e);
             return Ok(None);
         }
@@ -82,7 +80,9 @@ impl<E: BndBuilderObserver + Clone + 'static> RunnerWithClap for BndBuildRunner<
     }
 }
 
-impl<E: BndBuilderObserver + Clone + 'static> RunnerWithClapMatches for BndBuildRunner<E> {}
+impl<E: BndBuilderObserver + Clone + 'static> RunnerWithClapDerive for BndBuildRunner<E> {
+    type Args = BndBuildArgs;
+}
 
 impl<E: BndBuilderObserver + Clone + 'static> Runner for BndBuildRunner<E> {
     type EventObserver = E;
@@ -92,11 +92,10 @@ impl<E: BndBuilderObserver + Clone + 'static> Runner for BndBuildRunner<E> {
         let cwd = std::env::current_dir().unwrap();
 
         // this will change the cwd
-        let matches = self.get_matches(itr, o)?;
-        if matches.is_none() {
+        let Some(args) = self.get_args(itr, o)?
+        else {
             return Ok(());
-        }
-        let matches = matches.unwrap();
+        };
 
         // Pass the outer observer directly so all nested build events
         // (StartTask, StopTask, StartRule, etc.) are forwarded as structured
@@ -104,13 +103,11 @@ impl<E: BndBuilderObserver + Clone + 'static> Runner for BndBuildRunner<E> {
         // when E = Arc<T> (just increments the ref-count).
 
         // Emit the build file path so TUI can label rules with their source.
-        let build_file_utf8: Option<&Utf8Path> = matches
-            .get_one::<String>("file")
-            .map(|s| Utf8Path::new(s.as_str()));
+        let build_file_utf8 = args.file.as_deref().map(Utf8Path::new);
         o.update(BndBuilderEvent::BuildFileContext(build_file_utf8));
 
         let obs = BndBuilderObserverRc::new(o.clone());
-        let res = crate::process_matches_with_observer(&matches, obs);
+        let res = crate::process_with_observer(&args, obs);
 
         // Reset build file context after nested build finishes.
         o.update(BndBuilderEvent::BuildFileContext(None));
