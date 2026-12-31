@@ -77,6 +77,7 @@ pub enum InnerTask {
     Cp(StandardTaskArguments),
     CpcToImg(StandardTaskArguments),
     Cpr(StandardTaskArguments),
+    Cro(StandardTaskArguments),
     Csl(StandardTaskArguments),
     Zik2Cpc(StandardTaskArguments),
     Crunch(StandardTaskArguments),
@@ -292,6 +293,7 @@ pub const SNA_CMDS: &[&str] = &["sna", "snpashot"];
 pub const XFER_CMDS: &[&str] = &["xfer", "cpcwifi", "m4"];
 
 pub const CPR_CMDS: &[&str] = &["cpr"];
+pub const CRO_CMDS: &[&str] = &["cro"];
 pub const CSL_CMDS: &[&str] = &["csl"];
 pub const ZIK2CPC_CMDS: &[&str] = &["zik2cpc"];
 
@@ -343,6 +345,7 @@ impl Display for InnerTask {
             Self::Mv(s) => (MV_CMDS[0], s),
             Self::CpcToImg(s) => (CPC2IMG_CMDS[0], s),
             Self::Cpr(s) => (CPR_CMDS[0], s),
+            Self::Cro(s) => (CRO_CMDS[0], s),
             Self::Csl(s) => (CSL_CMDS[0], s),
             Self::Zik2Cpc(s) => (ZIK2CPC_CMDS[0], s),
             Self::Crunch(s) => (CRUNCH_CMDS[0], s),
@@ -402,7 +405,7 @@ is_some_cmd!(
     ace, amspirit, amspiritlite, asm, asmfmt, at, ayt, archive,
     basm, basmdoc, bdasm, bemu, bndbuild,
     basmopt,
-    catalog, capriceforever, chipnsfx, convgeneric, cpcemu, cpr, csl, zik2cpc, crunch, cp, cpcec, cpcemupower, cpc2img,
+    catalog, capriceforever, chipnsfx, convgeneric, cpcemu, cpr, cro, csl, zik2cpc, crunch, cp, cpcec, cpcemupower, cpc2img,
     cadence, cpcsyntaxerror, emulator_1984,
     disark, disc, drawncpc,
     echo, emuctrl, r#extern,
@@ -617,6 +620,10 @@ impl InnerTask {
 
     pub fn with_cpr(std: StandardTaskArguments) -> Self {
         Self::Cpr(std)
+    }
+
+    pub fn with_cro(std: StandardTaskArguments) -> Self {
+        Self::Cro(std)
     }
 
     pub fn with_csl(std: StandardTaskArguments) -> Self {
@@ -1005,6 +1012,9 @@ impl InnerTask {
         else if is_cpr_cmd(code) {
             Ok(Self::with_cpr(std))
         }
+        else if is_cro_cmd(code) {
+            Ok(Self::with_cro(std))
+        }
         else if is_csl_cmd(code) {
             Ok(Self::with_csl(std))
         }
@@ -1125,6 +1135,7 @@ impl InnerTask {
             | InnerTask::Archive(t)
             | InnerTask::Xfer(t)
             | InnerTask::Cpr(t)
+            | InnerTask::Cro(t)
             | InnerTask::Csl(t)
             | InnerTask::Zik2Cpc(t)
             | InnerTask::Emulator(_, t)
@@ -1183,6 +1194,7 @@ impl InnerTask {
             | InnerTask::BasmOpt(t)
             | InnerTask::Xfer(t)
             | InnerTask::Cpr(t)
+            | InnerTask::Cro(t)
             | InnerTask::Csl(t)
             | InnerTask::Zik2Cpc(t) => t,
             #[cfg(feature = "vlink")]
@@ -1262,6 +1274,7 @@ impl InnerTask {
             InnerTask::Vlink(_) => false,
             InnerTask::Xfer(_) => true,
             InnerTask::Cpr(_) => false,
+            InnerTask::Cro(_) => false,
             InnerTask::AsmFmt(_) => false,
             InnerTask::BasmOpt(_) => false,
             InnerTask::Csl(_) => false,
@@ -1280,6 +1293,7 @@ impl InnerTask {
             InnerTask::Catalog(_) => TaskKind::Embedded,
             InnerTask::CpcToImg(_) => TaskKind::Embedded,
             InnerTask::Cpr(_) => TaskKind::Embedded,
+            InnerTask::Cro(_) => TaskKind::Embedded,
             InnerTask::Csl(_) => TaskKind::Embedded,
             InnerTask::Zik2Cpc(_) => TaskKind::Embedded,
             InnerTask::Crunch(_) => TaskKind::Embedded,
@@ -1391,6 +1405,7 @@ impl InnerTask {
             Self::Cp(empty_args.clone()),
             Self::CpcToImg(empty_args.clone()),
             Self::Cpr(empty_args.clone()),
+            Self::Cro(empty_args.clone()),
             Self::Csl(empty_args.clone()),
             Self::Zik2Cpc(empty_args.clone()),
             Self::Crunch(empty_args.clone()),

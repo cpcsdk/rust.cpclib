@@ -1,0 +1,19 @@
+[package]
+name = "cpclib-cro"
+version.workspace = true
+description = "cpclib libraries related to CRO handling (containers of ROMs)"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
+
+[dependencies]
+cpclib-common.workspace = true
+cpclib-cpr.workspace = true
+fs-err.workspace = true
+lz4_flex = { workspace = true, features = ["frame"] }
+# (the checksums of the frame: the crate lz4_flex uses)
+twox-hash.workspace = true

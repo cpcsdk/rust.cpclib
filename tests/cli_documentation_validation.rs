@@ -9,7 +9,7 @@ use regex::Regex;
 const KNOWN_TOOLS: &[&str] = &[
     "basm", "bdasm", "basmdoc", "bndbuilder", "bndbuild",
     "borgams", "cpclib-borgams", "catalog", "locomotive",
-    "cprcli", "cpclib-cprcli", "cslcli", "cpclib-cslcli",
+    "cprcli", "cpclib-cprcli", "crocli", "cpclib-crocli", "cslcli", "cpclib-cslcli",
     "cpclib-xfertool", "img2cpc", "cpc2img", "fade", "snapshot",
 ];
 
@@ -111,6 +111,7 @@ fn get_command_for_tool(tool: &str) -> Option<Command> {
         "catalog" => Some(cpclib_catalog::build_command()),
         "locomotive" => Some(cpclib_locomotive::build_command()),
         "cprcli" | "cpclib-cprcli" => Some(cpclib_cprcli::build_command()),
+        "crocli" | "cpclib-crocli" => Some(cpclib_crocli::build_command()),
         "cslcli" | "cpclib-cslcli" => Some(cpclib_cslcli::build_command()),
         "snapshot" => Some(cpclib_sna::build_arg_parser()),
         "cpclib-xfertool" => Some(cpclib_xfertool::build_args_parser()),

@@ -272,6 +272,10 @@ For complete documentation and download, see <https://github.com/jeromelesaux/ds
 
 **Standalone:** Available as `cpr` binary. Analyze and compare CPR cartridge files. For complete documentation, see [CPR CLI Documentation](../../cprcli).
 
+### ROM management: CRO files (cro)
+
+**Standalone:** Available as the `cpclib-crocli` binary. Make, show and take apart CRO files, the containers of ROMs. For complete documentation, see [CRO CLI Documentation](../../crocli).
+
 ## Assemblers
 
 ### Assembler: Assembler-agnostic assembling (asm,assemble)

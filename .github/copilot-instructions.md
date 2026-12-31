@@ -15,6 +15,7 @@ This file gives fast, actionable context for AI coding agents working on this re
   - `cpclib-sna` - Utilities to handle Amstrad CPC SNA files.
   - `cpclib-dic` - Utilities to handle Amstrad CPC DSK files.
   - `cpclib-cpr`, `cpclib-cprcli` - Utilities to handle Amstrad CPC CPR files.
+  - `cpclib-cro`, `cpclib-crocli` - Utilities to handle CRO files, the containers of ROMs.
   - `cpclib-image`, `cpclib-image-convert`, `cpclib-sprite-compiler` - Utilities to handle Amstrad CPC image files and conversion.
   - `cpclib-emucontrol` - Utilities to control emulators supporting remote commands.
 - **Data flows & integrations**: image conversion → sprite compiler → assembled code; DSK builder writes files used by runner/emulator. 

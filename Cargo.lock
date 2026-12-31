@@ -2380,6 +2380,7 @@ dependencies = [
  "cpclib-common",
  "cpclib-cpr",
  "cpclib-cprcli",
+ "cpclib-crocli",
  "cpclib-crunch",
  "cpclib-cslcli",
  "cpclib-disc",
@@ -2565,6 +2566,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-cro"
+version = "0.13.2"
+dependencies = [
+ "cpclib-common",
+ "cpclib-cpr",
+ "fs-err",
+ "lz4_flex",
+ "twox-hash",
+]
+
+[[package]]
+name = "cpclib-crocli"
+version = "0.13.2"
+dependencies = [
+ "camino-tempfile",
+ "cpclib-amsdos",
+ "cpclib-common",
+ "cpclib-cpr",
+ "cpclib-cro",
+ "fs-err",
+]
+
+[[package]]
 name = "cpclib-crunch"
 version = "0.13.2"
 dependencies = [
@@ -2746,6 +2770,7 @@ dependencies = [
  "cpclib-borgams",
  "cpclib-catalog",
  "cpclib-cprcli",
+ "cpclib-crocli",
  "cpclib-cslcli",
  "cpclib-imgconverter",
  "cpclib-locomotive",
@@ -6937,6 +6962,9 @@ name = "lz4_flex"
 version = "0.11.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "lzma-rust2"
@@ -13285,6 +13313,12 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "type-map"

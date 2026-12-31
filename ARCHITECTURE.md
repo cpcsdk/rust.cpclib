@@ -61,6 +61,13 @@ cpclib is a large Cargo workspace containing 40+ crates organized into several f
   - Command-line tool for CPR manipulation
   - Create and inspect cartridge files
 
+- **`cpclib-cro`**
+  - CRO files: containers of groups of ROMs (cartridges, firmware sets), plain or LZ4 compressed
+  - Conversion from and to CPR, the memory layout of a board that holds them
+
+- **`cpclib-crocli`**
+  - Command-line tool that makes, shows and takes apart CRO files
+
 - **`cpclib-basic`**
   - BASIC tokenization and parsing
   - Source to token conversion

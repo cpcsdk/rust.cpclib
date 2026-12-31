@@ -17,6 +17,7 @@ pub mod bndbuild;
 pub mod cdt;
 pub mod cpc2img;
 pub mod cprcli;
+pub mod crocli;
 pub mod crunch;
 pub mod csl;
 pub mod zik2cpc;
