@@ -31,6 +31,7 @@ use crate::runners::basmopt::BasmOptRunner;
 use crate::runners::bndbuild::BndBuildRunner;
 use crate::runners::cpc2img::CpcToImgRunner;
 use crate::runners::cprcli::CprCliRunner;
+use crate::runners::crocli::CroCliRunner;
 use crate::runners::crunch::CrunchRunner;
 use crate::runners::csl::CslRunner;
 use crate::runners::disassembler::{BdasmRunner, Disassembler};
@@ -358,6 +359,9 @@ pub(crate) fn execute_redirected<E: BndBuilderObserver + 'static>(
         },
         InnerTask::Cpr(_) => {
             CprCliRunner::default().run_redirected(task.args(), observer, stdin, stdout)
+        },
+        InnerTask::Cro(_) => {
+            CroCliRunner::default().run_redirected(task.args(), observer, stdin, stdout)
         },
         InnerTask::Csl(_) => {
             CslRunner::default().run_redirected(task.args(), observer, stdin, stdout)

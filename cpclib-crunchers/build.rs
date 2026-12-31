@@ -23,15 +23,6 @@ fn build_others() {
         .define("get_byte", "exomizer_get_byte")
         .compile("exomizer");
 
-    // lz4 crunch
-    #[cfg(feature = "lz4")]
-    cc::Build::new()
-        .warnings(false)
-        .file("extra/lz4_embedded.c")
-        .opt_level(3)
-        .cargo_metadata(true)
-        .compile("lz4");
-
     // pucrunch crunch
     #[cfg(feature = "pucrunch")]
     cc::Build::new()

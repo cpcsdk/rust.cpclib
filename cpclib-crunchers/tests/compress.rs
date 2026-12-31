@@ -58,6 +58,55 @@ fn crunch_lz4() {
     crunch_any(CompressMethod::Lz4)
 }
 
+/// What another program decrunches is what was crunched, whatever its length.
+#[test]
+#[cfg(feature = "lz4")]
+fn lz4_blocks_are_read_again() {
+    let mut noise = 1u32;
+    let mut random = |count: usize, values: u32| -> Vec<u8> {
+        (0..count)
+            .map(|_| {
+                noise = noise.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                ((noise >> 16) % values) as u8
+            })
+            .collect()
+    };
+    // (a copy as far as a match reaches, and one byte farther)
+    let mut far = random(0xFFFF, 256);
+    far.extend(far.clone());
+    let mut too_far = random(0x10000, 256);
+    too_far.extend(too_far.clone());
+    let cases = [
+        vec![],
+        vec![1],
+        vec![0; 12],
+        vec![0; 13],
+        vec![7; 300],
+        vec![0; 1_000_000],
+        random(100_000, 2),
+        random(100_000, 256),
+        far,
+        too_far,
+        (0..70_000u32).flat_map(|n| (n / 7).to_le_bytes()).collect()
+    ];
+    for plain in cases {
+        let crunched = CompressMethod::Lz4.compress(&plain).unwrap();
+        let read = lz4_flex::block::decompress(&crunched, plain.len()).unwrap();
+        assert_eq!(read, plain, "{} bytes", plain.len());
+    }
+}
+
+#[test]
+#[cfg(feature = "lz4")]
+fn lz4_is_smaller_than_the_fast_way() {
+    let text: Vec<u8> = (0..4000u32)
+        .flat_map(|n| format!("line {} of {}\n", n * n % 977, n % 13).into_bytes())
+        .collect();
+    let fast = lz4_flex::block::compress(&text).len();
+    let small = CompressMethod::Lz4.compress(&text).unwrap().len();
+    assert!(small < fast * 9 / 10, "{small}, {fast} the fast way");
+}
+
 #[test]
 #[cfg(feature = "lz48")]
 fn crunch_lz48() {

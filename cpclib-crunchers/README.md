@@ -9,7 +9,7 @@ The following compression algorithms are available (when their respective featur
 - **Apultra** (BSD 3-Clause) - Modern compression algorithm
 - **ZX0** (BSD 3-Clause) - Optimal compressor for 8-bit systems  
 - **ZX7** (BSD 3-Clause) - Fast compressor variant
-- **LZ4** (BSD 2-Clause) - High-speed compression
+- **LZ4** (cpclib's own cruncher) - High-speed decompression
 - **LZSA** (Zlib/CC0) - Optimized LZ algorithm with dual licensing
 - **PuCrunch** (LGPL) - General-purpose cruncher
 - **Shrinkler** (Custom) - Advanced compressor for executables

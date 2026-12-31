@@ -1,0 +1,22 @@
+[package]
+name = "cpclib-crocli"
+version.workspace = true
+description = "Command line tool to manipulate CRO files (containers of ROMs)"
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+cpclib-amsdos.workspace = true
+cpclib-common = { workspace = true, features = ["cmdline"] }
+cpclib-cpr.workspace = true
+cpclib-cro.workspace = true
+fs-err.workspace = true
+
+[dev-dependencies]
+camino-tempfile.workspace = true

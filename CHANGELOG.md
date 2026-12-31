@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `cpclib-cro`, `cpclib-crocli` add these crates: CRO files, the containers of ROMs of <https://github.com/Logon-System/CRO-Format> (groups of cartridge pages, or of firmware, upper and Multiface ROMs). The library reads and writes them, converts them from and to CPR (`Cro::from_cprs` makes one of a list of cartridges with their labels), and lays their groups out in the memory of a board; `crocli` makes, shows, changes and takes them apart, and is the `cro` command of `bndbuild`
+
 ### Changed
+- `cpclib-crunchers`, `crunch`, `basm` the LZ4 cruncher is a new one, in Rust: it looks for the cheapest way through all the matches, makes the same raw blocks for the same decruncher, never larger than before, and exists on wasm too
 - The image tools read and write PNG (APNG included), GIF, JPEG and BMP only: the other formats of the `image` crate are no longer built, its AVIF encoder among them, which weighed several MB in every program that handles a picture
 - `basm` `(IX)` and `(IY)` without a displacement are fake instructions in every instruction but `JP`: they are assembled as `(IX+0)` and `(IY+0)`, with the warning of the fake instructions (the `fake-instruction` category, which can be disabled)
 
 ### Fixed
+- `cpclib-crunchers`, `crunch` LZ4 crunched to nothing, without an error, what takes more than 64 KB once crunched
 - `basm` `LD r,(IX)` and `LD r,(IY)` (for `B`, `C`, `D`, `E`, `H` and `L`), `LD (IX),n` and `LD (IY),n` are assembled as `(IX+0)` and `(IY+0)`: the byte of the displacement was missing, and the Z80 took the next one for it. `JP (IX)` does not change
 
 ## [0.12.1] - 2026-12-26

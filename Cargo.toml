@@ -26,6 +26,8 @@ members = [
   "cpclib-ocr",
   "cpclib-cpr",
   "cpclib-cprcli", 
+  "cpclib-cro",
+  "cpclib-crocli",
    "cpclib-crunch",
   "cpclib-crunchers",
   "cpclib-csl",
@@ -81,6 +83,8 @@ default-members = [
   "cpclib-ocr",
   "cpclib-cpr",
   "cpclib-cprcli",
+  "cpclib-cro",
+  "cpclib-crocli",
    "cpclib-crunch",
   "cpclib-crunchers",
   "cpclib-csl",
@@ -151,6 +155,8 @@ cpclib-amstrad-database = { version = "0.13.2", path = "cpclib-amstrad-database"
 cpclib-ocr = { version = "0.13.2", path = "cpclib-ocr" }
 cpclib-cpr = { version = "0.13.2", path = "cpclib-cpr", default-features = false }
 cpclib-cprcli = { version = "0.13.2", path = "cpclib-cprcli", default-features = false }
+cpclib-cro = { version = "0.13.2", path = "cpclib-cro", default-features = false }
+cpclib-crocli = { version = "0.13.2", path = "cpclib-crocli", default-features = false }
 cpclib-crunch = { version = "0.13.2", path = "cpclib-crunch", default-features = false }
 cpclib-crunchers = { version = "0.13.2", path = "cpclib-crunchers", default-features = false }
 cpclib-csl = { version = "0.13.2", path = "cpclib-csl", default-features = false }

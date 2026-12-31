@@ -10,7 +10,7 @@ This document lists the licenses for all compression/crunching algorithms embedd
 | ZX0 | BSD 3-Clause | Einar Saukas | 2021 | ✅ Yes |
 | ZX7 | BSD 3-Clause | Einar Saukas | 2012 | ✅ Yes |
 | Exomizer | Custom Non-commercial | Magnus Lind | 2005 | ❌ No (non-commercial only) |
-| LZ4 | BSD 2-Clause | Yann Collet | 2011-2017 | ✅ Yes |
+| LZ4 | cpclib's own (the format is Yann Collet's) | cpclib | 2026 | ✅ Yes |
 | LZSA (v1 & v2) | Zlib / CC0 Dual | Emmanuel Marty | - | ✅ Yes |
 | LZ48 | No explicit license | Roudoudou (Rust adaptation) | - | ⚠️ Check with author |
 | LZ49 | No explicit license | Roudoudou (Rust adaptation) | - | ⚠️ Check with author |
@@ -25,7 +25,7 @@ This document lists the licenses for all compression/crunching algorithms embedd
 - **Apultra** - BSD 3-Clause License
 - **ZX0** - BSD 3-Clause License  
 - **ZX7** - BSD 3-Clause License
-- **LZ4** - BSD 2-Clause License
+- **LZ4** - cpclib's own cruncher, under the licence of cpclib
 - **LZSA** - Zlib License (with CC0 for matchfinder)
 - **BZPack** - BSD 2-Clause License
 - **UPKR** - Public Domain
@@ -41,7 +41,7 @@ This document lists the licenses for all compression/crunching algorithms embedd
 - **Apultra**: `cpclib-crunchers/extra/apultra.c` (header comments)
 - **ZX0/ZX7**: `cpclib-crunchers/extra/zx7/zx0_compress.c` and `zx7.c` (header comments)
 - **Exomizer**: `cpclib-crunchers/extra/exomizer.c` (header comments)
-- **LZ4**: `cpclib-crunchers/extra/lz4_embedded.c` (header comments)
+- **LZ4**: `cpclib-crunchers/src/lz4.rs`, the licence of cpclib
 - **LZSA**: `cpclib-crunchers/extra/lzsa/lzsa-master/LICENSE` and related files
 - **PuCrunch**: `cpclib-crunchers/extra/pucrunch.c` (header comments)
 - **Shrinkler**: `cpclib-crunchers/extra/Shrinkler4.6NoParityContext/Shrinkler.cpp` (header comments)

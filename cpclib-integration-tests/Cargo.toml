@@ -15,6 +15,7 @@ cpclib-borgams = { workspace = true, default-features = true }
 cpclib-catalog = { workspace = true, default-features = true }
 cpclib-locomotive = { workspace = true, default-features = true }
 cpclib-cprcli = { workspace = true, default-features = true }
+cpclib-crocli = { workspace = true, default-features = true }
 cpclib-cslcli = { workspace = true, default-features = true }
 cpclib-xfertool = { workspace = true, default-features = true }
 cpclib-imgconverter = { workspace = true, default-features = true }

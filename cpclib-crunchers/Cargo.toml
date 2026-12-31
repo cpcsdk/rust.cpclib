@@ -23,6 +23,9 @@ zx0 = { workspace = true, optional = true }
 cxx.workspace = true
 
 
+[dev-dependencies]
+lz4_flex.workspace = true
+
 [build-dependencies]
 built.workspace = true
 cc.workspace = true

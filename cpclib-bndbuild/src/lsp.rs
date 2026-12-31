@@ -497,6 +497,12 @@ pub const TASK_TYPES: &[TaskType] = &[
         example: ""
     },
     TaskType {
+        names: CRO_CMDS,
+        description: "Create, show or take apart CRO files, the containers of ROMs",
+        synopsis: "cro COMMAND CRO [OPTIONS]",
+        example: "cro add $@ $^ --kind high --logical 1"
+    },
+    TaskType {
         names: CSL_CMDS,
         description: "Process CSL files",
         synopsis: "csl [OPTIONS] <FILE>",

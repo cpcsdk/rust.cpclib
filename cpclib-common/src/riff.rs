@@ -158,24 +158,62 @@ impl RiffChunk {
     /// The chunk at the start of `file_content`, taken out of it, or why the bytes are not a whole
     /// chunk (a header or data cut short: a truncated file). `file_content` is left as it was then.
     pub fn try_from_buffer(file_content: &mut Vec<u8>) -> Result<Self, String> {
-        if file_content.len() < 8 {
+        let (ckid, data, _) = Self::split(file_content)?;
+        let (cksz, data) = (RiffLen::from(data.len()), data.to_vec());
+        file_content.drain(0..8 + data.len());
+        Ok(Self { ckid, cksz, data })
+    }
+
+    /// The code and the data of the chunk at the start of `data`, and what follows it: RIFF pads
+    /// one of odd size to an even one. An error when the bytes are not a whole chunk.
+    pub fn split(data: &[u8]) -> Result<(RiffCode, &[u8], &[u8]), String> {
+        let Some((header, content)) = data.split_at_checked(8)
+        else {
             return Err(format!(
                 "a RIFF chunk header cut short ({} bytes instead of 8)",
-                file_content.len()
+                data.len()
             ));
-        }
-        let ckid: RiffCode = file_content[0..4].into();
-        let cksz: RiffLen = file_content[4..8].into();
-        let size = cksz.value() as usize;
-        if file_content.len() - 8 < size {
+        };
+        let code: RiffCode = header[..4].into();
+        let size = RiffLen::from(&header[4..]).value() as usize;
+        let Some((chunk, rest)) = content.split_at_checked(size)
+        else {
             return Err(format!(
-                "the RIFF chunk {ckid} cut short ({} bytes instead of {size})",
-                file_content.len() - 8
+                "the RIFF chunk {code} cut short ({} bytes instead of {size})",
+                content.len()
             ));
+        };
+        Ok((code, chunk, rest.get(size % 2..).unwrap_or(&[])))
+    }
+
+    /// The chunks of `data`, one after the other, each as its code and its data. One that is cut
+    /// short ends them with an error.
+    pub fn split_all(mut data: &[u8]) -> impl Iterator<Item = Result<(RiffCode, &[u8]), String>> {
+        std::iter::from_fn(move || {
+            if data.is_empty() {
+                return None;
+            }
+            let chunk = Self::split(data);
+            data = chunk.as_ref().map_or(&[], |(_, _, rest)| rest);
+            Some(chunk.map(|(code, content, _)| (code, content)))
+        })
+    }
+
+    /// The chunk `code` made of `head`, then of other chunks, each padded to an even size as RIFF
+    /// asks.
+    pub fn nest<C: Into<RiffCode>>(
+        code: C,
+        head: &[u8],
+        chunks: impl IntoIterator<Item = RiffChunk>
+    ) -> Self {
+        let mut data = head.to_vec();
+        for chunk in chunks {
+            chunk.write_all(&mut data).expect("a write in memory");
+            if chunk.data.len() % 2 == 1 {
+                data.push(0);
+            }
         }
-        let data = file_content[8..8 + size].to_vec();
-        file_content.drain(0..8 + size);
-        Ok(Self { ckid, cksz, data })
+        Self::new(code, data)
     }
 
     pub fn new<C: Into<RiffCode>>(code: C, data: Vec<u8>) -> Self {
@@ -210,5 +248,30 @@ impl RiffChunk {
 
     fn update_cksz(&mut self) {
         self.cksz = self.data.len().into();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_chunks_are_padded_and_read_again() {
+        let inside = [
+            RiffChunk::new("odd ", vec![1, 2, 3]),
+            RiffChunk::new("even", vec![4, 5])
+        ];
+        let nested = RiffChunk::nest("RIFF", b"TEST", inside.clone());
+        assert_eq!(
+            nested.data(),
+            b"TESTodd \x03\0\0\0\x01\x02\x03\0even\x02\0\0\0\x04\x05"
+        );
+        let read: Result<Vec<_>, _> = RiffChunk::split_all(&nested.data()[4..])
+            .map(|chunk| chunk.map(|(code, data)| RiffChunk::new(code, data.to_vec())))
+            .collect();
+        assert_eq!(read.unwrap(), inside);
+
+        let cut: Vec<_> = RiffChunk::split_all(&nested.data()[4..20]).collect();
+        assert!(cut.len() == 2 && cut[0].is_ok() && cut[1].is_err());
     }
 }

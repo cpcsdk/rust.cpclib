@@ -85,7 +85,7 @@ pub enum Cruncher {
     #[value(help = "Exomizer (Non-commercial license, Magnus Lind 2005)")]
     Exomizer,
     #[cfg(feature = "lz4")]
-    #[value(help = "LZ4 (BSD 2-Clause, Yann Collet 2011-2017)")]
+    #[value(help = "LZ4 (cpclib's own cruncher, format by Yann Collet 2011-2017)")]
     Lz4,
     #[cfg(feature = "lz48")]
     #[value(help = "LZ48 (No explicit license, Roudoudou)")]

@@ -56,6 +56,8 @@ fn extract_examples_from_markdown(content: &str) -> Vec<String> {
                 cleaned.starts_with("locomotive") ||
                 cleaned.starts_with("cprcli") ||
                 cleaned.starts_with("cpclib-cprcli") ||
+                cleaned.starts_with("crocli") ||
+                cleaned.starts_with("cpclib-crocli") ||
                 cleaned.starts_with("cslcli") ||
                 cleaned.starts_with("cpclib-cslcli") ||
                 cleaned.starts_with("cpclib-xfertool") ||
@@ -129,6 +131,7 @@ fn get_command_for_tool(tool: &str) -> Option<Command> {
         "catalog" => Some(cpclib_catalog::build_command()),
         "locomotive" => Some(cpclib_locomotive::build_command()),
         "cprcli" | "cpclib-cprcli" => Some(cpclib_cprcli::build_command()),
+        "crocli" | "cpclib-crocli" => Some(cpclib_crocli::build_command()),
         "cslcli" | "cpclib-cslcli" => Some(cpclib_cslcli::build_command()),
         "cpclib-xfertool" => Some(cpclib_xfertool::build_args_parser()),
         "img2cpc" => Some(cpclib_imgconverter::build_img2cpc_args_parser()),

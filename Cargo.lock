@@ -2380,6 +2380,7 @@ dependencies = [
  "cpclib-common",
  "cpclib-cpr",
  "cpclib-cprcli",
+ "cpclib-crocli",
  "cpclib-crunch",
  "cpclib-cslcli",
  "cpclib-disc",
@@ -2565,6 +2566,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-cro"
+version = "0.13.2"
+dependencies = [
+ "cpclib-common",
+ "cpclib-cpr",
+ "fs-err",
+]
+
+[[package]]
+name = "cpclib-crocli"
+version = "0.13.2"
+dependencies = [
+ "camino-tempfile",
+ "clap",
+ "cpclib-amsdos",
+ "cpclib-common",
+ "cpclib-cpr",
+ "cpclib-cro",
+ "fs-err",
+]
+
+[[package]]
 name = "cpclib-crunch"
 version = "0.13.2"
 dependencies = [
@@ -2594,6 +2617,7 @@ dependencies = [
  "cxx",
  "cxx-build",
  "libc",
+ "lz4_flex",
  "upkr",
  "zx0",
 ]
@@ -2746,6 +2770,7 @@ dependencies = [
  "cpclib-borgams",
  "cpclib-catalog",
  "cpclib-cprcli",
+ "cpclib-crocli",
  "cpclib-cslcli",
  "cpclib-imgconverter",
  "cpclib-locomotive",

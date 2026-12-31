@@ -8,6 +8,8 @@ macro_rules! __define_runner_command_builder {
     (derive: $args_type:ty, $after_help:expr) => {
         <$args_type as clap::CommandFactory>::command()
             .no_binary_name(true)
+            // --help and --version stand without the subcommand of a tool that has some
+            .subcommand_required(false)
             .disable_help_flag(true)
             .disable_version_flag(true)
             .arg(

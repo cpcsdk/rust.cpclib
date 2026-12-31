@@ -158,6 +158,7 @@ fn test_all_tools_for_hallucinations() {
             "locomotive"
         ),
         ("cprcli", cpclib_cprcli::build_command(), "cprcli"),
+        ("crocli", cpclib_crocli::build_command(), "crocli"),
         ("cslcli", cpclib_cslcli::build_command(), "cslcli"),
         ("snapshot", cpclib_sna::build_arg_parser(), "snapshot"),
         ("xfertool", cpclib_xfertool::build_args_parser(), "xfertool"),

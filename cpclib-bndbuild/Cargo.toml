@@ -35,6 +35,7 @@ cpclib-disc = { workspace = true, features = ["cmdline"] }
 cpclib-amsdos = { workspace = true, features = ["cmdline"] }
 cpclib-cpr.workspace = true
 cpclib-cprcli.workspace = true
+cpclib-crocli.workspace = true
 fs-err.workspace = true
 cpclib-imgconverter = { workspace = true, features = ["xferlib"] }
 cpclib-xfertool.workspace = true

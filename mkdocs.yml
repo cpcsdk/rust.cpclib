@@ -40,6 +40,9 @@ nav:
       - Overview: 'cprcli/index.md'
       - Command Line: 'cprcli/cmdline.md'
       - Examples: 'cprcli/examples.md'
+    - 'CROCLI (Containers of ROMs)':
+      - Overview: 'crocli/index.md'
+      - Command Line: 'crocli/cmdline.md'
   - 'Assemblers':
     - 'BASM (Assembler)':
       - Overview: 'basm/index.md'
