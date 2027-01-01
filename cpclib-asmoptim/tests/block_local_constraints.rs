@@ -138,6 +138,20 @@ fn a_gap_containing_data_is_unknown_and_blocks_the_rule() {
 }
 
 #[test]
+fn a_gap_containing_a_call_is_unknown_and_blocks_the_rule() {
+    // What `call` and `rst` do themselves is harmless; the routine they run
+    // before coming back may modify HL and A. `ld h,0 : call x : ld h,0` used to
+    // lose its second load.
+    assert_blocked("    call somewhere\n", "the routine may modify HL");
+    assert_blocked("    call #bb5a\n", "the firmware may modify HL");
+    assert_blocked("    rst 8\n", "so may what a restart runs");
+    assert!(
+        matches(" cp 0\n call somewhere\n ret z\n", FLAG_GAP).is_empty(),
+        "the routine may modify the flags"
+    );
+}
+
+#[test]
 fn a_multi_register_push_in_the_gap_is_read_through_rather_than_refused() {
     // `push bc, hl` carries no mnemonic of its own, but it *is* interpretable
     // - it expands to `push bc : push hl`, which read BC and HL without
@@ -214,7 +228,7 @@ fn a_wildcard_in_the_replacement_writes_the_gap_back_out() {
 fn a_symbol_inside_a_preserved_gap_survives_verbatim() {
     // The bug class this codebase has been burned by more than once: case
     // folding a region that contains a real symbol silently retargets it.
-    let found = matches(&with_gap("    call MyRoutine\n"), INTERMEDIATE_REG);
+    let found = matches(&with_gap("    ld bc, MyRoutine\n"), INTERMEDIATE_REG);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
         found[0].replacement.iter().any(|l| l.contains("MyRoutine")),

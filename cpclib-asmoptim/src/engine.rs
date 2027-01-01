@@ -312,6 +312,11 @@ where
                 OpClass::Opaque => return None,
                 OpClass::Executes => {}
             }
+            // The table describes the instruction itself (`sp`, the stack), not
+            // the routine it runs before coming back, which may use anything.
+            if matches!(op.mnemonic(), Some(Mnemonic::Call | Mnemonic::Rst)) {
+                return None;
+            }
             let effects = effects_of(op)?;
 
             used.reads |= effects
