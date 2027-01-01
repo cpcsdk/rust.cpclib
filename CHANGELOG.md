@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `cpclib-amstrad-database` the CPC archive of NVG (<https://ftp.nvg.ntnu.no/pub/cpc/>) is a catalogue (`nvg::Nvg`): searched by title, publisher, author, type and language, with the pictures of CPC Power, without a key nor a captcha
+
 ## [0.14.0] - 2026-12-31
 
 ### Added

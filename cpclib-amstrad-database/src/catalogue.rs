@@ -1,4 +1,4 @@
-//! What every catalogue (Demozoo, Pouet, CPC Power, CPCRulez) is for the window: a search form,
+//! What every catalogue (Demozoo, Pouet, CPC Power, CPCRulez, NVG) is for the window: a search form,
 //! pages of productions, the sheet of one, and what a Run button gets from a link.
 
 use std::collections::BTreeMap;

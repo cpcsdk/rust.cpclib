@@ -1,7 +1,7 @@
 [package]
 name = "cpclib-amstrad-database"
 version.workspace = true
-description = "Catalogues of Amstrad CPC / Amstrad Plus productions: Demozoo.org (with a local cache), Pouet.net, CPC-Power and CPC-Rulez.fr"
+description = "Catalogues of Amstrad CPC / Amstrad Plus productions: Demozoo.org (with a local cache), Pouet.net, CPC-Power, CPC-Rulez.fr and the NVG archive"
 
 authors.workspace = true
 edition.workspace = true
