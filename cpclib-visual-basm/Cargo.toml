@@ -16,6 +16,7 @@ independent = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cpclib-basm.workspace = true
+cpclib-common = { workspace = true, features = ["cmdline"] }
 claui.workspace = true
 eframe.workspace = true
 

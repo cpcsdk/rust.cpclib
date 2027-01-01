@@ -136,8 +136,6 @@ Arguments:
 Options:
   -h, --help [<CMD>]
           Show the help of the given subcommand CMD.
-          
-          [default: bndbuild]
           [possible values: cpc, emu, emuctrl, emucontrol, ace, acedl, winape, cpcec, amspirit, sugarbox, basm, assemble, orgams, rasm, sjasmplus, vasm, bndbuild, build, cp, copy, dsk, disc, echo, print, extern, fap, img2cpc, imgconverter, hideur, impdsk, impdisc, martine, rm, del, xfer, cpcwifi, m4]
 
       --direct

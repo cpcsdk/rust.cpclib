@@ -6,7 +6,8 @@ use std::sync::{Arc, LazyLock};
 use common::{GLOBAL_TEST_LOCK, manual_cleanup};
 use cpclib_asm::assembler::Env;
 use cpclib_asm::error::AssemblerError;
-use cpclib_basm::{BasmError, build_args_parser, process};
+use cpclib_basm::{BasmArgs, BasmError, process};
+use cpclib_common::clap::Parser;
 use cpclib_common::itertools::Itertools;
 use pretty_assertions::assert_eq;
 use regex::Regex;
@@ -16,9 +17,8 @@ fn command_for_generated_test(
     fname: &str,
     output: &str
 ) -> Result<(Env, Vec<Box<AssemblerError>>), BasmError> {
-    let args_parser = build_args_parser();
     let args =
-        args_parser.get_matches_from(["basm", "-I", "tests/asm/", "-i", "-o", output, fname]);
+        BasmArgs::parse_from(["basm", "-I", "tests/asm/", "-i", "-o", output, fname]);
 
     process(&args, Arc::new(()))
 }
@@ -1177,8 +1177,7 @@ fn expect_failure(fname: &str) {
 
 #[test]
 fn test_at2_akm() {
-    let args_parser = build_args_parser();
-    let args = args_parser.get_matches_from(["basm", "--db", "tests/asm/at2/test_akm.asm"]);
+    let args = BasmArgs::parse_from(["basm", "--db", "tests/asm/at2/test_akm.asm"]);
 
     process(&args, Arc::new(())).expect("Error while assembling AT2/AKM");
 }
@@ -1323,8 +1322,7 @@ fn test_output_directive_with_command_line() {
 fn disable_warning_category_suppresses_only_that_category() {
     let code = "org 0x4000\nadd de, bc\ncp a, c\nret\n";
 
-    let args_parser = build_args_parser();
-    let enabled_args = args_parser.get_matches_from(["basm", "--inline", code, "--dry-run"]);
+    let enabled_args = BasmArgs::parse_from(["basm", "--inline", code, "--dry-run"]);
     let (enabled_env, _) = process(&enabled_args, Arc::new(())).expect("should assemble cleanly");
     let enabled_categories: std::collections::HashSet<_> = enabled_env
         .warnings()
@@ -1334,8 +1332,7 @@ fn disable_warning_category_suppresses_only_that_category() {
     assert!(enabled_categories.contains(&cpclib_asm::WarningCategory::FakeInstruction));
     assert!(enabled_categories.contains(&cpclib_asm::WarningCategory::RedundantAccumulatorPrefix));
 
-    let args_parser = build_args_parser();
-    let disabled_args = args_parser.get_matches_from([
+    let disabled_args = BasmArgs::parse_from([
         "basm",
         "--inline",
         code,
@@ -1368,8 +1365,7 @@ fn disable_warning_category_suppresses_only_that_category() {
 fn migrated_overflow_warning_keeps_its_own_category_distinct_from_precision_loss() {
     let code = "org 0x4000\nld a, 300\nld b, 10/3\nret\n";
 
-    let args_parser = build_args_parser();
-    let args = args_parser.get_matches_from(["basm", "--inline", code, "--dry-run"]);
+    let args = BasmArgs::parse_from(["basm", "--inline", code, "--dry-run"]);
     let (env, _) = process(&args, Arc::new(())).expect("should assemble cleanly");
     let categories: std::collections::HashSet<_> = env
         .warnings()
@@ -1385,8 +1381,7 @@ fn migrated_overflow_warning_keeps_its_own_category_distinct_from_precision_loss
         "{categories:?}"
     );
 
-    let args_parser = build_args_parser();
-    let disabled_args = args_parser.get_matches_from([
+    let disabled_args = BasmArgs::parse_from([
         "basm",
         "--inline",
         code,

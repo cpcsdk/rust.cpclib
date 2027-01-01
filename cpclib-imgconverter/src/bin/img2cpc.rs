@@ -11,10 +11,10 @@
     warnings
 )]
 #![deny(clippy::pedantic)]
-#![allow(unused)]
 
+use cpclib_common::clap::{CommandFactory, FromArgMatches};
 use cpclib_common::event::DiscardObserver;
-use cpclib_imgconverter::{build_img2cpc_args_parser, built_info, process_img2cpc};
+use cpclib_imgconverter::{Img2CpcArgs, built_info, process_img2cpc};
 
 fn main() -> anyhow::Result<()> {
     let desc_before = format!(
@@ -23,8 +23,8 @@ fn main() -> anyhow::Result<()> {
         built_info::BUILT_TIME_UTC
     );
 
-    let args = build_img2cpc_args_parser().before_help(desc_before);
-
-    let matches = args.clone().get_matches();
-    process_img2cpc(&matches, args, &DiscardObserver)
+    let matches = Img2CpcArgs::command()
+        .before_help(desc_before)
+        .get_matches();
+    process_img2cpc(&Img2CpcArgs::from_arg_matches(&matches)?, &DiscardObserver)
 }

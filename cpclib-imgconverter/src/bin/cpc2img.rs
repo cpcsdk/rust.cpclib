@@ -1,9 +1,6 @@
-use cpclib_imgconverter::{self, build_cpc2img_args_parser};
+use cpclib_common::clap::Parser;
+use cpclib_imgconverter::{Cpc2ImgArgs, process_cpc2img};
 
 fn main() -> Result<(), String> {
-    let cmd = build_cpc2img_args_parser();
-
-    let matches = cmd.clone().get_matches();
-
-    cpclib_imgconverter::process_cpc2img(&matches, cmd.clone()).map_err(|e| e.to_string())
+    process_cpc2img(&Cpc2ImgArgs::parse()).map_err(|e| e.to_string())
 }

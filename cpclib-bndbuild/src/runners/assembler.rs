@@ -5,12 +5,13 @@ use std::sync::Arc;
 use clap::{Arg, ArgAction, Command, CommandFactory, Parser};
 use cpclib_asm::EnvEventObserver;
 use cpclib_asm::orgams::convert_from_to;
+use cpclib_basm::BasmArgs;
 use cpclib_common::camino::Utf8PathBuf;
 use cpclib_common::itertools::Itertools;
 use cpclib_runner::emucontrol::{EmuCli, handle_arguments};
 use cpclib_runner::event::EventObserver;
 use cpclib_runner::runner::assembler::ExternAssembler;
-use cpclib_runner::runner::exec::RunnerWithClapMatches;
+use cpclib_runner::runner::exec::{RunnerWithClapDerive, RunnerWithClapMatches};
 
 use super::{Runner, RunnerWithClap};
 use crate::built_info;
@@ -238,10 +239,10 @@ impl<E: EventObserver> Default for BasmRunner<E> {
                     .exclusive(true) // does not seem to work
                     .conflicts_with_all([
                         "ANY_INPUT",
-                        "INLINE",
-                        "INPUT",
-                        "LIST_EMBEDDED",
-                        "VIEW_EMBEDDED"
+                        "inline",
+                        "input",
+                        "list_embedded",
+                        "view_embedded"
                     ])
             )
             .after_help(format!(
@@ -264,25 +265,25 @@ impl<E: EnvEventObserver + 'static> RunnerWithClap for BasmRunner<E> {
     }
 }
 
-impl<E: EnvEventObserver + 'static> RunnerWithClapMatches for BasmRunner<E> {}
+impl<E: EnvEventObserver + 'static> RunnerWithClapDerive for BasmRunner<E> {
+    type Args = BasmArgs;
+}
 
 impl<E: EnvEventObserver + 'static> Runner for BasmRunner<E> {
     type EventObserver = Arc<E>;
 
     fn inner_run<S: AsRef<str>>(&self, itr: &[S], o: &Self::EventObserver) -> Result<(), String> {
         let itr = itr.iter().map(|s| s.as_ref()).collect_vec();
-        let matches = self.get_matches(&itr, o)?;
-
-        if matches.is_none() {
+        let Some(args) = self.get_args(&itr, o)?
+        else {
             return Ok(());
-        }
-        let matches = matches.unwrap();
+        };
 
         let start = std::time::Instant::now();
 
         let o = Arc::clone(o);
         let o: Arc<dyn EnvEventObserver> = o as Arc<dyn EnvEventObserver>;
-        match cpclib_basm::process(&matches, Arc::clone(&o)) {
+        match cpclib_basm::process(&args, Arc::clone(&o)) {
             Ok((env, warnings)) => {
                 for warning in warnings {
                     o.emit_stdout(&format!("{warning}\n"));

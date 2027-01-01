@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `cpclib-amstrad-database` the CPC archive of NVG (<https://ftp.nvg.ntnu.no/pub/cpc/>) is a catalogue (`nvg::Nvg`): searched by title, publisher, author, type and language, with the pictures of CPC Power, without a key nor a captcha
 
+## [0.15.0] - 2026-12-31
+
+### Changed
+- `basm`, `bndbuild`, `img2cpc`, `cpc2img`, `cprcli`, `xfer`, `dsk_manager`, `hideur` their command lines are typed structures (`BasmArgs`, `BndBuildArgs`, `Img2CpcArgs`...), as those of the other tools. Their options are the same, but their libraries take these structures instead of clap's `ArgMatches`, and `cpclib_bndbuild::process` and `process_with_observer` replace `process_matches` and `process_matches_with_observer`
+- Every number given to these tools is read by the parser of `cpclib-common`: `0x10`, `&10`, `#10` or `16`
+
+### Fixed
+- `img2cpc` `scr --compress` and `m4 --watch` are flags: they wanted a value
+- `img2cpc` `exec` panicked, and `--mask-color 0` and `--replacement-color 0` were not the ink 0
+- `img2cpc` `sprite --code` wrote nothing without `--mask`, and says that it wants `--r1 32` instead of a panic
+- `img2cpc` no longer prints traces for debug
+- `bndbuild` `--add` panicked without `--kind`, and `--graphviz`, the other name of `--dot`, could not be typed
+- `dsk_manager` `put` panicked without `-z`, `xfer` `-x` without a file, `cpc2img` without a command, and `cprcli` on a file that is not a cartridge
+
 ## [0.14.0] - 2026-12-31
 
 ### Added

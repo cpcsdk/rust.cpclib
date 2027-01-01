@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
-use clap::{ArgMatches, parser};
+use clap::{CommandFactory, FromArgMatches};
 use clap_complete::{Shell, generate};
 use cpclib_common::event::EventObserver;
 use cpclib_common::itertools::Itertools;
@@ -36,7 +36,7 @@ use crate::task::{
     is_xfer_cmd
 };
 use crate::{
-    ALL_APPLICATIONS, BndBuilder, BndBuilderError, EXPECTED_FILENAMES, execute, init_project
+    ALL_APPLICATIONS, BndBuildArgs, BndBuilder, BndBuilderError, EXPECTED_FILENAMES, execute, init_project
 };
 
 /// Main application structure that manages bndbuild commands and execution.
@@ -44,7 +44,7 @@ use crate::{
 /// This struct encapsulates the command-line interface and coordinates
 /// the execution of build commands, targets, and related operations.
 pub struct BndBuilderApp {
-    matches: clap::ArgMatches,
+    args: BndBuildArgs,
     observers: Arc<ListOfBndBuilderObserverRc>,
     #[cfg(feature = "rayon")]
     force_serial: bool
@@ -1019,10 +1019,13 @@ impl BndBuilderApp {
     /// - Return a wrapped None if help has been displayed (TODO check if this case happens really)
     /// - Return an error in case of arguments error
     pub fn new() -> Result<Option<Self>, clap::error::Error> {
-        let cmd = crate::build_args_parser().color(clap::ColorChoice::Always);
+        let cmd = BndBuildArgs::command().color(clap::ColorChoice::Always);
 
-        match cmd.clone().try_get_matches() {
-            Result::Ok(matches) => Ok(Some(Self::from_matches(matches))),
+        match cmd
+            .try_get_matches()
+            .and_then(|matches| BndBuildArgs::from_arg_matches(&matches))
+        {
+            Result::Ok(args) => Ok(Some(Self::from_args(args))),
             Result::Err(e) => {
                 match e.kind() {
                     clap::error::ErrorKind::DisplayHelp
@@ -1036,61 +1039,30 @@ impl BndBuilderApp {
         }
     }
 
-    pub fn from_matches(matches: ArgMatches) -> Self {
-        let should_not_display_cpu = [
-            "help",
-            "version",
-            "init",
-            "update",
-            "clear",
-            "direct",
-            "completion"
-        ]
-        .into_iter()
-        .any(|id| matches.contains_id(id));
-
-        #[cfg(feature = "rayon")]
-        let force_serial = matches.get_flag("serial");
-        #[cfg(feature = "rayon")]
-        if !should_not_display_cpu {
-            use cpclib_common::rayon;
-            let num_cpus = rayon::current_num_threads();
-
-            if force_serial {
-                eprintln!(
-                    "--> Forcing serial execution of bndbuild. Other tools still have access to {} threads\n",
-                    num_cpus
-                );
-            }
-            else if num_cpus != 1 {
-                eprintln!("--> Using {} threads for parallel execution\n", num_cpus);
-            }
-        }
+    pub fn from_args(args: BndBuildArgs) -> Self {
         Self {
-            matches,
-            observers: Arc::new(Vec::with_capacity(1).into()),
             #[cfg(feature = "rayon")]
-            force_serial
+            force_serial: args.serial,
+            args,
+            observers: Arc::new(Vec::with_capacity(1).into())
         }
     }
 
     /// Return the build file passed via `-f / --file`, if any.
     pub fn build_file(&self) -> Option<&str> {
-        self.matches.get_one::<String>("file").map(|s| s.as_str())
+        self.args.file.as_deref()
     }
 
     /// Whether `--progress` was passed - report rule-level and basm-internal
     /// progress as the build runs, independent of any `--progress` a task's
     /// own `basm` command line might separately carry.
     pub fn wants_progress(&self) -> bool {
-        self.matches.get_flag("progress")
+        self.args.progress
     }
 
     /// Return the profile output path passed via `--profile`, if any.
     pub fn profile_output(&self) -> Option<&str> {
-        self.matches
-            .get_one::<String>("profile")
-            .map(|s| s.as_str())
+        self.args.profile.as_deref()
     }
 
     pub fn add_observer<O: Into<BndBuilderObserverRc>>(&mut self, o: O) {
@@ -1106,24 +1078,12 @@ impl BndBuilderApp {
     ) -> Result<String, BndBuilderError> {
         let fname = fname.as_ref();
         // Get the variables definition
-        let definitions =
-            if let Some(definitions) = self.matches.get_many::<String>("DEFINE_SYMBOL") {
-                definitions
-                    .into_iter()
-                    .map(|definition| {
-                        let (symbol, value) = {
-                            match definition.split_once("=") {
-                                Some((symbol, value)) => (symbol, value),
-                                None => (definition.as_str(), "1")
-                            }
-                        };
-                        (symbol, value)
-                    })
-                    .collect_vec()
-            }
-            else {
-                Default::default()
-            };
+        let definitions = self
+            .args
+            .defined_symbols
+            .iter()
+            .map(|definition| definition.split_once('=').unwrap_or((definition, "1")))
+            .collect_vec();
 
         BndBuilder::decode_from_fname_with_definitions(fname, &definitions)
             .map(|(_path, content)| content)
@@ -1132,81 +1092,41 @@ impl BndBuilderApp {
     /// Extract the command to execute from the arguments of the command line
     pub fn command(&self) -> Result<BndBuilderCommand, BndBuilderError> {
         let get_inner = || -> Result<BndBuilderCommandInner, BndBuilderError> {
-            let matches = &self.matches;
+            let args = &self.args;
 
             // handle the real behavior of commands that bypass bndbuild
-            if matches.value_source("help") == Some(parser::ValueSource::CommandLine) {
-                return Ok(BndBuilderCommandInner::InnerHelp(
-                    matches
-                        .get_one::<String>("help")
-                        .expect("'help' argument is required by clap configuration")
-                        .clone()
-                ));
+            if let Some(command) = &args.help {
+                return Ok(BndBuilderCommandInner::InnerHelp(command.clone()));
             }
-            else if matches.get_flag("version") {
+            if args.version {
                 return Ok(BndBuilderCommandInner::Version);
             }
-            else if matches.get_flag("init") {
+            if args.init {
                 return Ok(BndBuilderCommandInner::Init);
             }
-            else if cfg!(feature = "self-update") && matches.contains_id("update") {
-                if let Some(update) = matches.get_one::<String>("update") {
-                    return Ok(BndBuilderCommandInner::Update(Some(update.to_owned())));
-                }
-                else {
-                    return Ok(BndBuilderCommandInner::Update(None));
-                }
+            #[cfg(feature = "self-update")]
+            if let Some(update) = &args.update {
+                return Ok(BndBuilderCommandInner::Update(update.clone()));
             }
-            else if matches.contains_id("clear") {
-                if let Some(clear) = matches.get_one::<String>("clear") {
-                    return Ok(BndBuilderCommandInner::Clear(Some(clear.to_owned())));
+            if let Some(clear) = &args.clear {
+                return Ok(BndBuilderCommandInner::Clear(clear.clone()));
+            }
+            if args.direct {
+                if args.targets.is_empty() {
+                    return Err(BndBuilderError::AnyError(
+                        "--direct needs a command".to_owned()
+                    ));
                 }
-                else {
-                    return Ok(BndBuilderCommandInner::Clear(None));
-                }
+                let cmd = serialize_direct_args(args.targets.iter().map(String::as_str))?;
+                return Ok(BndBuilderCommandInner::Direct(cmd, args.with_expansion));
             }
-            else if matches.get_flag("direct") {
-                let cmd = serialize_direct_args(
-                    matches
-                        .get_many::<String>("target")
-                        .ok_or_else(|| {
-                            BndBuilderError::AnyError("--direct needs a command".to_owned())
-                        })?
-                        .map(String::as_str)
-                )?;
-                return Ok(BndBuilderCommandInner::Direct(
-                    cmd,
-                    matches.get_flag("with_expansion")
-                ));
-            }
-            else if let Some(generator) = matches.get_one::<Shell>("completion").copied() {
-                return Ok(BndBuilderCommandInner::GenerateCompletion(generator));
-            }
-            else if matches.contains_id("completion") {
-                // Shell not specified, auto-detect using query-shell
-                let detected_shell = query_shell::Shell::get().map_err(|e| {
-                    BndBuilderError::AnyError(format!("Failed to detect shell: {}", e))
-                })?;
-
-                let shell = match detected_shell {
-                    query_shell::Shell::Bash => Shell::Bash,
-                    query_shell::Shell::Zsh => Shell::Zsh,
-                    query_shell::Shell::Fish => Shell::Fish,
-                    query_shell::Shell::Powershell => Shell::PowerShell,
-                    query_shell::Shell::Elvish => Shell::Elvish,
-                    _ => {
-                        return Err(BndBuilderError::AnyError(format!(
-                            "Detected shell {:?} is not supported for completion generation",
-                            detected_shell
-                        )));
-                    }
-                };
-
+            if let Some(shell) = args.completion {
+                let shell = shell.map_or_else(detected_shell, Ok)?;
                 return Ok(BndBuilderCommandInner::GenerateCompletion(shell));
             }
 
             // Search for the file to handle
-            let fname: Utf8PathBuf = if let Some(fname) = matches.get_one::<String>("file") {
+            let fname: Utf8PathBuf = if let Some(fname) = &args.file {
                 let fname: &Utf8Path = fname.as_str().into();
 
                 if fname.is_dir() {
@@ -1241,19 +1161,13 @@ impl BndBuilderApp {
                     else {
                         format!("Build file `{fname}` does not exists.")
                     };
-                    if let Some(Some(fname)) = matches
-                        .get_many::<String>("target")
-                        .map(|s| s.into_iter().next())
+                    if let Some(fname) = args.targets.first()
                         && EXPECTED_FILENAMES.iter().any(|end| fname.ends_with(*end))
                     {
                         error_msg.push_str(&format!("\nHave you forgotten to do \"-f {fname}\" ?"));
                     }
 
-                    if matches
-                        .get_many::<String>("target")
-                        .map(|s| s.into_iter().any(|s| s == "init"))
-                        .unwrap_or(false)
-                    {
+                    if args.targets.iter().any(|s| s == "init") {
                         error_msg.push_str("\nMaybe you wanted to do --init.");
                     }
                     return Err(BndBuilderError::AnyError(error_msg));
@@ -1267,10 +1181,10 @@ impl BndBuilderApp {
 
             let content = self.get_buildfile_content(fname)?;
 
-            if matches.get_flag("show") {
+            if args.show {
                 return Ok(BndBuilderCommandInner::Show(
                     content,
-                    matches.get_flag("numbered")
+                    args.numbered
                 ));
             }
 
@@ -1284,15 +1198,9 @@ impl BndBuilderApp {
                 builder.add_observer(observer.clone());
             }
 
-            if let Some(add) = matches.get_one::<String>("add") {
-                let dependencies = matches
-                    .get_many::<String>("dep")
-                    .map(|l| l.cloned().collect_vec())
-                    .unwrap_or_default();
-
-                let kind = matches
-                    .get_one::<String>("kind")
-                    .expect("'kind' argument is required by clap configuration");
+            if let Some(add) = &args.add {
+                let dependencies = args.dep.iter().cloned().collect_vec();
+                let kind = args.kind.as_deref().unwrap_or("basm");
                 return Ok(BndBuilderCommandInner::AddTask {
                     task: add.to_owned(),
                     dependencies,
@@ -1302,10 +1210,10 @@ impl BndBuilderApp {
                 });
             }
             // Print list if asked
-            else if matches.get_flag("list") {
+            else if args.list {
                 return Ok(BndBuilderCommandInner::List(builder));
             }
-            else if let Some(only_task) = matches.get_one::<String>("only_task") {
+            else if let Some(only_task) = &args.only_task {
                 let (rule, index_str) = only_task.rsplit_once(':').ok_or_else(|| {
                     BndBuilderError::AnyError(format!(
                         "--only-task expects RULE:INDEX (e.g. out.bin:0), got '{only_task}'"
@@ -1323,10 +1231,10 @@ impl BndBuilderApp {
                 });
             }
 
-            if matches.contains_id("dot") {
-                let graph_details = matches.get_flag("graph_details");
-                let include_deps = matches.get_flag("dot_dependencies");
-                let hide_tasks = matches.get_flag("dot_no_tasks");
+            if let Some(output) = &args.dot {
+                let graph_details = args.graph_details;
+                let include_deps = args.dot_dependencies;
+                let hide_tasks = args.dot_no_tasks;
                 // Absolutize the source build file path so execute_dot can
                 // resolve cross-file BndBuild references correctly.
                 let source_file_abs: Option<Utf8PathBuf> = {
@@ -1342,55 +1250,29 @@ impl BndBuilderApp {
                     };
                     Some(Utf8PathBuf::from(abs_str))
                 };
-                if let Some(g) = matches.get_one::<String>("dot") {
-                    // Resolve relative dot output paths against the launch CWD
-                    // (not the build-file dir that set_current_dir may have set).
-                    let g_abs = {
-                        let p = std::path::Path::new(g.as_str());
-                        if p.is_absolute() {
-                            g.to_owned()
-                        }
-                        else if let Some(ref cwd) = launch_cwd {
-                            cwd.join(p).to_string_lossy().into_owned()
-                        }
-                        else {
-                            g.to_owned()
-                        }
-                    };
-                    Ok(BndBuilderCommandInner::Dot(
-                        builder,
-                        Some(g_abs),
-                        graph_details,
-                        include_deps,
-                        hide_tasks,
-                        source_file_abs
-                    ))
-                }
-                else {
-                    Ok(BndBuilderCommandInner::Dot(
-                        builder,
-                        None,
-                        graph_details,
-                        include_deps,
-                        hide_tasks,
-                        source_file_abs
-                    ))
-                }
+                // Resolve relative dot output paths against the launch CWD
+                // (not the build-file dir that set_current_dir may have set).
+                let output = output.as_ref().map(|output| {
+                    match &launch_cwd {
+                        Some(cwd) => cwd.join(output).to_string_lossy().into_owned(),
+                        None => output.clone()
+                    }
+                });
+                Ok(BndBuilderCommandInner::Dot(
+                    builder,
+                    output,
+                    graph_details,
+                    include_deps,
+                    hide_tasks,
+                    source_file_abs
+                ))
             }
             else {
                 // Get the targets
-                let targets = matches
-                    .get_many::<String>("target")
-                    .map(|targets_provided| {
-                        targets_provided
-                            .map(|s| {
-                                Utf8PathBuf::from_str(s)
-                                    .expect("Clap-provided strings should be valid UTF-8 paths")
-                            })
-                            .collect::<Vec<Utf8PathBuf>>()
-                    });
+                let targets = (!args.targets.is_empty())
+                    .then(|| args.targets.iter().map(Utf8PathBuf::from).collect());
 
-                let watch_requested = matches.get_flag("watch");
+                let watch_requested = args.watch;
 
                 Ok(BndBuilderCommandInner::Build {
                     targets,
@@ -1414,6 +1296,26 @@ impl BndBuilderApp {
                 observers: Arc::clone(&self.observers)
             }
         })
+    }
+}
+
+/// The shell that has launched the program.
+fn detected_shell() -> Result<Shell, BndBuilderError> {
+    let detected_shell = query_shell::Shell::get()
+        .map_err(|e| BndBuilderError::AnyError(format!("Failed to detect shell: {}", e)))?;
+
+    match detected_shell {
+        query_shell::Shell::Bash => Ok(Shell::Bash),
+        query_shell::Shell::Zsh => Ok(Shell::Zsh),
+        query_shell::Shell::Fish => Ok(Shell::Fish),
+        query_shell::Shell::Powershell => Ok(Shell::PowerShell),
+        query_shell::Shell::Elvish => Ok(Shell::Elvish),
+        _ => {
+            Err(BndBuilderError::AnyError(format!(
+                "Detected shell {:?} is not supported for completion generation",
+                detected_shell
+            )))
+        },
     }
 }
 

@@ -16,7 +16,8 @@
 use std::sync::Arc;
 
 use cpclib_asm::EnvEventObserver;
-use cpclib_basm::{build_args_parser, process};
+use cpclib_basm::{BasmArgs, process};
+use cpclib_common::clap::{CommandFactory, FromArgMatches};
 
 static DESC_BEFORE: &str = const_format::formatc!(
     "Profile {} compiled: {}",
@@ -28,10 +29,12 @@ fn basm() -> i32 {
     let start = std::time::Instant::now();
     let o: Arc<dyn EnvEventObserver> = Arc::new(());
 
-    let parser = build_args_parser().before_help(DESC_BEFORE);
-    let args: Vec<String> = std::env::args().collect();
-    let matches = match parser.try_get_matches_from(args) {
-        Ok(m) => m,
+    let parser = BasmArgs::command().before_help(DESC_BEFORE);
+    let args = match parser
+        .try_get_matches()
+        .and_then(|matches| BasmArgs::from_arg_matches(&matches))
+    {
+        Ok(args) => args,
         Err(e)
             if e.kind() == cpclib_common::clap::error::ErrorKind::DisplayHelp
                 || e.kind() == cpclib_common::clap::error::ErrorKind::DisplayVersion =>
@@ -45,7 +48,7 @@ fn basm() -> i32 {
         }
     };
 
-    match process(&matches, o.clone()) {
+    match process(&args, o.clone()) {
         Ok((env, warnings)) => {
             for warning in warnings {
                 o.emit_stderr(&format!("{warning}"));

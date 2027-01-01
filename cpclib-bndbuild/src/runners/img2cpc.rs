@@ -1,18 +1,19 @@
+use cpclib_imgconverter::{Img2CpcArgs, built_info};
 use cpclib_runner::event::EventObserver;
-
 #[allow(unused_imports)]
-use super::{Runner, RunnerWithClap};
+use cpclib_runner::runner::Runner;
+use cpclib_runner::runner::exec::RunnerWithClapDerive;
+
 use crate::task::IMG2CPC_CMDS;
 
-// Using the macro; process receives (matches, command, observer)
-crate::define_custom_builder_runner! {
-    o: ImgToCpcRunner,
-    cpclib_imgconverter::build_img2cpc_args_parser(),
+// Using the macro to generate all the boilerplate
+crate::define_clap_derive_runner! {
+    o:
+    ImgToCpcRunner,
+    Img2CpcArgs,
     IMG2CPC_CMDS[0],
-    cpclib_imgconverter::built_info::PKG_NAME,
-    cpclib_imgconverter::built_info::PKG_VERSION,
-    |matches, command: &clap::Command, o| cpclib_imgconverter::process_img2cpc(&matches, command.clone(), o)
-        .map_err(|e| e.to_string())
+    format!("{} {}", built_info::PKG_NAME, built_info::PKG_VERSION),
+    |cli, o| cpclib_imgconverter::process_img2cpc(&cli, o).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

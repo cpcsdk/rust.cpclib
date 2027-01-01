@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use camino_tempfile::tempdir;
 use cpclib_basm::*;
+use cpclib_common::clap::Parser;
 use cpclib_amsdos::{AmsdosFileName, AmsdosManagerNonMut};
 use cpclib_disc::disc::Disc;
 use cpclib_amsdos::AmsdosDisc as _;
@@ -21,7 +22,7 @@ fn basm(dir: &cpclib_common::camino::Utf8Path, name: &str, code: &str, options: 
 
     let mut args = vec!["basm", src.as_str()];
     args.extend_from_slice(options);
-    let args = build_args_parser().get_matches_from(args);
+    let args = BasmArgs::parse_from(args);
     process(&args, Arc::new(())).map(|_| ()).map_err(|e| format!("{e}"))
 }
 

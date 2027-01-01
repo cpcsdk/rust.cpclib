@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use cpclib_basm::{build_args_parser, process};
+use cpclib_basm::{BasmArgs, process};
+use cpclib_common::clap::Parser;
 
 /// The breakpoints of a program with a `brk_` label and a `BREAKPOINT`,
 /// assembled with `extra` options.
@@ -16,8 +17,8 @@ fn breakpoints(name: &str, extra: &[&str]) -> Vec<(u16, Option<String>)> {
     let mut arguments = vec!["basm", "-o", output.to_str().unwrap()];
     arguments.extend_from_slice(extra);
     arguments.push(source.to_str().unwrap());
-    let matches = build_args_parser().get_matches_from(arguments);
-    let (env, _) = process(&matches, Arc::new(())).expect("assembles");
+    let args = BasmArgs::parse_from(arguments);
+    let (env, _) = process(&args, Arc::new(())).expect("assembles");
     env.assembled_breakpoints().into_iter().map(|b| (b.address, b.name)).collect()
 }
 

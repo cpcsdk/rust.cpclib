@@ -2,11 +2,9 @@
 
 use std::io::{Read, Write};
 
-use std::str::FromStr;
-
 use cpclib_common::camino::Utf8PathBuf;
-use cpclib_common::clap;
-use cpclib_common::clap::*;
+use cpclib_common::clap::{self, Args, Command, CommandFactory, Parser, Subcommand, ValueEnum};
+use cpclib_common::clap_parse_number;
 use cpclib_common::event::EventObserver;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::{AnyDisc, open_disc};
@@ -29,23 +27,206 @@ impl From<AmsdosError> for DskManagerError {
     }
 }
 
+#[cfg(feature = "hfe")]
+const DISCS: &str = "DSK or HFE";
+#[cfg(not(feature = "hfe"))]
+const DISCS: &str = "DSK";
+
+/// The command line of `dskmanager`.
+#[derive(Parser, Debug)]
+#[command(
+    name = "disc_manager",
+    about = format!("Manipulate {DISCS} files"),
+    author = "Krusty/Benediction",
+    after_help = "Pale buggy copy of an old Ramlaid's tool"
+)]
+pub struct DskManagerArgs {
+    #[arg(value_name = "DSK_FILE", help = format!("{DISCS} file to manipulate"))]
+    pub dsk: String,
+
+    #[command(subcommand)]
+    pub command: Option<DskManagerCommand>
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DskManagerCommand {
+    /// Format a dsk
+    Format(FormatArgs),
+    /// Manipulate the catalog. Can only works for DSK having a Track 0 compatible with Amsdos
+    Catalog(CatalogArgs),
+    /// Retrieve files for the disc in the Amsdos way
+    Get(GetArgs),
+    /// Add files in the disc in an Amsdos way
+    Add(AddArgs),
+    /// Add files in the disc in a sectorial way
+    Put(PutArgs)
+}
+
+#[derive(Args, Debug)]
+#[group(id = "command", multiple = false)]
+pub struct FormatArgs {
+    /// Provide a file that describes the format of the disc
+    #[arg(short = 'd', long = "description", value_name = "FORMAT_FILE")]
+    pub description: Option<String>,
+
+    /// Provide the name of a format that can be used
+    #[arg(short, long, value_name = "FORMAT_NAME", value_enum)]
+    pub format: Option<FormatName>
+}
+
+/// The formats known by their name.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatName {
+    Data,
+    Data42,
+    #[value(name = "data-ds")]
+    DataDoubleSided,
+    #[value(name = "data42-ds")]
+    Data42DoubleSided
+}
+
+/// The side of the disc a command works on.
+#[derive(Args, Debug)]
+pub struct SideArg {
+    /// The side of the disc to work with: 0 or A (default), 1 or B (double sided discs only)
+    #[arg(
+        long,
+        value_name = "DISC_SIDE",
+        value_enum,
+        ignore_case = true,
+        default_value = "0"
+    )]
+    pub side: DiscSide
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscSide {
+    #[value(name = "0", alias = "a")]
+    A,
+    #[value(name = "1", alias = "b")]
+    B
+}
+
+#[derive(Args, Debug)]
+pub struct CatalogArgs {
+    #[command(flatten)]
+    pub side: SideArg,
+
+    #[command(flatten)]
+    pub action: CatalogAction
+}
+
+/// What to do with the catalog: one of these.
+#[derive(Args, Debug)]
+#[group(id = "command", required = true, multiple = false)]
+pub struct CatalogAction {
+    /// Import an existing catalog in the dsk. All entries are thus erased
+    #[arg(short, long, value_name = "IMPORT")]
+    pub import: Option<String>,
+
+    /// Export the catalog in a specific file
+    #[arg(short, long, value_name = "EXPORT")]
+    pub export: Option<String>,
+
+    /// Display the catalog on screen
+    #[arg(short, long)]
+    pub list: bool,
+
+    /// [unimplemented] Display the catart version
+    #[arg(long)]
+    pub catart: bool
+}
+
+#[derive(Args, Debug)]
+pub struct GetArgs {
+    #[command(flatten)]
+    pub side: SideArg,
+
+    /// Do not store the header of the file
+    #[arg(long = "no-header")]
+    pub no_header: bool,
+
+    /// The files to retrieve
+    #[arg(
+        value_name = "OUTPUT_FILES",
+        required = true,
+        num_args = 1,
+        allow_hyphen_values = true
+    )]
+    pub files: Vec<String>
+}
+
+#[derive(Args, Debug)]
+pub struct AddArgs {
+    #[command(flatten)]
+    pub side: SideArg,
+
+    /// Completely ignore header aspect. If it is present it will be an amsdos file. If it is absent, it will be an ascii file.
+    #[arg(short, long)]
+    pub ascii: bool,
+
+    /// Indicates if the files are system files
+    #[arg(short, long)]
+    pub system: bool,
+
+    /// Indicates if the files are read only
+    #[arg(short, long = "read_only")]
+    pub read_only: bool,
+
+    /// [unimplemented] Uses the same strategy as amsdos when adding a file: add .???, delete .BAK, rename other as .BAK, rename .??? with real extension
+    #[arg(long)]
+    pub secure: bool,
+
+    /// The files to add. They MUST have a header if they are BINARY or BASIC files. Otherwise, they are considered to be ASCII files.
+    #[arg(
+        value_name = "INPUT_FILES",
+        required = true,
+        num_args = 1,
+        allow_hyphen_values = true
+    )]
+    pub files: Vec<Utf8PathBuf>
+}
+
+#[derive(Args, Debug)]
+pub struct PutArgs {
+    /// The track of interest
+    #[arg(short = 'a', value_name = "TRACK", value_parser = clap_parse_number::<u8>)]
+    pub track: u8,
+
+    /// The sector of interest
+    #[arg(short = 'o', value_name = "SECTOR", value_parser = clap_parse_number::<u8>)]
+    pub sector: u8,
+
+    /// The head of interest
+    #[arg(short = 'p', value_name = "SIDE", value_parser = clap_parse_number::<u8>)]
+    pub side: u8,
+
+    /// The path to the z80 files that will contains all the import information
+    #[arg(short = 'z', value_name = "Z80_EXPORT")]
+    pub z80_export: Option<String>,
+
+    /// The ordered list of files to import in the dsk
+    #[arg(value_name = "FILES", required = true, num_args = 1, last = true)]
+    pub files: Vec<String>
+}
+
 pub fn dsk_manager_handle(
-    matches: &ArgMatches,
+    args: &DskManagerArgs,
     o: &dyn EventObserver
 ) -> Result<(), DskManagerError> {
     use cpclib_common::camino::Utf8Path;
 
-    let dsk_fname = matches.get_one::<String>("DSK_FILE").unwrap();
+    let dsk_fname = &args.dsk;
     let behavior = AmsdosAddBehavior::ReplaceIfPresent;
 
     // Manipulate the catalog of a disc
-    if let Some(sub) = matches.subcommand_matches("catalog") {
+    if let Some(DskManagerCommand::Catalog(sub)) = &args.command {
         let mut dsk = open_disc(dsk_fname, true)
             .unwrap_or_else(|_| panic!("Unable to open the file {dsk_fname}"));
-        let head = cmdline_head(sub, &dsk)?;
+        let head = cmdline_head(&sub.side, &dsk)?;
 
         // Import the catalog from one file in one existing disc
-        if let Some(fname) = sub.get_one::<String>("IMPORT") {
+        if let Some(fname) = &sub.action.import {
             let mut f = File::open(fname)?;
             let mut bytes = Vec::new();
             let size = f.read_to_end(&mut bytes)?;
@@ -88,14 +269,14 @@ pub fn dsk_manager_handle(
         // override the disc
         }
         // Export the catalog of an existing disc in a file
-        else if let Some(fname) = sub.get_one::<String>("EXPORT") {
+        else if let Some(fname) = &sub.action.export {
             o.emit_stderr("WIP - We assume the format of the Track 0 is similar to Amsdos one");
 
             let manager = AmsdosManagerNonMut::new_from_disc(&dsk, head);
             let bytes = manager.catalog()?.as_bytes();
             let mut f = File::create(fname)?;
             f.write_all(&bytes)?;
-        } else if sub.contains_id("LIST") {
+        } else {
             let manager = AmsdosManagerNonMut::new_from_disc(&dsk, head);
             let catalog = manager.catalog()?;
             let entries = catalog.visible_entries().collect::<Vec<_>>();
@@ -104,27 +285,21 @@ pub fn dsk_manager_handle(
             for entry in &entries {
                 o.emit_stdout(&format!("{entry}"));
             }
-        } else {
-            panic!("Error - missing argument");
         }
     }
-    else if let Some(sub) = matches.subcommand_matches("put") {
+    else if let Some(DskManagerCommand::Put(sub)) = &args.command {
         use cpclib_tokens::{Listing, builder};
 
         // Add files in a sectorial way
-        let mut track =
-            u8::from_str(sub.get_one::<String>("TRACK").unwrap()).expect("Wrong track format");
-        let mut sector =
-            u8::from_str(sub.get_one::<String>("SECTOR").unwrap()).expect("Wrong track format");
-        let mut head =
-            u8::from_str(sub.get_one::<String>("SIDE").unwrap()).expect("Wrong track format");
-        let _export = sub.get_one::<String>("Z80_EXPORT").unwrap();
+        let mut track = sub.track;
+        let mut sector = sub.sector;
+        let mut head = sub.side;
 
         let mut dsk = open_disc(dsk_fname, true)
             .unwrap_or_else(|_| panic!("Unable to open the file {dsk_fname}"));
 
         let mut listing = Listing::new();
-        for file in sub.get_many::<String>("FILES").unwrap() {
+        for file in &sub.files {
             // get the file
             let mut f = File::open(file)?;
             let mut content = Vec::new();
@@ -144,18 +319,18 @@ pub fn dsk_manager_handle(
             sector = next_position.2;
         }
     }
-    else if let Some(sub) = matches.subcommand_matches("get") {
+    else if let Some(DskManagerCommand::Get(sub)) = &args.command {
         let disc = open_disc(dsk_fname, true)
             .unwrap_or_else(|_| panic!("Unable to open the file {dsk_fname}"));
-        let head = cmdline_head(sub, &disc)?;
+        let head = cmdline_head(&sub.side, &disc)?;
 
-        for filename in sub.get_many::<String>("OUTPUT_FILES").unwrap() {
+        for filename in &sub.files {
             let ams_filename = AmsdosFileName::try_from(filename)?;
             let file = disc.get_amsdos_file(head, ams_filename)?;
 
             if let Some(file) = file {
                 // filename do not contain user
-                if sub.get_flag("noheader") {
+                if sub.no_header {
                     fs_err::write(ams_filename.filename(), file.content())?;
                 }
                 else {
@@ -169,7 +344,7 @@ pub fn dsk_manager_handle(
             }
         }
     }
-    else if let Some(sub) = matches.subcommand_matches("add") {
+    else if let Some(DskManagerCommand::Add(sub)) = &args.command {
         // Add files in an Amsdos compatible disc
 
         // Get the input dsk
@@ -177,13 +352,13 @@ pub fn dsk_manager_handle(
             .unwrap_or_else(|_| panic!("Unable to open the file {dsk_fname}"));
 
         // Get the common parameters
-        let is_system = sub.get_flag("SYSTEM");
-        let is_read_only = sub.get_flag("READ_ONLY");
-        let head = cmdline_head(sub, &disc)?;
+        let is_system = sub.system;
+        let is_read_only = sub.read_only;
+        let head = cmdline_head(&sub.side, &disc)?;
 
         // loop over all the files to add them
-        for fname in sub.get_many::<Utf8PathBuf>("INPUT_FILES").unwrap() {
-            if sub.get_flag("ASCII") {
+        for fname in &sub.files {
+            if sub.ascii {
                 let (ams_file, ams_filename) =
                     AmsdosFile::open_valid_ascii(fname).expect("Error when reading the ascii file");
                 disc.add_ascii_file(
@@ -248,22 +423,21 @@ pub fn dsk_manager_handle(
         disc.save(dsk_fname)
             .map_err(|e| DskManagerError::AnyError { msg: e })?;
     }
-    else if let Some(sub) = matches.subcommand_matches("format") {
+    else if let Some(DskManagerCommand::Format(sub)) = &args.command {
         // Manage the formating of a disc
         use cpclib_disc::cfg::DiscConfig;
 
         // Retrieve the format description
         // fallback to standard data
-        let cfg = if let Some(desc_fname) = sub.get_one::<String>("FORMAT_FILE") {
+        let cfg = if let Some(desc_fname) = &sub.description {
             cpclib_disc::cfg::DiscConfig::new(desc_fname)?
         }
-        else if let Some(desc) = sub.get_one::<String>("FORMAT_NAME") {
-            match desc.as_str() {
-                "data42" => DiscConfig::single_head_data42_format(),
-                "data" => DiscConfig::single_head_data_format(),
-                "data42-ds" => DiscConfig::double_head_data42_format(),
-                "data-ds" => DiscConfig::double_head_data_format(),
-                _ => unreachable!()
+        else if let Some(desc) = sub.format {
+            match desc {
+                FormatName::Data42 => DiscConfig::single_head_data42_format(),
+                FormatName::Data => DiscConfig::single_head_data_format(),
+                FormatName::Data42DoubleSided => DiscConfig::double_head_data42_format(),
+                FormatName::DataDoubleSided => DiscConfig::double_head_data_format()
             }
         }
         else {
@@ -282,203 +456,65 @@ pub fn dsk_manager_handle(
     Ok(())
 }
 
-/// The `--side` argument of the commands that work on one side of the disc
-fn cmdline_side_arg() -> Arg {
-    Arg::new("DISC_SIDE")
-        .help("The side of the disc to work with: 0 or A (default), 1 or B (double sided discs only)")
-        .long("side")
-        .value_parser(["0", "1", "a", "b", "A", "B"])
-        .default_value("0")
-}
-
 /// The head asked with `--side`, checked against the disc
-fn cmdline_head(sub: &ArgMatches, disc: &AnyDisc) -> Result<Head, DskManagerError> {
-    let side = match sub.get_one::<String>("DISC_SIDE").map(|s| s.as_str()) {
-        Some("1" | "b" | "B") => 1,
-        _ => 0
+fn cmdline_head(side: &SideArg, disc: &AnyDisc) -> Result<Head, DskManagerError> {
+    let side = match side.side {
+        DiscSide::A => 0,
+        DiscSide::B => 1
     };
     disc.head_for_side(side)
         .map_err(|msg| DskManagerError::AnyError { msg })
 }
 
+/// Build the clap Command for dskmanager
 pub fn dsk_manager_build_arg_parser() -> Command {
-    #[cfg(feature = "hfe")]
-    let about = "Manipulate DSK or HFE files";
-    #[cfg(not(feature = "hfe"))]
-    let about = "Manipulate DSK files";
+    DskManagerArgs::command()
+}
 
-    #[cfg(feature = "hfe")]
-    let f_help = "DSK or HFE file to manipulate";
-    #[cfg(not(feature = "hfe"))]
-    let f_help = "DSK file to manipulate";
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    Command::new("disc_manager")
-                       .about(about)
-                       .author("Krusty/Benediction")
-                       .after_help("Pale buggy copy of an old Ramlaid's tool")
-                       .arg(
-                           Arg::new("DSK_FILE")
-                            .help(f_help)
-                            .required(true)
-                            .index(1)
-                       )
-                       .subcommand(
-                           Command::new("format")
-                            .about("Format a dsk")
-                            .arg(
-                                Arg::new("FORMAT_FILE")
-                                    .help("Provide a file that describes the format of the disc")
-                                    .long("description")
-                                    .short('d')
-                            )
-                            .arg(
-                                Arg::new("FORMAT_NAME")
-                                    .help("Provide the name of a format that can be used")
-                                    .short('f')
-                                    .long("format")
-                                    .value_parser(["data", "data42", "data-ds", "data42-ds"])
-                            )
-                            .group(
-                                ArgGroup::new("command")
-                                    .arg("FORMAT_FILE")
-                                    .arg("FORMAT_NAME")
-                            )
-                       )
-                       .subcommand(
-                           Command::new("catalog")
-                           .about("Manipulate the catalog. Can only works for DSK having a Track 0 compatible with Amsdos")
-                           .arg(cmdline_side_arg())
-                           .arg(
-                               Arg::new("IMPORT")
-                                .help("Import an existing catalog in the dsk. All entries are thus erased")
-                                .long("import")
-                                .short('i')
-                           )
-                           .arg(
-                               Arg::new("EXPORT")
-                                .help("Export the catalog in a specific file")
-                                .long("export")
-                                .short('e')
-                           )
-                           .arg(
-                               Arg::new("LIST")
-                               .help("Display the catalog on screen")
-                               .long("list")
-                               .short('l')
-                        .action(ArgAction::SetTrue)
+    fn parsed(line: &str) -> Result<DskManagerCommand, String> {
+        DskManagerArgs::try_parse_from(line.split(' '))
+            .map(|args| args.command.unwrap())
+            .map_err(|e| e.to_string())
+    }
 
-                           )
-                           .arg(
-                               Arg::new("CATART")
-                               .help("[unimplemented] Display the catart version")
-                               .long("catart")
-                        .action(ArgAction::SetTrue)
+    #[test]
+    fn the_command_line_is_sound() {
+        DskManagerArgs::command().debug_assert();
+    }
 
-                           )
-                           .group(
-                               ArgGroup::new("command")
-                                .arg("IMPORT")
-                                .arg("EXPORT")
-                                .arg("LIST")
-                                .arg("CATART")
-                                .required(true)
-                           )
-                       )
-                       .subcommand(
-                            Command::new("get")
-                                .about("Retrieve files for the disc in the Amsdos way")
-                                .arg(cmdline_side_arg())
+    #[test]
+    fn a_side_is_a_number_or_a_letter() {
+        for (side, expected) in [("0", DiscSide::A), ("A", DiscSide::A), ("b", DiscSide::B)] {
+            match parsed(&format!("dsk a.dsk get --side {side} A.BIN B.BIN")) {
+                Ok(DskManagerCommand::Get(get)) => {
+                    assert_eq!(get.side.side, expected);
+                    assert_eq!(get.files, ["A.BIN", "B.BIN"]);
+                },
+                other => panic!("{side}: {other:?}")
+            }
+        }
+        assert!(parsed("dsk a.dsk get --side 2 A.BIN").is_err());
+    }
 
-                                .arg(
-                                    Arg::new("noheader")
-                                    .long("no-header")
-                                    .help("Do not store the header of the file")
-                                    .action(ArgAction::SetTrue)
-                                )
-                                .arg(Arg::new("OUTPUT_FILES")
-                                    .help("The files to retrieve")
-                                    .action(ArgAction::Append)
-                                    .allow_hyphen_values(true) // this may be problematic
-                                    .required(true)
-                                )
-                            )
-                       .subcommand(
-                           Command::new("add")
-                           .about("Add files in the disc in an Amsdos way")
-                            .arg(cmdline_side_arg())
-                            .arg(
-                                Arg::new("ASCII")
-                                    .help("Completely ignore header aspect. If it is present it will be an amsdos file. If it is absent, it will be an ascii file.")
-                                    .action(ArgAction::SetTrue)
-                                    .long("ascii")
-                                    .short('a')
-                            )
-                            .arg(
-                                Arg::new("SYSTEM")
-                                .help("Indicates if the files are system files")
-                                .long("system")
-                                .short('s')
-                        .action(ArgAction::SetTrue)
+    #[test]
+    fn the_catalog_wants_one_action() {
+        assert!(parsed("dsk a.dsk catalog --list").is_ok());
+        assert!(parsed("dsk a.dsk catalog").is_err());
+        assert!(parsed("dsk a.dsk catalog --list --import x").is_err());
+    }
 
-                            )
-                            .arg(
-                                Arg::new("READ_ONLY")
-                                .help("Indicates if the files are read only")
-                                .long("read_only")
-                                .short('r')
-                        .action(ArgAction::SetTrue)
-
-                            )
-                            .arg(
-                                Arg::new("AS_AMSDOS")
-                                .help("[unimplemented] Uses the same strategy as amsdos when adding a file: add .???, delete .BAK, rename other as .BAK, rename .??? with real extension")
-                                .long("secure")
-                        .action(ArgAction::SetTrue)
-
-                            )
-
-                           .arg(
-                               Arg::new("INPUT_FILES")
-                                .help("The files to add. They MUST have a header if they are BINARY or BASIC files. Otherwise, they are considered to be ASCII files.")
-                                .action(ArgAction::Append)
-                                .required(true)
-                                .value_parser(clap::value_parser!(Utf8PathBuf))
-                                .allow_hyphen_values(true) // this may be problematci
-                            )
-                       )
-                       .subcommand(
-                           Command::new("put")
-                           .about("Add files in the disc in a sectorial way")
-                           .arg(
-                               Arg::new("TRACK")
-                                .help("The track of interest")
-                                .short('a')
-                                .required(true)
-                           )
-                           .arg(
-                               Arg::new("SECTOR")
-                                .help("The sector of interest")
-                                .short('o')
-                                .required(true)
-                           )
-                           .arg(
-                               Arg::new("SIDE")
-                                .help("The head of interest")
-                                .short('p')
-                                .required(true)
-                           )
-                           .arg(
-                               Arg::new("Z80_EXPORT")
-                               .help("The path to the z80 files that will contains all the import information")
-                                .short('z')
-                                .required(false)
-                           )
-                           .arg(
-                               Arg::new("FILES")
-                               .help("The ordered list of files to import in the dsk")
-                               .action(ArgAction::Append)
-                                .required(true)
-                                .last(true)
-                           )
-                       )
+    #[test]
+    fn put_goes_without_its_export() {
+        match parsed("dsk a.dsk put -a 0x10 -o &C1 -p 0 -- a b") {
+            Ok(DskManagerCommand::Put(put)) => {
+                assert_eq!((put.track, put.sector, put.side), (0x10, 0xC1, 0));
+                assert_eq!(put.z80_export, None);
+            },
+            other => panic!("{other:?}")
+        }
+    }
 }
