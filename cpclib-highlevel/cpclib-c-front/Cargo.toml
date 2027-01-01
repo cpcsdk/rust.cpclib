@@ -1,0 +1,17 @@
+[package]
+name = "cpclib-c-front"
+version.workspace = true
+description = "Parser, types and intermediate representation of the cpclib C compiler"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+cpclib-c-preproc.workspace = true
+fs-err.workspace = true

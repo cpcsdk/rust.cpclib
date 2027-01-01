@@ -150,6 +150,9 @@ has to initialise AMSDOS again (`KL_INIT_BACK`).
 
 ## 7. Code generation
 
+Unreachable code is removed, then the functions, data and runtime routines that
+neither `main` nor the assembly can reach (M1).
+
 M1: each expression is evaluated in HL or A, with DE or C as the second operand;
 constants and variables are used in place. What makes it decent:
 
@@ -181,7 +184,10 @@ of `cpclib-z80flow`.
   raster, come back, print again. The four crates, the `cpcc` command, SNA and DSK.
 * **M2, files and demo needs**: load/save hooks with AMSDOS, `bndbuild` task, `__bank`
   and `__align`, interrupt handlers in C, struct assignment.
-* **M3, speed**: register allocation, `long`, use of `__clobbers`.
+* **M3, speed**: register allocation, inlining, `long`, use of `__clobbers`. Inlining is
+  done on the IR: all the files are compiled together and variables are static, so a
+  call becomes assignments to the parameters and a copy of the body. It is for
+  `inline` functions, small ones, and those called once.
 * **M4, timing**: `__exact(64) { }` blocks, equal branches
   (`cpclib-z80flow::balance_branches`), tables computed at compile time.
 * **M5, comfort**: C lines in the debugger (source map), LSP.

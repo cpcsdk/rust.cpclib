@@ -1,0 +1,17 @@
+[package]
+name = "cpclib-c-preproc"
+version.workspace = true
+description = "C preprocessor of the cpclib C compiler"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+camino.workspace = true
+fs-err.workspace = true

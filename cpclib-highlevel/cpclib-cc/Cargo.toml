@@ -1,0 +1,35 @@
+[package]
+name = "cpclib-cc"
+version.workspace = true
+description = "C compiler for the Amstrad CPC. BASM assembles what it produces"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src", "/include"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+cpclib-asm = { workspace = true, features = ["embedded-files"] }
+cpclib-basm.workspace = true
+cpclib-basmopt.workspace = true
+cpclib-c-codegen.workspace = true
+cpclib-c-front.workspace = true
+cpclib-c-preproc.workspace = true
+camino.workspace = true
+clap = { workspace = true, features = ["derive"] }
+codespan-reporting.workspace = true
+fs-err.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+camino-tempfile.workspace = true
+cpclib-sna.workspace = true
+iz80 = "0.5"
+
+[[bin]]
+name = "cpcc"
+path = "src/main.rs"

@@ -1,0 +1,34 @@
+#pragma once
+#include <cpc/types.h>
+
+/* The routines of the firmware, called directly. Their names are those of BASM's
+   inner://firmware files. */
+
+/* Keyboard */
+extern u8 KM_WAIT_CHAR(void) __at(0xBB06) __firmware;
+extern u8 KM_WAIT_KEY(void) __at(0xBB18) __firmware;
+
+/* Text */
+extern void TXT_INITIALISE(void) __at(0xBB4E) __firmware;
+extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
+extern void TXT_CLEAR_WINDOW(void) __at(0xBB6C) __firmware;
+extern void TXT_SET_COLUMN(u8 column __reg(a)) __at(0xBB6F) __firmware;
+extern void TXT_SET_ROW(u8 row __reg(a)) __at(0xBB72) __firmware;
+extern void TXT_SET_CURSOR(u8 column __reg(h), u8 row __reg(l)) __at(0xBB75) __firmware;
+extern void TXT_SET_PEN(u8 pen __reg(a)) __at(0xBB90) __firmware;
+extern void TXT_SET_PAPER(u8 pen __reg(a)) __at(0xBB96) __firmware;
+
+/* Graphics */
+extern void GRA_MOVE_ABSOLUTE(i16 x __reg(de), i16 y __reg(hl)) __at(0xBBC0) __firmware;
+extern void GRA_SET_PEN(u8 pen __reg(a)) __at(0xBBDE) __firmware;
+extern void GRA_PLOT_ABSOLUTE(i16 x __reg(de), i16 y __reg(hl)) __at(0xBBEA) __firmware;
+extern void GRA_LINE_RELATIVE(i16 x __reg(de), i16 y __reg(hl)) __at(0xBBF9) __firmware;
+
+/* Screen */
+extern void SCR_SET_MODE(u8 mode __reg(a)) __at(0xBC0E) __firmware;
+extern void SCR_CLEAR(void) __at(0xBC14) __firmware;
+extern void SCR_SET_INK(u8 pen __reg(a), u8 first __reg(b), u8 second __reg(c)) __at(0xBC32) __firmware;
+extern void SCR_SET_BORDER(u8 first __reg(b), u8 second __reg(c)) __at(0xBC38) __firmware;
+
+/* Machine */
+extern void MC_WAIT_FLYBACK(void) __at(0xBD19) __firmware;
