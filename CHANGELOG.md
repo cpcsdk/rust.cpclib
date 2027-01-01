@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2027-01-01
+
 ### Added
 - `cpclib-amstrad-database` the CPC archive of NVG (<https://ftp.nvg.ntnu.no/pub/cpc/>) is a catalogue (`nvg::Nvg`): searched by title, publisher, author, type and language, with the pictures of CPC Power, without a key nor a captcha
 
@@ -179,6 +181,8 @@ See git history for detailed changes in earlier versions.
 - **0.5.0**: WASM bindings
 - **0.1.0**: Initial releases for newer crates
 
-[Unreleased]: https://github.com/cpcsdk/rust.cpclib/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/cpcsdk/rust.cpclib/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/cpcsdk/rust.cpclib/compare/v0.15.0...v0.15.1
+[0.15.0]: https://github.com/cpcsdk/rust.cpclib/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/cpcsdk/rust.cpclib/compare/v0.13.2...v0.14.0
 [0.12.0]: https://github.com/cpcsdk/rust.cpclib/releases/tag/v0.12.0
