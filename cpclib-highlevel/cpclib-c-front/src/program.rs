@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use cpclib_c_preproc::{Diagnostic, Loc};
 
-use crate::ir::{Callee, Cell, Data, Expr, ExprKind, Function, Label, Program, Stmt, Sym};
+use crate::eval::{Access, Evaluator, replace_calls};
+use crate::ir::{Call, Callee, Cell, Data, Expr, ExprKind, Function, Label, Program, Stmt, Sym};
 use crate::types::FuncType;
 
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -156,7 +157,99 @@ impl Whole {
             .collect()
     }
 
-    pub fn finish(mut self) -> Result<Program> {
+    /// The functions that can be run while compiling
+    fn runnable(&self) -> impl Iterator<Item = &Function> {
+        self.functions
+            .iter()
+            .filter(|f| !f.ty.attributes.firmware)
+            .filter_map(|f| f.body.as_ref())
+    }
+
+    /// Run the `__compile_time` functions, in the order of the sources
+    fn run_compile_time(&mut self) -> Result<()> {
+        const MAX_STEPS: usize = 50_000_000;
+        let mut evaluator = Evaluator::new(self.runnable(), self.data.iter(), Access::All);
+        for f in &self.functions {
+            if !f.ty.attributes.compile_time || f.body.is_none() {
+                continue;
+            }
+            evaluator.run(&f.name, &[], MAX_STEPS).map_err(|failure| {
+                Diagnostic::new(failure.loc.unwrap_or(f.loc), failure.message)
+                    .note(f.loc, format!("`{}` is run while compiling", f.c_name))
+            })?;
+        }
+        let written = evaluator
+            .into_data()
+            .map_err(|failure| Diagnostic::new(Loc::default(), failure.message))?;
+        for (sym, cells) in written {
+            if let Some(data) = self.data.iter_mut().find(|d| d.sym == sym) {
+                let zero = cells.iter().all(|c| *c == Cell::Byte(0));
+                data.cells = (!zero).then_some(cells);
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace by its result the call of a function that only depends on its
+    /// arguments, when they are known
+    fn evaluate_calls(&mut self) {
+        /// For one call, and for all of them: this is a help, not a promise
+        const MAX_STEPS: usize = 100_000;
+        const MAX_FAILURES: usize = 200;
+        let mut changes = Vec::new();
+        let mut evaluator = Evaluator::new(self.runnable(), self.data.iter(), Access::Constants);
+        let mut results: HashMap<(Sym, Vec<u16>), Option<u16>> = HashMap::new();
+        let mut failures = 0;
+        for (i, f) in self.functions.iter().enumerate() {
+            let Some(mut body) = f.body.as_ref().map(|b| b.body.clone())
+            else {
+                continue;
+            };
+            let mut known = |call: &Call| {
+                let Callee::Sym(name) = &call.callee
+                else {
+                    return None;
+                };
+                // without result, it may be there to wait
+                call.ret?;
+                let args: Vec<u16> = call
+                    .args
+                    .iter()
+                    .map(|(e, _)| e.as_const())
+                    .collect::<Option<_>>()?;
+                *results
+                    .entry((name.clone(), args.clone()))
+                    .or_insert_with(|| {
+                        if failures > MAX_FAILURES {
+                            return None;
+                        }
+                        let result = evaluator.run(name, &args, MAX_STEPS).ok().flatten();
+                        failures += result.is_none() as usize;
+                        result
+                    })
+            };
+            let mut changed = false;
+            for stmt in &mut body {
+                match stmt {
+                    Stmt::Expr(e)
+                    | Stmt::Branch { cond: e, .. }
+                    | Stmt::Switch { value: e, .. }
+                    | Stmt::Return(Some(e)) => changed |= replace_calls(e, &mut known),
+                    _ => {}
+                }
+            }
+            if changed {
+                changes.push((i, body));
+            }
+        }
+        for (i, new) in changes {
+            if let Some(body) = &mut self.functions[i].body {
+                body.body = new;
+            }
+        }
+    }
+
+    pub fn finish(mut self, evaluate: bool) -> Result<Program> {
         let index = self.index();
         let Some(main) = index
             .get("main")
@@ -175,6 +268,10 @@ impl Whole {
         let targets = self.targets(&index);
         self.check_machine(&targets)?;
         self.check_recursion(&targets)?;
+        self.run_compile_time()?;
+        if evaluate {
+            self.evaluate_calls();
+        }
         for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
             remove_unreachable(&mut body.body);
         }

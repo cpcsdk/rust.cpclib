@@ -19,7 +19,9 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 /// What the front end has to ask to others
 pub struct FrontOptions {
     /// Whether the assembler gives another meaning to a name
-    pub is_reserved: Box<dyn Fn(&str) -> bool>
+    pub is_reserved: Box<dyn Fn(&str) -> bool>,
+    /// Replace by their result the calls whose arguments are known
+    pub evaluate: bool
 }
 
 impl std::fmt::Debug for FrontOptions {
@@ -210,7 +212,8 @@ impl Front {
             self.data.push(Data {
                 sym: sym.clone(),
                 cells: global.cells.clone(),
-                size
+                size,
+                constant: false
             });
         }
         Whole {
@@ -219,7 +222,7 @@ impl Front {
             asm_files: self.asm_files,
             asm_texts: self.asm_texts
         }
-        .finish()
+        .finish(self.options.evaluate)
     }
 }
 
@@ -444,6 +447,7 @@ impl<'a> Parser<'a> {
                 | "inline"
                 | "__firmware"
                 | "__bare"
+                | "__compile_time"
         ) || UNSUPPORTED_TYPES.contains(&&*token.text)
             || matches!(self.lookup(&token.text), Some(Entity::Typedef(_)))
     }
@@ -465,6 +469,7 @@ impl<'a> Parser<'a> {
                 "static" => specifiers.is_static = true,
                 "__firmware" => specifiers.attributes.firmware = true,
                 "__bare" => specifiers.attributes.bare = true,
+                "__compile_time" => specifiers.attributes.compile_time = true,
                 "signed" => signed = Some(true),
                 "unsigned" => signed = Some(false),
                 "int" => int = true,
@@ -896,6 +901,10 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     attributes.bare = true;
                 },
+                "__compile_time" => {
+                    self.pos += 1;
+                    attributes.compile_time = true;
+                },
                 "__at" | "__nops" => {
                     self.pos += 1;
                     self.expect("(")?;
@@ -1021,6 +1030,7 @@ impl<'a> Parser<'a> {
             || attributes.returns.is_some()
             || attributes.firmware
             || attributes.bare
+            || attributes.compile_time
         {
             return self.error_at(name.loc, "this attribute is for functions");
         }
@@ -1144,6 +1154,14 @@ impl<'a> Parser<'a> {
         let mut func = (*func).clone();
         func.attributes.firmware |= specifiers.attributes.firmware;
         func.attributes.bare |= specifiers.attributes.bare;
+        func.attributes.compile_time |= specifiers.attributes.compile_time;
+        if func.attributes.compile_time && !(func.params.is_empty() && func.ret == Type::Void) {
+            return self.error_at(
+                name.loc,
+                "a `__compile_time` function has no argument and no result: it writes in global \
+                 variables"
+            );
+        }
         if func.attributes.firmware && func.attributes.bare {
             return self.error_at(name.loc, "it cannot be both `__firmware` and `__bare`");
         }
@@ -1172,6 +1190,7 @@ impl<'a> Parser<'a> {
             let new = &mut func.attributes;
             new.firmware |= known.firmware;
             new.bare |= known.bare;
+            new.compile_time |= known.compile_time;
             new.at = new.at.or(known.at);
             new.nops = new.nops.or(known.nops);
             if new.firmware && new.bare {
@@ -1374,7 +1393,8 @@ impl<'a> Parser<'a> {
         self.front.data.push(Data {
             sym: from.clone(),
             cells: Some(cells),
-            size
+            size,
+            constant: true
         });
         self.emit(Stmt::Copy {
             to: sym.clone(),
@@ -1409,7 +1429,8 @@ impl<'a> Parser<'a> {
         self.front.data.push(Data {
             sym: sym.clone(),
             cells,
-            size
+            size,
+            constant: false
         });
         self.bind(
             name,
@@ -2743,7 +2764,8 @@ impl Parser<'_> {
                     self.front.data.push(Data {
                         sym: sym.clone(),
                         cells: Some(bytes.into_iter().map(Cell::Byte).collect()),
-                        size
+                        size,
+                        constant: true
                     });
                 }
                 Ok(Value::lvalue(
@@ -2946,6 +2968,7 @@ fn is_keyword(name: &str) -> bool {
             | "__bare"
             | "__bare_metal"
             | "__clobbers"
+            | "__compile_time"
             | "__firmware"
             | "__nops"
             | "__reg"

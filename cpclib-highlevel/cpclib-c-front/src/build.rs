@@ -191,7 +191,8 @@ pub fn not(e: Expr) -> Expr {
     }
 }
 
-fn fold(op: BinOp, width: Width, a: u16, b: u16) -> Option<i64> {
+/// `None` for a division by 0
+pub(crate) fn fold(op: BinOp, width: Width, a: u16, b: u16) -> Option<i64> {
     let signed = |v: u16| {
         match width {
             Width::B => v as u8 as i8 as i64,

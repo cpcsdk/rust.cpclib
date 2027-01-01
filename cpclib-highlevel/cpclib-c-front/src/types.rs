@@ -46,6 +46,8 @@ pub struct ParamType {
 pub struct Attributes {
     pub firmware: bool,
     pub bare: bool,
+    /// Run while compiling
+    pub compile_time: bool,
     pub at: Option<u16>,
     pub nops: Option<u32>,
     pub returns: Option<RetLoc>,

@@ -65,6 +65,29 @@ Functions, variables, strings and runtime routines that nothing reaches from
 `if (DEBUG) { ... }` when `DEBUG` is 0. Assembly is always kept whole, as the
 compiler does not analyse it: any C name it contains counts as used.
 
+## What is computed while compiling
+
+Constant expressions, conditions, and the calls of a C function whose arguments are
+known, when it only uses its own variables: `line_address(10)` costs nothing. A call
+without result is never removed, as it may be there to wait.
+
+A `__compile_time` function runs while compiling. What it writes in global variables
+becomes their initial value, and it is not in the program:
+
+```c
+u16 lines[200];
+__compile_time void make_lines(void)
+{
+    for (u8 y = 0; y < 200; y++) {
+        lines[y] = 0xC000 + (y / 8) * 80 + (y % 8) * 2048;
+    }
+}
+```
+
+It can call other C functions, but neither assembly nor the firmware. An access outside
+of an array, or to a variable that has no value yet, is an error. `--no-opt` disables
+the evaluation of ordinary calls, not these functions.
+
 `inline` is accepted, but functions are not inlined yet: use a macro.
 
 ## What is not supported

@@ -71,9 +71,10 @@ Additions for assembly:
 
 Two neighbours of preprocessing:
 
-* **Compile-time evaluation**: constant expressions are folded in M1. Tables
-  computed by C functions at compile time come in M4. BASM's own `REPEAT`, `sin()`
-  and so on are available now from assembly.
+* **Compile-time evaluation**: constant expressions are folded, calls with known
+  arguments are replaced by their result, and `__compile_time` functions fill tables
+  (all in M1, by interpreting the IR).
+  BASM's own `REPEAT`, `sin()` and so on are available from assembly.
 * **Precompiled headers / objects**: not planned. Whole-program compilation is what
   allows static locals, and a CPC program is small.
 
@@ -189,7 +190,7 @@ of `cpclib-z80flow`.
   call becomes assignments to the parameters and a copy of the body. It is for
   `inline` functions, small ones, and those called once.
 * **M4, timing**: `__exact(64) { }` blocks, equal branches
-  (`cpclib-z80flow::balance_branches`), tables computed at compile time.
+  (`cpclib-z80flow::balance_branches`).
 * **M5, comfort**: C lines in the debugger (source map), LSP.
 
 ## 10. Risks

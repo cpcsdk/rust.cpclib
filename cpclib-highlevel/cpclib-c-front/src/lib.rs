@@ -2,6 +2,7 @@
 //! folding, and the checks made on the whole program (see [`program`]).
 
 pub mod build;
+mod eval;
 pub mod ir;
 mod parser;
 pub mod program;

@@ -80,7 +80,10 @@ pub struct Options {
     pub include_dirs: Vec<Utf8PathBuf>,
     pub defines: Vec<String>,
     pub org: u16,
+    /// Apply the peephole rules to the assembly source
     pub optimise: bool,
+    /// Evaluate what is possible while compiling
+    pub evaluate: bool,
     pub colour: bool
 }
 
@@ -92,6 +95,7 @@ impl Default for Options {
             defines: Vec::new(),
             org: 0x4000,
             optimise: true,
+            evaluate: true,
             colour: false
         }
     }
@@ -200,7 +204,8 @@ pub fn compile(
     let mut sources = Sources::default();
     let mut warnings = Vec::new();
     let mut front = Front::new(FrontOptions {
-        is_reserved: Box::new(is_reserved)
+        is_reserved: Box::new(is_reserved),
+        evaluate: options.evaluate
     });
     let mut units: Vec<String> = Vec::new();
     let result = (|| {

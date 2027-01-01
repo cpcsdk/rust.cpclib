@@ -35,7 +35,7 @@ pub struct Args {
     #[arg(long, default_value = "0x4000", value_parser = parse_address)]
     pub org: u16,
 
-    /// Do not apply the peephole rules
+    /// Do not apply the peephole rules, nor evaluate calls while compiling
     #[arg(long)]
     pub no_opt: bool
 }
@@ -58,6 +58,7 @@ pub fn run(args: Args) -> Result<(), Error> {
         defines: args.defines,
         org: args.org,
         optimise: !args.no_opt,
+        evaluate: !args.no_opt,
         colour: std::io::stderr().is_terminal()
     };
     if args.preprocess {

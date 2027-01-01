@@ -362,7 +362,7 @@ void main(void) {
     log_it();
 }";
     let (code, asm) = common::with_stack(move || {
-        common::compile(&[("test.c", source)], true).unwrap_or_else(|e| panic!("{e}"))
+        common::compile(&[("test.c", source)], true, true).unwrap_or_else(|e| panic!("{e}"))
     });
     for gone in ["log_it:", "unused:", "table:", "puts:", "__str0:", "__rt_"] {
         assert!(!asm.contains(gone), "{gone} is in:\n{asm}");
@@ -384,4 +384,66 @@ fn assembly_is_kept_where_c_cannot_go() {
         ),
         [6]
     );
+}
+
+#[test]
+fn tables_are_computed_while_compiling() {
+    let source = "
+u16 squares[16]; u8 reversed[256]; const u8 *lines[3]; u8 screen[3][80]; u8 seed = 3; u16 total;
+u8 counter(void) { static u8 n = 10; return n++; }
+static u8 reverse(u8 x) {
+    u8 r = 0;
+    for (u8 i = 0; i < 8; i++) { r = (r << 1) | (x & 1); x >>= 1; }
+    return r;
+}
+__compile_time void make_squares(void) { for (u8 i = 0; i < 16; i++) squares[i] = i * i * seed; seed++; }
+__compile_time void make_others(void)
+{
+    u8 i = 0;
+    do reversed[i] = reverse(i); while (++i);
+    for (i = 0; i < 3; i++) lines[i] = screen[i] + 2;
+    for (u16 *p = squares; p < squares + 16; p++) total += *p;
+    counter();
+}
+void main(void) {
+    out(squares[15]); out(reversed[1]); out(reversed[0x35]); out(seed); out(total);
+    out(lines[2] - screen[0]); out(counter());
+}";
+    assert_eq!(run(source).values, [675, 128, 0xAC, 4, 3720, 162, 11]);
+    let source = format!("{}{source}", common::PRELUDE);
+    let asm = common::with_stack(move || {
+        common::compile(&[("test.c", &source)], false, false)
+            .unwrap()
+            .1
+    });
+    assert!(!asm.contains("make_") && !asm.contains("reverse:"), "{asm}");
+}
+
+#[test]
+fn calls_are_computed_while_compiling() {
+    let source = "
+extern void out(unsigned v __reg(hl)) __at(0xBE00);
+unsigned char global = 1;
+unsigned fact(unsigned n) { return n ? n * fact(n - 1) : 1; }
+unsigned length(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
+unsigned hello(void) { return length(\"hello\"); }
+unsigned address(unsigned x, unsigned y) { return 0xC000 + (y / 8) * 80 + (y % 8) * 2048 + x; }
+unsigned impure(unsigned x) { return x + global; }
+unsigned endless(unsigned x) { while (x) global = 2; return 1; }
+void wait(unsigned char n) { while (n) n--; }
+void main(void) {
+    out(fact(7) + 1); out(hello()); out(address(3, 9));
+    if (fact(3) != 6) out(99);
+    out(impure(1)); wait(5); if (global == 9) endless(1);
+}";
+    let (code, asm) = common::with_stack(move || {
+        common::compile(&[("test.c", source)], true, true).unwrap_or_else(|e| panic!("{e}"))
+    });
+    assert_eq!(common::execute(&code).values, [5041, 5, 0xC853, 2]);
+    for gone in ["fact:", "length:", "hello:", "address:", "__rt_", "99"] {
+        assert!(!asm.contains(gone), "{gone} is in:\n{asm}");
+    }
+    for kept in ["impure:", "call wait", "call endless"] {
+        assert!(asm.contains(kept), "{kept} is not in:\n{asm}");
+    }
 }

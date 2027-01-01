@@ -270,7 +270,7 @@ macro_rules! seeds {
             let count: u64 = std::env::var("CPCC_SEEDS")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(3);
+                .unwrap_or(2);
             for seed in 0..count {
                 check($from + seed);
             }

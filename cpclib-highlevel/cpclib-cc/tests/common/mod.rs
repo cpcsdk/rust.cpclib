@@ -35,7 +35,11 @@ pub struct Run {
 }
 
 /// The first file is the C one
-pub fn compile(files: &[(&str, &str)], optimise: bool) -> Result<(Vec<u8>, String), Error> {
+pub fn compile(
+    files: &[(&str, &str)],
+    optimise: bool,
+    evaluate: bool
+) -> Result<(Vec<u8>, String), Error> {
     let dir = tempdir().unwrap();
     for (name, content) in files {
         fs_err::write(dir.path().join(name), content).unwrap();
@@ -50,6 +54,7 @@ pub fn compile(files: &[(&str, &str)], optimise: bool) -> Result<(Vec<u8>, Strin
         &Options {
             inputs,
             optimise,
+            evaluate,
             ..Default::default()
         },
         &output
@@ -100,7 +105,7 @@ pub fn execute(code: &[u8]) -> Run {
     panic!("the program does not end");
 }
 
-/// With and without the peephole rules
+/// With and without the peephole rules, and the evaluation of calls
 pub fn run_files(files: &[(&str, &str)]) -> Run {
     let files: Vec<(String, String)> = files
         .iter()
@@ -108,14 +113,19 @@ pub fn run_files(files: &[(&str, &str)]) -> Run {
         .collect();
     with_stack(move || {
         let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
-        let mut runs = [false, true].map(|optimise| {
-            let (code, asm) = compile(&files, optimise).unwrap_or_else(|e| panic!("{e}"));
+        let mut runs = [(false, false), (true, false), (true, true)].map(|(optimise, evaluate)| {
+            let (code, asm) = compile(&files, optimise, evaluate).unwrap_or_else(|e| panic!("{e}"));
             (execute(&code), asm)
         });
         assert_eq!(
             runs[0].0, runs[1].0,
             "the optimiser changes the result:\n{}",
             runs[1].1
+        );
+        assert_eq!(
+            runs[0].0, runs[2].0,
+            "the evaluation of calls changes the result:\n{}",
+            runs[2].1
         );
         std::mem::take(&mut runs[0].0)
     })
@@ -134,7 +144,7 @@ pub fn values(declarations: &str, body: &str) -> Vec<u16> {
 pub fn error(source: &str) -> String {
     let source = format!("{PRELUDE}{source}");
     with_stack(move || {
-        match compile(&[("test.c", &source)], false) {
+        match compile(&[("test.c", &source)], false, true) {
             Ok((_, asm)) => panic!("this should be refused:\n{asm}"),
             Err(Error::Source(message)) => message,
             Err(other) => panic!("the C compiler should have refused it, not {other}")

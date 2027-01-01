@@ -259,7 +259,9 @@ pub struct Data {
     pub sym: Sym,
     /// `None`: only zeros
     pub cells: Option<Vec<Cell>>,
-    pub size: u16
+    pub size: u16,
+    /// The program never writes there
+    pub constant: bool
 }
 
 /// A parameter: where it comes from, and the variable that holds it

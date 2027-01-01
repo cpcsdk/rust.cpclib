@@ -133,3 +133,52 @@ fn mistakes() {
         refused(source, expected);
     }
 }
+
+#[test]
+fn compile_time() {
+    for (source, expected) in [
+        (
+            "u8 t[4]; __compile_time void f(void) { for (u8 i = 0; i <= 4; i++) t[i] = i; }",
+            "the byte 4 of `t` does not exist: it has 4"
+        ),
+        ("__compile_time void f(void) { for (;;) ; }", "does it end?"),
+        (
+            "__compile_time void f(void) { out(1); }",
+            "cannot be run while compiling"
+        ),
+        (
+            "__compile_time void f(void) { *(u8 *)0xC000 = 1; }",
+            "address 0xC000"
+        ),
+        (
+            "u8 r; __compile_time void f(void) { u8 x; r = x; }",
+            "read before it has a value"
+        ),
+        (
+            "u8 *p; __compile_time void f(void) { u8 x; p = &x; }",
+            "does not exist any more"
+        ),
+        (
+            "__compile_time void f(void) { __asm nop\n __endasm; }",
+            "assembly cannot be run"
+        ),
+        (
+            "u8 r; __compile_time void f(void) { r = 0; r = 1 / r; }",
+            "division by 0"
+        ),
+        (
+            "extern u8 t[]; __compile_time void f(void) { t[0] = 1; }",
+            "`t` is not known while compiling"
+        ),
+        (
+            "u8 g(u8 n) { return g(n + 1); } u8 r; __compile_time void f(void) { r = g(1); }",
+            "too many nested calls"
+        ),
+        (
+            "__compile_time u8 f(void) { return 1; }",
+            "no argument and no result"
+        )
+    ] {
+        refused(&format!("{source} void main(void) {{}}"), expected);
+    }
+}
