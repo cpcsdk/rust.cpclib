@@ -1,20 +1,23 @@
-//! CPCRulez (cpcrulez.fr) as a [`Catalogue`], through `DSKapi.php`, the text its authors give for
-//! the RulezCharge database of disc images: `GET /DSKapi.php?s=<text>` answers, for each file found,
-//! seven fields: 1 a control signature (`*01*`), 2 the text `RulezCharge`, 3 the date and time of the
-//! file, 4 the file name (`name.zip`), 5 the number of downloads, 6 the comment (file info), 7 the
-//! code of the download. The download is `/RulezCharge/index.php?download=<code>` (the form of the
-//! first version of this client: not confirmed since).
-//!
-//! When `DSKapi.php` does not answer (an error, or nothing at all) the search goes to the pages the
-//! RulezCharge ROM uses on the M4, on `m4.cpcrulez.fr` since RulezCharge 0.9b3m4 (0.9b2 asked
-//! `cpcrulez.fr/m4/`, a 404 since): the emulator runs the ROM against a stand-in server
-//! (`tests/rulezcharge.rs`) and asserts the requests it makes, which are these:
+//! CPCRulez (cpcrulez.fr) as a [`Catalogue`], through the pages the RulezCharge ROM uses on the M4,
+//! on `m4.cpcrulez.fr` since RulezCharge 0.9b3m4 (0.9b2 asked `cpcrulez.fr/m4/`, a 404 since): the
+//! emulator runs the ROM against a stand-in server (`tests/rulezcharge.rs`) and asserts the requests
+//! it makes, which are these:
 //!
 //! * search: `GET /index.php?w=aa&s=<text>` answers `*NN*` then records of 234 bytes (the first is blank):
 //!   the id, a space, the name in 64 characters, the description (`category > details`), padded
 //!   with backquotes or spaces. A blank record ends the list;
 //! * details: `GET /index.php?i=<id>` answers 182 bytes: a code (9 characters), the date (10), the notes;
-//! * download: `GET /index.php?d=001<id>`, the file name is in `Content-Disposition`.
+//! * download: `GET /index.php?d=001<id>`, the file name is in `Content-Disposition`. `001` is the
+//!   first disc or side, `002` the second; the notes have the cylinders of each (`60 Cyls/60 Cyls`).
+//!
+//! In plain HTTP, as the CPC asks: the certificate of that server is its own (January 2027).
+//!
+//! When they do not answer the search goes to `DSKapi.php`, the text the site's authors give for the
+//! RulezCharge database of disc images: `GET /DSKapi.php?s=<text>` answers, for each file found,
+//! seven fields: 1 a control signature (`*01*`), 2 the text `RulezCharge`, 3 the date and time of the
+//! file, 4 the file name (`name.zip`), 5 the number of downloads, 6 the comment (file info), 7 the
+//! code of the download. What the code downloads from is not known: `/RulezCharge/index.php?download=<code>`
+//! is a 404 (January 2027).
 //!
 //! The site asks a browser check (Cloudflare) of the clients it does not know: it is told as an
 //! error that starts with `challenge:`, nothing is done to cross it.
@@ -27,7 +30,7 @@ use crate::net::{encode, Client, Response};
 
 const HOME: &str = "https://cpcrulez.fr";
 /// The pages of RulezCharge (the M4's).
-const M4_PAGES: &str = "https://m4.cpcrulez.fr/index.php";
+const M4_PAGES: &str = "http://m4.cpcrulez.fr/index.php";
 const RECORD: usize = 234;
 const NAME: usize = 64;
 const DETAILS: usize = 182;
@@ -134,13 +137,23 @@ pub fn details_url(id: &str) -> String {
 }
 
 pub fn download_url(id: &str) -> String {
-    format!("{M4_PAGES}?d=001{}", encode(id))
+    side_url(id, 1)
+}
+
+/// The download of a disc, or a side, of the entry `id`: the first is 1.
+pub fn side_url(id: &str, side: usize) -> String {
+    format!("{M4_PAGES}?d={side:03}{}", encode(id))
+}
+
+/// How many discs or sides the notes of an entry say it has (`60 Cyls/60 Cyls/Extended DSK`): one at least.
+fn sides(notes: &str) -> usize {
+    notes.to_ascii_lowercase().split('/').filter(|part| part.trim_end().ends_with("cyls")).count().clamp(1, 9)
 }
 
 /// The id of the entry a download address (`?d=001<id>`) is for.
 pub fn id_of_download(url: &str) -> Option<String> {
     let rest = url.split("?d=").nth(1)?.split('&').next()?;
-    let id = rest.strip_prefix("001").unwrap_or(rest);
+    let id = if rest.starts_with("00") { rest.get(3..).unwrap_or_default() } else { rest };
     (!id.is_empty()).then(|| id.to_owned())
 }
 
@@ -236,9 +249,20 @@ type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 const M4: &str = "m4:";
 
 impl CpcRulez {
-    /// A page of the productions `query` finds: `DSKapi.php`, else the M4 pages of RulezCharge.
+    /// A page of the productions `query` finds: the M4 pages of RulezCharge, else `DSKapi.php`.
     fn search_with(&self, fetch: Fetch, query: &Query, page: usize) -> Result<Page, String> {
         let text = query.text.trim().to_owned();
+        match self.search_m4(fetch, &text, page) {
+            Ok(found) => Ok(found),
+            // the browser check is not crossed by another page
+            Err(error) if error.starts_with("challenge:") => Err(error),
+            // the error of the pages, if the API fails too
+            Err(error) => self.search_api(fetch, text, page).map_err(|other| if other.starts_with("challenge:") { other } else { error }),
+        }
+    }
+
+    /// The search of `DSKapi.php`.
+    fn search_api(&self, fetch: Fetch, text: String, page: usize) -> Result<Page, String> {
         // the API answers a search whole: asked once, paged here
         let cached = self
             .last
@@ -250,23 +274,11 @@ impl CpcRulez {
         let found = match cached {
             Some(found) => found,
             None => {
-                let asked = fetch(&api_url(&text)).map(|body| parse_api(&decode(&body)));
-                match asked {
-                    Ok(found) if !found.is_empty() => {
-                        let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
-                        for record in &found {
-                            records.insert(record.code.clone(), record.clone());
-                        }
-                        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, found.clone()));
-                        found
-                    }
-                    // the API answered: there is nothing
-                    Ok(_) => return Ok(Page { number: page, ..Page::default() }),
-                    // the browser check is not crossed by another page
-                    Err(error) if error.starts_with("challenge:") => return Err(error),
-                    // no answer from the API: the pages of the ROM, and the API's error if they fail too
-                    Err(error) => return self.search_m4(fetch, &text, page).map_err(|_| error),
-                }
+                let found = parse_api(&decode(&fetch(&api_url(&text))?));
+                let mut records = self.records.lock().unwrap_or_else(|e| e.into_inner());
+                records.extend(found.iter().map(|record| (record.code.clone(), record.clone())));
+                *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, found.clone()));
+                found
             }
         };
         let entries = found
@@ -305,12 +317,16 @@ impl CpcRulez {
         if let Some(id) = id.strip_prefix(M4) {
             let (date, notes) = parse_details(&fetch(&details_url(id))?);
             let title = self.m4_titles.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
+            let links = match sides(&notes) {
+                1 => vec![Link { label: "CPCRulez".to_owned(), url: download_url(id) }],
+                count => (1..=count).map(|side| Link { label: format!("CPCRulez {side}/{count}"), url: side_url(id, side) }).collect(),
+            };
             return Ok(Sheet {
                 title: title.unwrap_or_else(|| id.to_owned()),
                 date,
                 description: notes,
                 platforms: vec!["Amstrad CPC".to_owned()],
-                links: vec![Link { label: "CPCRulez".to_owned(), url: download_url(id) }],
+                links,
                 ..Sheet::default()
             });
         }
@@ -417,48 +433,60 @@ mod tests {
     }
 
     #[test]
-    fn the_roms_pages_take_over_when_the_api_does_not_answer() {
+    fn the_roms_pages_are_searched_and_the_api_when_they_do_not_answer() {
         let rulez = CpcRulez::new(Client::new());
-        let query = Query { text: "test".into(), ..Query::default() };
-        // the API fails (not the browser check): the M4 pages' search answers
-        let fetch = |url: &str| -> Result<Vec<u8>, String> {
-            if url.contains("DSKapi.php") {
-                Err("HTTP 500".into())
-            } else {
-                assert!(url.contains("/index.php?w=aa&s=test"), "{url}");
-                Ok(SEARCH.to_vec())
-            }
+        let query = |text: &str| Query { text: text.into(), ..Query::default() };
+        let pages = |url: &str| -> Result<Vec<u8>, String> {
+            assert!(url.contains("/index.php?w=aa&s=test"), "{url}");
+            Ok(SEARCH.to_vec())
         };
-        let page = rulez.search_with(&fetch, &query, 0).unwrap();
+        let page = rulez.search_with(&pages, &query("test"), 0).unwrap();
         assert!(!page.entries.is_empty());
         assert!(page.entries.iter().all(|e| e.id.starts_with("m4:")));
-        let sheet = rulez
-            .sheet_with(&|url| { assert!(url.contains("/index.php?i="), "{url}"); Ok(DETAILS_BIN.to_vec()) }, &page.entries[0].id)
-            .unwrap();
+        let details = |url: &str| { assert!(url.contains("/index.php?i="), "{url}"); Ok(DETAILS_BIN.to_vec()) };
+        let sheet = rulez.sheet_with(&details, &page.entries[0].id).unwrap();
+        assert_eq!(sheet.links.len(), 1);
         assert!(sheet.links[0].url.contains("/index.php?d=001"), "{}", sheet.links[0].url);
         // the browser check is not worked around
         let blocked = |_: &str| -> Result<Vec<u8>, String> { Err(challenge("x")) };
-        assert!(rulez.search_with(&blocked, &Query { text: "other".into(), ..Query::default() }, 0)
-            .unwrap_err()
-            .starts_with("challenge:"));
-        // the API answering is used, with its own ids and download address
+        assert!(rulez.search_with(&blocked, &query("other"), 0).unwrap_err().starts_with("challenge:"));
+        // the pages fail (not the browser check): the API's answer, with its own ids and download address
         let api = |url: &str| -> Result<Vec<u8>, String> {
+            if url.contains("/index.php") {
+                return Err("HTTP 500".into());
+            }
             assert!(url.contains("DSKapi.php?s=fred"), "{url}");
             Ok(b"*01*\tRulezCharge\t2024-05-01 12:00:00\tfred.zip\t3\tFred\tab12\n".to_vec())
         };
-        let page = rulez.search_with(&api, &Query { text: "fred".into(), ..Query::default() }, 0).unwrap();
+        let page = rulez.search_with(&api, &query("fred"), 0).unwrap();
         assert_eq!(page.entries[0].id, "ab12");
         let sheet = rulez.sheet_with(&|_| unreachable!(), "ab12").unwrap();
         assert!(sheet.links[0].url.contains("RulezCharge/index.php?download=ab12"));
+        // nothing answers: why the pages did not
+        let down = |url: &str| -> Result<Vec<u8>, String> { Err(if url.contains("/index.php") { "pages" } else { "api" }.into()) };
+        assert_eq!(rulez.search_with(&down, &query("down"), 0).unwrap_err(), "pages");
+    }
+
+    #[test]
+    fn each_side_has_its_link() {
+        let rulez = CpcRulez::new(Client::new());
+        // North & South, as the site answered in January 2027
+        let mut answer = b"b77957   2006-10-1260 Cyls/60 Cyls/Extended DSK".to_vec();
+        answer.resize(DETAILS, b' ');
+        let sheet = rulez.sheet_with(&|_| Ok(answer.clone()), "m4:11323").unwrap();
+        let urls: Vec<&str> = sheet.links.iter().map(|link| link.url.as_str()).collect();
+        assert_eq!(urls, ["http://m4.cpcrulez.fr/index.php?d=00111323", "http://m4.cpcrulez.fr/index.php?d=00211323"]);
+        assert_eq!(id_of_download(urls[1]).as_deref(), Some("11323"));
+        assert_eq!(sides("40 tracks"), 1);
     }
 
     #[test]
     fn urls_are_the_roms() {
-        assert_eq!(search_url("test"), "https://m4.cpcrulez.fr/index.php?w=aa&s=test");
-        assert_eq!(search_url(" a b&c "), "https://m4.cpcrulez.fr/index.php?w=aa&s=a+b%26c");
-        assert_eq!(details_url("42424"), "https://m4.cpcrulez.fr/index.php?i=42424");
-        assert_eq!(download_url("42424"), "https://m4.cpcrulez.fr/index.php?d=00142424");
-        assert_eq!(id_of_download("https://m4.cpcrulez.fr/index.php?d=00142424").as_deref(), Some("42424"));
+        assert_eq!(search_url("test"), "http://m4.cpcrulez.fr/index.php?w=aa&s=test");
+        assert_eq!(search_url(" a b&c "), "http://m4.cpcrulez.fr/index.php?w=aa&s=a+b%26c");
+        assert_eq!(details_url("42424"), "http://m4.cpcrulez.fr/index.php?i=42424");
+        assert_eq!(download_url("42424"), "http://m4.cpcrulez.fr/index.php?d=00142424");
+        assert_eq!(id_of_download("http://m4.cpcrulez.fr/index.php?d=00142424").as_deref(), Some("42424"));
     }
 
     #[test]

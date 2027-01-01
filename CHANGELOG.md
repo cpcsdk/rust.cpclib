@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `cpclib-amstrad-database` CPCRulez gives its files again: the pages of the RulezCharge ROM are asked first, in plain HTTP as a CPC does (the download address of `DSKapi.php` is a 404), and a game of several discs or sides has a link for each
+
 ## [0.15.1] - 2027-01-01
 
 ### Added
