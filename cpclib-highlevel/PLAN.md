@@ -1,0 +1,196 @@
+# cpclib-highlevel: plan
+
+High-level languages for the Amstrad CPC, starting with C. C is compiled to
+readable BASM source, and BASM builds the program (SNA, DSK, binary).
+
+Assembly stays first class: a hand-written `.asm` file is included as it is, and
+calling it from C costs nothing more than loading its registers.
+
+## 1. Principles
+
+1. **BASM is the back end.** There is no linker, no object format and no new BASM
+   syntax. Whatever a linker would do is done by the compiler or by BASM.
+2. **Whole program.** All the C files are compiled together into one `.asm`.
+3. **The output is meant to be read**: C names are kept, the C line is given as a
+   comment, and the file can be taken over by hand.
+4. **Never silently wrong.** What is not supported is an error at its C line.
+5. **Who owns the machine is checked.** Firmware and bare-metal code can live in
+   the same program, and mixing them up is a compile error.
+6. **Reuse cpclib** before writing anything.
+
+## 2. Pipeline and crates
+
+```
+ .c/.h ─► preprocessor ─► parser + types ─► IR ─► Z80 ─► peephole ─► .asm ─► BASM ─► .sna/.dsk/.bin
+          cpclib-c-preproc cpclib-c-front  cpclib-c-codegen  cpclib-basmopt   ▲
+          └──────────────────── cpclib-cc (driver, runtime, headers) ─────────┘
+                                                                  your .asm files
+```
+
+| Crate (in `cpclib-highlevel/`) | Role | Knows about |
+|---|---|---|
+| `cpclib-c-preproc` | Phases 1 to 4 of C: tokens, `#include`, macros, conditions | C tokens only |
+| `cpclib-c-front` | Parser, types, constant evaluation, checks. Produces the IR | C, and the CPC attributes |
+| `cpclib-c-codegen` | IR to BASM source, calling convention | Z80 and BASM |
+| `cpclib-cc` | The `cpcc` command and its library, runtime, system headers | Everything |
+
+The IR (typed trees in a flat list of statements and labels) is the border between
+the front end and the code generator: another language could produce it.
+
+### What is reused
+
+| Need | Crate |
+|---|---|
+| Assembling, `INCLUDE`, `ASSERT`, `countnops`, SNA/DSK output | `cpclib-basm`, `cpclib-asm` |
+| Booted 6128 snapshot, firmware addresses | `inner://cpc6128.sna`, `inner://firmware/*.asm` |
+| Peephole optimisation | `cpclib-basmopt` (rules of `cpclib-asmoptim`) |
+| Liveness, register effects, durations | `cpclib-z80flow` (from M3) |
+| Names BASM reserves | asked to the BASM parser itself |
+| Error display | `codespan-reporting`, already used by BASM |
+| Whole-machine tests | bemu (`$CPCLIB_BEMU`, as `cpclib-dap` does) |
+
+`cpclib-z80emu` only executes a few opcodes, so the unit tests use a small Z80
+emulator, as a dev-dependency.
+
+## 3. Preprocessing ("précompilation")
+
+It is a crate of its own, usable alone (`cpcc -E`).
+
+* `#include "x"` / `<x>`, `-I`, `#pragma once`
+* `#define` of objects and functions, `#`, `##`, variadic macros, `#undef`, `-D`
+* `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`, `defined`
+* `#error`, `#warning`, `#line`, `__FILE__`, `__LINE__`, `__CPC__`
+* every token remembers its file and line, so errors are shown in your file, not
+  in the expanded text
+
+Additions for assembly:
+
+* `#include_asm "raster.asm"` includes a BASM file in the program, without the
+  C preprocessor reading it
+* `__asm ... __endasm;` is kept verbatim: `#4000` and `;` mean what they mean in BASM
+
+Two neighbours of preprocessing:
+
+* **Compile-time evaluation**: constant expressions are folded in M1. Tables
+  computed by C functions at compile time come in M4. BASM's own `REPEAT`, `sin()`
+  and so on are available now from assembly.
+* **Precompiled headers / objects**: not planned. Whole-program compilation is what
+  allows static locals, and a CPC program is small.
+
+## 4. The C that is accepted
+
+`char` is 8 bits and **unsigned**, `short`, `int` and pointers are 16 bits.
+
+| | M1 | Later |
+|---|---|---|
+| Types | 8/16-bit integers, `_Bool`, pointers, arrays, structs, unions, enums, typedef, function pointers | `long` (M3), bit-fields |
+| Statements | all, `switch` and `goto` included | |
+| Expressions | all on those types | struct assignment (M2) |
+| Initialisers | scalars, arrays, structs, strings, designated | |
+| Functions | fixed arguments, recursion | variadic |
+| Never | `float`, `double`, VLAs | |
+
+## 5. Calling convention
+
+Locals and parameters are **static**: `ld a,(f.x)` is smaller and faster than
+`(ix+d)`. A function that may be recursive has its variables saved around the
+recursive calls; taking the address of a local there is an error.
+
+Arguments go in registers, in order: 16 bits in the first free of HL, DE, BC; 8 bits
+in the first free of A, C, B, E, D, L, H. What does not fit is stored in the
+parameter's variable. Results are in A or HL. Everything else may be modified, except
+IX, IY and the alternate registers, which the compiler does not touch.
+
+A declaration can say otherwise, which is how assembly is called:
+
+```c
+extern void raster_line(u8 ink __reg(a)) __clobbers(bc) __nops(11);
+#include_asm "raster.asm"
+```
+
+* `__reg(r)` the register of an argument
+* `__returns(r)` the register, or the flag (`carry`, `zero`), of the result
+* `__clobbers(...)` what is modified (recorded in M1, exploited in M3)
+* `__nops(n)` checked by BASM from the label to the label's `.end`
+* `__at(address)` something that is already in memory: a ROM routine, a hardware
+  table
+
+From assembly, C names are themselves: `counter`, `draw`, `draw.x` for a local,
+`file__name` for a `static`. A name BASM reserves (`a`, `next`, `print`...) gets the
+prefix `c_`.
+
+## 6. Who owns the machine
+
+| | Firmware | Bare metal |
+|---|---|---|
+| Interrupt (&0038) | the firmware's | `ei : ret`, or yours |
+| `AF'`, `BC'` | reserved | free |
+| Lower/upper RAM | protected | protected if you come back |
+
+```c
+void main(void) {              // starts with the firmware
+    puts("loading");
+    __bare_metal { effect(); } // saved, taken over, given back
+    puts("done");
+}
+```
+
+* A function marked `__firmware`, **and any function that calls one**, cannot be
+  called in `__bare_metal`. The error shows the chain of calls.
+* A function marked `__bare` can only be called from bare metal.
+* `void main(void) __bare` never has the firmware: no state to save.
+* Taking over saves &0038-&003A, `AF'` and `BC'`. Giving back restores them and sends
+  `BC'` (mode and ROMs) to the Gate Array. The CRTC is left as it is.
+* Jumping out of a `__bare_metal` block (`return`, `goto`, outer `break`) is an
+  error.
+
+Loading and saving (M2) go through hooks, `__hook_load` and so on, given by AMSDOS or
+by your own loader. A missing hook is a build error. A program started by `RUN"` also
+has to initialise AMSDOS again (`KL_INIT_BACK`).
+
+## 7. Code generation
+
+M1: each expression is evaluated in HL or A, with DE or C as the second operand;
+constants and variables are used in place. What makes it decent:
+
+* **narrowing**: C computes `u8 + u8` on 16 bits; when only 8 bits are used, 8 are
+  computed
+* multiplications by constants become shifts and additions
+* comparisons jump directly
+* only the runtime routines that are used are emitted
+* `cpclib-basmopt`'s safe rules are applied to the C part, never to your assembly
+
+M3 is a real optimiser: a control-flow graph, register allocation of locals
+together with the choice of instructions (`djnz`, `ldir`, `(hl)`), using the liveness
+of `cpclib-z80flow`.
+
+## 8. Tests
+
+1. Unit tests in each crate.
+2. **Execution**: C is compiled, assembled by BASM, run by a Z80 emulator, and the
+   result compared with the expected one, with and without the peephole optimiser.
+3. **Differential**: random expressions are compared with a reference evaluator
+   in Rust.
+4. **Rejection**: each unsupported or forbidden construct gives its error.
+5. **Whole machine**: bemu runs the snapshot, and the memory and screen are checked.
+   Skipped, and said so, without `$CPCLIB_BEMU`.
+
+## 9. Milestones
+
+* **M1, mixed program** (this one): print with the firmware, run a hand-written
+  raster, come back, print again. The four crates, the `cpcc` command, SNA and DSK.
+* **M2, files and demo needs**: load/save hooks with AMSDOS, `bndbuild` task, `__bank`
+  and `__align`, interrupt handlers in C, struct assignment.
+* **M3, speed**: register allocation, `long`, use of `__clobbers`.
+* **M4, timing**: `__exact(64) { }` blocks, equal branches
+  (`cpclib-z80flow::balance_branches`), tables computed at compile time.
+* **M5, comfort**: C lines in the debugger (source map), LSP.
+
+## 10. Risks
+
+| Risk | Answer |
+|---|---|
+| Slow code for the inner loops | They are written in assembly; M3 |
+| A peephole rule breaks the code | Execution tests with and without it, `--no-opt` |
+| Static locals and interrupts | A function used by both an interrupt and the main program is to be refused (M2) |
+| The firmware after bare metal | bemu test; the CRTC and the inks are documented as yours to restore |
