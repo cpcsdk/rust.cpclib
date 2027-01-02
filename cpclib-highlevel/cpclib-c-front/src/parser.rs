@@ -2405,6 +2405,7 @@ impl Parser<'_> {
         );
         match (value.lvalue, value.expr.as_const()) {
             (false, Some(v)) if signed && value.expr.width == Width::W => Ok(v as i16 as i32),
+            (false, Some(v)) if value.ty.is_signed() => Ok(v as u8 as i8 as i32),
             (false, Some(v)) => Ok(v as i32),
             _ => self.error_at(loc, "a constant is expected")
         }

@@ -101,3 +101,15 @@ fn an_interrupt_does_not_change_the_arguments_of_a_routine() {
         "{message}"
     );
 }
+
+#[test]
+fn constants_of_a_signed_byte() {
+    assert_eq!(
+        values(
+            "enum { M = (i8)-1, N }; volatile i16 v = -1;
+             u8 f(i16 x) { switch (x) { case (i8)-1: return 1; case 255: return 2; } return 3; }",
+            "out(f(v)); v = 255; out(f(v)); out(M); out(N);"
+        ),
+        [1, 2, 0xFFFF, 0]
+    );
+}
