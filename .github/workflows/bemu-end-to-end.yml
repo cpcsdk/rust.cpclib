@@ -7,6 +7,9 @@ name: bemu end-to-end
 # github.com/rgiot/bemu, as bndbuild installs it, and a headless Chrome opens
 # the web build's page as VS Code would. A weekly run also catches a bemu
 # release that changed under the adapter.
+#
+# The programs of the C compiler that need the firmware, a disc or interrupts run
+# there too.
 
 on:
   push:
@@ -17,6 +20,7 @@ on:
       - "cpclib-bemu-api/**"
       - "cpclib-asm/**"
       - "cpclib-basm/**"
+      - "cpclib-highlevel/**"
       - ".github/workflows/bemu-end-to-end.yml"
   pull_request:
     paths:
@@ -25,6 +29,7 @@ on:
       - "cpclib-bemu-api/**"
       - "cpclib-asm/**"
       - "cpclib-basm/**"
+      - "cpclib-highlevel/**"
       - ".github/workflows/bemu-end-to-end.yml"
   schedule:
     - cron: "41 5 * * 3"   # Wednesdays
@@ -77,3 +82,15 @@ jobs:
         status=${PIPESTATUS[0]}
         if grep "skipped:" "$RUNNER_TEMP/bemu-tests.log"; then exit 1; fi
         exit "$status"
+    - name: The loader of Arkos
+      # not ours to distribute: without it, the test that uses it is skipped
+      continue-on-error: true
+      run: |
+        mkdir -p "$RUNNER_TEMP/fdctools"
+        cd "$RUNNER_TEMP/fdctools"
+        curl -fsSL --retry 3 -o fdctools.zip http://www.julien-nevo.com/arkos/wp-content/uploads/FDCToolsV1_2.zip
+        echo "080527ed6892a94ab4fc7a40d94083cb0c55c0b6ad07644f7bbe45f3597aafd0  fdctools.zip" | sha256sum -c
+        unzip -q fdctools.zip
+        echo "CPCLIB_FDCTOOLS=$PWD/ReadAmsdos/ReadAmsdos.asm" >> "$GITHUB_ENV"
+    - name: The C compiler against bemu
+      run: cargo test -p cpclib-cc --test machine --test examples -- --nocapture

@@ -99,6 +99,8 @@ by BASM have one.
 
 With `-D OWN_LOADER`, the same two functions are yours, in C or in assembly, and can be
 called without the firmware. The build fails if you have not written one that is used.
+[`arkos.c`](cpclib-cc/tests/c/arkos.c) does it over the loader of Targhan/Arkos, whose
+assembly source is used as it is.
 
 ## Extended memory, alignment
 
@@ -171,5 +173,7 @@ given to a function or returned by value (give their address). `int` has 16 bits
 ```sh
 cargo test -p cpclib-cc                          # run on a simulated Z80
 CPCLIB_BEMU=/path/to/bemu cargo test -p cpclib-cc --test examples --test machine
+# with the loader of Arkos: http://www.julien-nevo.com/arkos/wp-content/uploads/FDCToolsV1_2.zip
+CPCLIB_FDCTOOLS=/path/to/ReadAmsdos.asm CPCLIB_BEMU=... cargo test -p cpclib-cc --test machine
 CPCC_SEEDS=20 cargo test -p cpclib-cc --test differential   # more random programs
 ```

@@ -1,10 +1,14 @@
 //! Copies of structs, interrupts, alignment, banks and files
 
 mod common;
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use camino_tempfile::tempdir;
 use common::{PRELUDE, compile, error, execute, execute_with, run, values, with_stack};
+use cpclib_amsdos::{AmsdosAddBehavior, AmsdosDisc, AmsdosFile, AmsdosFileName};
 use cpclib_cc::{Error, Options, build};
+use cpclib_disc::disc::Disc;
+use cpclib_disc::edsk::Head;
+use cpclib_disc::open_or_create_disc;
 
 #[test]
 fn structs_are_copied() {
@@ -246,6 +250,41 @@ fn a_binary_has_no_bank() {
     assert_eq!(execute(&code).values, [1]);
 }
 
+/// Start the emulator
+fn emulator(
+    bemu: &str,
+    start: &[&str],
+    dsk: &Utf8Path,
+    seconds: &str,
+    end: &Utf8Path
+) -> std::process::Child {
+    std::process::Command::new(bemu)
+        .args(start)
+        .args([
+            "--dsk",
+            dsk.as_str(),
+            "--seconds",
+            seconds,
+            "--every",
+            seconds
+        ])
+        .args(["--save-sna", end.as_str(), "--screenshot"])
+        .arg(end.with_extension("shots"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// What a program has left for us in its snapshot
+fn results(end: &Utf8Path) -> Vec<i16> {
+    let mut end = cpclib_sna::Snapshot::load(end).unwrap();
+    end.unwrap_memory_chunks().unwrap();
+    end.memory_dump().unwrap()[0x9F00..0x9F20]
+        .chunks(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .collect()
+}
+
 /// `c/machine.c` with the real firmware and AMSDOS, from a snapshot and from a disc.
 /// The emulator is given by `CPCLIB_BEMU`, the path of bemu.
 #[test]
@@ -265,32 +304,19 @@ fn files_banks_and_interrupts_in_an_emulator() {
         };
         with_stack(move || build(&options, &output).unwrap_or_else(|e| panic!("{e}")));
     }
-    let start: [&[&str]; 2] = [&["--sna", sna.as_str()], &["--type", "RUN\"GAME\\n"]];
-    let runs: Vec<_> = start
-        .iter()
-        .enumerate()
-        .map(|(i, args)| {
-            let end = dir.path().join(format!("end{i}.sna"));
-            let run = std::process::Command::new(&bemu)
-                .args(*args)
-                .args(["--dsk", dsk.as_str(), "--seconds", "22", "--every", "22"])
-                .args(["--save-sna", end.as_str(), "--screenshot"])
-                .arg(dir.path().join(format!("shots{i}")))
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
-            (run, end)
-        })
-        .collect();
-    for (mut run, end) in runs {
+    let sna_end = dir.path().join("sna_end.sna");
+    let dsk_end = dir.path().join("dsk_end.sna");
+    let mut runs = [
+        (vec!["--sna", sna.as_str()], sna_end),
+        (vec!["--type", "RUN\"GAME\\n"], dsk_end)
+    ]
+    .map(|(start, end)| {
+        let run = emulator(&bemu, &start, &dsk, "22", &end);
+        (run, end)
+    });
+    for (run, end) in &mut runs {
         assert!(run.wait().unwrap().success());
-        let mut end = cpclib_sna::Snapshot::load(&end).unwrap();
-        end.unwrap_memory_chunks().unwrap();
-        let memory = end.memory_dump().unwrap();
-        let results: Vec<i16> = memory[0x9F00..0x9F20]
-            .chunks(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
-            .collect();
+        let results = results(end);
         assert_eq!(
             results[..9],
             [-300, 9, 0, 14, 6, 1, 27, -300, 0],
@@ -304,4 +330,77 @@ fn files_banks_and_interrupts_in_an_emulator() {
         );
         assert_eq!((results[10], results[15]), (3, 0x1234));
     }
+}
+
+/// `c/arkos.c`: files are loaded without the firmware by FDCTools, of Targhan/Arkos.
+/// Its `ReadAmsdos.asm` is given by `CPCLIB_FDCTOOLS`, as we do not distribute it:
+/// http://www.julien-nevo.com/arkos/wp-content/uploads/FDCToolsV1_2.zip
+#[test]
+fn files_are_loaded_by_the_arkos_library() {
+    let Ok(library) = std::env::var("CPCLIB_FDCTOOLS")
+    else {
+        eprintln!("skipped: CPCLIB_FDCTOOLS does not give the path of ReadAmsdos.asm");
+        return;
+    };
+    let dir = tempdir().unwrap();
+    let path = |name: &str| -> Utf8PathBuf { dir.path().join(name) };
+    // as it is
+    fs_err::copy(library, path("ReadAmsdos.asm")).unwrap();
+    fs_err::write(path("arkos.c"), include_str!("c/arkos.c")).unwrap();
+    let (input, output) = (path("arkos.c"), path("arkos.sna"));
+    with_stack(move || {
+        let options = Options {
+            inputs: vec![input],
+            org: 0x8000,
+            ..Default::default()
+        };
+        build(&options, &output).unwrap_or_else(|e| panic!("{e}"));
+    });
+
+    // the second one needs two entries of the directory
+    let small: Vec<u8> = (0..700u32).map(|i| (i * 7 + 3) as u8).collect();
+    let big: Vec<u8> = (0..20_000u32).map(|i| (i * i / 5 + i) as u8).collect();
+    let dsk = path("files.dsk");
+    let mut disc = open_or_create_disc(&dsk, false).unwrap();
+    for (name, data) in [("SMALL.DAT", &small), ("BIG.DAT", &big)] {
+        let name = AmsdosFileName::try_from(name).unwrap();
+        let file = AmsdosFile::binary_file_from_buffer(&name, 0x1000, 0, data).unwrap();
+        disc.add_amsdos_file(
+            &file,
+            Head::A,
+            false,
+            false,
+            AmsdosAddBehavior::FailIfPresent
+        )
+        .unwrap();
+    }
+    disc.save(&dsk).unwrap();
+
+    let Ok(bemu) = std::env::var("CPCLIB_BEMU")
+    else {
+        eprintln!("skipped: CPCLIB_BEMU does not give the path of bemu");
+        return;
+    };
+    let end = path("end.sna");
+    let sna = path("arkos.sna");
+    let mut run = emulator(&bemu, &["--sna", sna.as_str()], &dsk, "20", &end);
+    assert!(run.wait().unwrap().success());
+    let sum = |data: &[u8]| {
+        data.iter()
+            .fold(0u16, |sum, b| sum.wrapping_mul(3).wrapping_add(*b as u16)) as i16
+    };
+    assert_eq!(
+        results(&end)[..7],
+        [
+            700,
+            sum(&small),
+            20_000,
+            sum(&big),
+            // nothing is written after the end
+            0xA5,
+            0,
+            700
+        ]
+    );
+    assert_eq!(results(&end)[15], 0x1234, "the firmware is back");
 }

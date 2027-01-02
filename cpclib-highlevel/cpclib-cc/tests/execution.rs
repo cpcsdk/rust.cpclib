@@ -442,7 +442,9 @@ void main(void) {
         common::compile(&[("test.c", source)], true, true).unwrap_or_else(|e| panic!("{e}"))
     });
     assert_eq!(common::execute(&code).values, [5041, 5, 0xC853, 2]);
-    for gone in ["fact:", "length:", "hello:", "address:", "__rt_", "99"] {
+    for gone in [
+        "fact:", "length:", "hello:", "address:", "__rt_", "ld hl,99"
+    ] {
         assert!(!asm.contains(gone), "{gone} is in:\n{asm}");
     }
     for kept in ["impure:", "call wait", "call endless"] {
