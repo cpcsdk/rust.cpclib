@@ -535,6 +535,19 @@ impl Preprocessor<'_> {
                 i += 2;
                 continue;
             }
+            if let (Kind::Asm, Some(params)) = (&token.kind, &definition.params) {
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(self.expand(arg.clone())?);
+                }
+                left_is_empty = false;
+                out.push(Token {
+                    text: in_assembly(&token.text, params, &values).into(),
+                    ..token.clone()
+                });
+                i += 1;
+                continue;
+            }
             match arg_of(token) {
                 Some(arg) => {
                     let mut arg = if glued_after {
@@ -660,6 +673,33 @@ fn arguments(
         ));
     }
     Ok((args, close))
+}
+
+/// The parameters of a macro in its `__asm`. What BASM would not read as a name is left
+/// as it is: a string, a hexadecimal number, a local label.
+fn in_assembly(asm: &str, params: &[Rc<str>], values: &[Vec<Token>]) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(asm.len());
+    let mut rest = asm;
+    let mut in_string = false;
+    while let Some(c) = rest.chars().next() {
+        let len = rest.find(|c| !is_word(c)).unwrap_or(rest.len());
+        let (word, next) = rest.split_at(len.max(c.len_utf8()));
+        rest = next;
+        in_string ^= c == '"';
+        match params.iter().position(|p| **p == *word) {
+            Some(i) if !in_string && !out.ends_with(['#', '&', '$', '.']) => {
+                for (i, token) in values[i].iter().enumerate() {
+                    if i > 0 && token.space {
+                        out.push(' ');
+                    }
+                    out.push_str(&token.text);
+                }
+            },
+            _ => out.push_str(word)
+        }
+    }
+    out
 }
 
 fn stringify(tokens: &[Token], model: &Token) -> Token {
@@ -901,6 +941,22 @@ mod tests {
         assert_eq!(text("#define f() x\nf() f ()\nf"), "x x f");
         assert!(with("#define f(a, b) a\nf(1)", &Options::default()).is_err());
         assert!(with("#define f(a) a\nf(1", &Options::default()).is_err());
+    }
+
+    #[test]
+    fn parameters_in_the_assembly() {
+        assert_eq!(
+            text(
+                "#define RED 3\n#define ink(n, e) __asm ld a,n : ld hl,e+#e : db \"n\" : jr .n : an: __endasm\n\
+                 ink(RED, (t + 1))"
+            ),
+            "__asm ld a,3 : ld hl,(t + 1)+#e : db \"n\" : jr .n : an: __endasm"
+        );
+        // without parameters, nothing is read
+        assert_eq!(
+            text("#define n 3\n#define nop __asm ld a,n __endasm\nnop"),
+            "__asm ld a,n __endasm"
+        );
     }
 
     #[test]

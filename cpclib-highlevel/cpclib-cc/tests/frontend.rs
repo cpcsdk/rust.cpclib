@@ -249,3 +249,15 @@ fn declarators_that_are_too_deep() {
     let message = error(&format!("{}; void main(void) {{ }}", deep(3000)));
     assert!(message.contains("nested too deeply"), "{message}");
 }
+
+#[test]
+fn a_macro_gives_its_arguments_to_the_assembly() {
+    assert_eq!(
+        values(
+            "#define RED 3\n#define SHOW(n, more) do { __asm ld hl,n : ld de,more : add hl,de : call #be00 __endasm; } while (0)\n
+             u8 t[4] = {7};\n#define GET(x) __asm ld a,(x) : ld l,a : ld h,0 : call #be00 __endasm",
+            "SHOW(RED, 0x10); SHOW(1000, RED*2); GET(t);"
+        ),
+        [19, 1006, 7]
+    );
+}

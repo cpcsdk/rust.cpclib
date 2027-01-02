@@ -45,7 +45,12 @@ extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
   when BASM sees something else there: `ch` is a hexadecimal number. A local
   variable is `function.variable`, and a `static` one of a file `file__name`.
 - `__asm ... __endasm;` contains BASM lines, copied as they are. In a macro, they
-  become a single line: separate the instructions with `:`.
+  become a single line: separate the instructions with `:`. The parameters of the macro
+  are replaced there, and nothing else is, so do not give them the name of a register:
+
+  ```c
+  #define BORDER(ink) __asm ld bc,#7f10 : out (c),c : ld c,ink : out (c),c __endasm
+  ```
 
 ## Firmware, or the whole machine
 
