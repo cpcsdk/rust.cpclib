@@ -32,6 +32,25 @@ pub(crate) struct CallSite {
     pub in_block: bool
 }
 
+/// Whether the address of a call by pointer is written in its instruction
+fn writes_an_address(function: &Function) -> bool {
+    let mut found = false;
+    for stmt in &function.body {
+        if let Stmt::Expr(e)
+        | Stmt::Branch { cond: e, .. }
+        | Stmt::Switch { value: e, .. }
+        | Stmt::Return(Some(e)) = stmt
+        {
+            e.visit(&mut |e| {
+                if let ExprKind::Call(call) = &e.kind {
+                    found |= matches!(call.callee, Callee::Ptr(_)) && !call.is_through_hl();
+                }
+            });
+        }
+    }
+    found
+}
+
 /// A function of the program, defined or not
 #[derive(Clone, Debug)]
 pub(crate) struct FuncInfo {
@@ -900,9 +919,9 @@ impl Whole {
                 .filter(|i| normal.contains_key(i))
                 .filter(|i| {
                     let f = &self.functions[*i];
-                    f.body
-                        .as_ref()
-                        .is_some_and(|b| !b.locals.is_empty() || b.bank.is_some())
+                    f.body.as_ref().is_some_and(|b| {
+                        !b.locals.is_empty() || b.bank.is_some() || writes_an_address(b)
+                    })
                 })
                 .collect();
             shared.sort_unstable();
