@@ -551,6 +551,7 @@ impl Parser<'_> {
         let from = self.front.assembly_name(from);
         self.front.data.push(Data {
             sym: from.clone(),
+            c_name: None,
             cells: Some(cells),
             size,
             constant: true,
@@ -602,6 +603,7 @@ impl Parser<'_> {
         self.bind(name, entity(&ty))?;
         self.front.data.push(Data {
             sym,
+            c_name: Some(name.text.clone()),
             cells,
             size,
             constant: false,

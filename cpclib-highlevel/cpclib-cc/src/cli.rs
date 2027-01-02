@@ -35,6 +35,10 @@ pub struct Args {
     #[arg(long, default_value = "0x4000", value_parser = parse_address)]
     pub org: u16,
 
+    /// Write in this file the addresses of the lines of C and assembly, for the debugger
+    #[arg(long, value_name = "FILE")]
+    pub sourcemap: Option<Utf8PathBuf>,
+
     /// Do not optimise, nor inline or evaluate calls while compiling
     #[arg(long)]
     pub no_opt: bool
@@ -51,6 +55,22 @@ fn parse_address(text: &str) -> Result<u16, String> {
     .map_err(|_| "this is not a 16-bit address".to_owned())
 }
 
+impl Args {
+    pub fn options(self, colour: bool) -> Options {
+        Options {
+            inputs: self.inputs,
+            include_dirs: self.include_dirs,
+            defines: self.defines,
+            org: self.org,
+            source_map: self.sourcemap,
+            unsaved: None,
+            optimise: !self.no_opt,
+            evaluate: !self.no_opt,
+            colour
+        }
+    }
+}
+
 /// What a command has to say
 #[derive(Debug, Default)]
 pub struct Said {
@@ -60,22 +80,15 @@ pub struct Said {
 
 /// Do what the command line asks, without printing anything
 pub fn execute(args: Args, colour: bool) -> Result<Said, Error> {
-    let options = Options {
-        inputs: args.inputs,
-        include_dirs: args.include_dirs,
-        defines: args.defines,
-        org: args.org,
-        optimise: !args.no_opt,
-        evaluate: !args.no_opt,
-        colour
-    };
-    if args.preprocess {
+    let (only_preprocess, output) = (args.preprocess, args.output.clone());
+    let options = args.options(colour);
+    if only_preprocess {
         return Ok(Said {
             output: preprocess_only(&options)?,
             warnings: Vec::new()
         });
     }
-    let output = args.output.expect("clap has checked it");
+    let output = output.expect("clap has checked it");
     Ok(Said {
         output: String::new(),
         warnings: build(&options, &output)?.warnings

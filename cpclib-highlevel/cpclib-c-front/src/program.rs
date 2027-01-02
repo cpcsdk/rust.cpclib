@@ -10,8 +10,8 @@ use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
 use crate::inline::{Hints, inline_calls};
 use crate::ir::{
-    ArgLoc, BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label,
-    Local, Program, Stmt, Sym, Width
+    ArgLoc, BinOp, Call, Callee, Cell, Data, Duration, Expr, ExprKind, External, Function,
+    Interrupt, Label, Local, Program, Stmt, Sym, Width
 };
 use crate::types::FuncType;
 
@@ -869,8 +869,9 @@ impl Whole {
                 references(std::slice::from_ref(stmt), &mut used);
                 for name in used {
                     if let Some(other) = data.get(name.as_str()).filter(|other| **other != bank) {
-                        // the name it has in C
-                        let name = name.strip_prefix("user_").unwrap_or(&name);
+                        let c_name = self.data.iter().find(|d| *d.sym == *name);
+                        let c_name = c_name.and_then(|d| d.c_name.as_deref());
+                        let name = c_name.unwrap_or(&name);
                         return Err(Diagnostic::new(
                             line,
                             format!(
@@ -1068,7 +1069,14 @@ impl Whole {
             .filter(|f| used.contains(&*f.name) || f.ty.attributes.at.is_some())
             .filter_map(|f| {
                 let attributes = &f.ty.attributes;
-                attributes.nops.map(|n| (f.name.clone(), attributes.at, n))
+                attributes.nops.map(|nops| {
+                    Duration {
+                        name: f.name.clone(),
+                        at: attributes.at,
+                        nops,
+                        is_trusted: false
+                    }
+                })
             })
             .collect();
         Program {

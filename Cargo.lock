@@ -2556,6 +2556,7 @@ dependencies = [
  "cpclib-z80flow",
  "fs-err",
  "iz80",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2855,6 +2856,7 @@ dependencies = [
  "cpclib-basmdoc",
  "cpclib-bndbuild",
  "cpclib-catart",
+ "cpclib-cc",
  "cpclib-common",
  "cpclib-cpr",
  "cpclib-csl",

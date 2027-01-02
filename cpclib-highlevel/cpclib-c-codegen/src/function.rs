@@ -130,7 +130,10 @@ pub(crate) fn generate(
     let mut nops = None;
     if let Some(Clock { durations, steady }) = clock {
         timing::adjust(&mut items, function.nops, &mut nb_labels, durations)?;
-        nops = timing::measure(&items, optimised, exact, durations);
+        // the others may be long to follow
+        if steady || function.nops.is_some() {
+            nops = timing::measure(&items, optimised, exact, durations);
+        }
         if steady
             && nops.is_none()
             && let Some(same) = timing::steady(&items, &mut nb_labels, durations)

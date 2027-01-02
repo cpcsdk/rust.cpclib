@@ -1769,6 +1769,24 @@ impl Env {
         }
     }
 
+    /// Say that the lines of the addresses are those of `map`, in a snapshot that has lines: the
+    /// assembled source may come from one in another language.
+    pub fn replace_source_lines_in_snapshot(
+        &mut self,
+        map: &crate::assembler::listing_output::RawSourceMap
+    ) {
+        use crate::assembler::listing_output::RawSourceMap;
+
+        if self.sna.remove_chunks(RawSourceMap::SNAPSHOT_CHUNK) > 0
+            && let Ok(image) = self.sna.memory_dump()
+        {
+            self.sna.add_chunk(cpclib_sna::UnknownChunk::new(
+                RawSourceMap::SNAPSHOT_CHUNK,
+                map.snapshot_chunk(&image)
+            ));
+        }
+    }
+
     // Add the symbols in the snapshot
     fn handle_sna_symbols(
         &mut self,

@@ -19,6 +19,8 @@ pub enum DocumentType {
     /// CSL (CPC Script Language) file (`.csl`): a line-oriented emulator
     /// automation script, parsed by `cpclib_csl`.
     Csl,
+    /// C source file (`.c`), when `cpcc` builds it
+    C,
     /// Unknown file type
     Unknown
 }
@@ -50,6 +52,9 @@ impl DocumentType {
         else if path.ends_with(".csl") || path.ends_with(".CSL") {
             Self::Csl
         }
+        else if path.ends_with(".c") {
+            Self::C
+        }
         else {
             Self::Unknown
         }
@@ -64,6 +69,7 @@ impl DocumentType {
             "locomotive-basic" => Self::Basic,
             "catart-basic" => Self::CatartBasic,
             "csl" => Self::Csl,
+            "c" => Self::C,
             _ => Self::Unknown
         }
     }

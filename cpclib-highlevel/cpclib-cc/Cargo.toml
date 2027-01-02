@@ -26,6 +26,7 @@ camino.workspace = true
 clap = { workspace = true, features = ["derive"] }
 codespan-reporting.workspace = true
 fs-err.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -7,6 +7,7 @@
 pub mod basm;
 pub mod bndbuild;
 pub mod common;
+mod c;
 mod csl;
 mod fileformat;
 mod locomotive;

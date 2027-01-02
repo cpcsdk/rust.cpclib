@@ -748,6 +748,7 @@ impl Parser<'_> {
                 if self.front.strings.len() > count {
                     self.front.data.push(Data {
                         sym: sym.clone(),
+                        c_name: None,
                         cells: Some(bytes.into_iter().map(Cell::Byte).collect()),
                         size,
                         constant: true,

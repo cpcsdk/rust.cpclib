@@ -1135,6 +1135,7 @@ fn compute_diagnostics(
             d
         },
         DocumentType::Csl => csl_analyzer.analyze(document),
+        DocumentType::C => crate::c::analyze(document),
         DocumentType::Unknown => Vec::new()
     };
 
@@ -1154,7 +1155,7 @@ fn compute_diagnostics(
         DocumentType::Basic | DocumentType::CatartBasic => {
             basic_analyzer.config().warnings_as_errors
         },
-        DocumentType::Csl | DocumentType::Unknown => false
+        DocumentType::Csl | DocumentType::C | DocumentType::Unknown => false
     };
     if warnings_as_errors {
         for d in &mut diagnostics {
@@ -1334,7 +1335,7 @@ fn dispatch_by_doc_type<T>(
         // CSL has no hover/definition/rename support: its diagnostics,
         // completion, colours and "▶ Run in emulator" CodeLens are
         // handled separately, not through this generic dispatcher.
-        DocumentType::Csl | DocumentType::Unknown => unknown_default
+        DocumentType::Csl | DocumentType::C | DocumentType::Unknown => unknown_default
     }
 }
 
@@ -1945,7 +1946,7 @@ impl LanguageServer for CpcLspBackend {
                 DocumentType::Basic => basic_analyzer.completion(&document, position),
                 DocumentType::CatartBasic => basic_analyzer.catart_completion(&document, position),
                 DocumentType::Csl => csl_analyzer.completion(&document, position),
-                DocumentType::Unknown => Vec::new()
+                DocumentType::C | DocumentType::Unknown => Vec::new()
             }
         })
         .await
@@ -2007,7 +2008,7 @@ impl LanguageServer for CpcLspBackend {
                 DocumentType::Basic | DocumentType::CatartBasic => {
                     basic_analyzer.goto_definition(&document, position)
                 },
-                DocumentType::Csl | DocumentType::Unknown => None
+                DocumentType::Csl | DocumentType::C | DocumentType::Unknown => None
             };
             if let Some(loc) = location {
                 return Outcome::Found(loc);
@@ -2399,7 +2400,7 @@ impl LanguageServer for CpcLspBackend {
                 }
             },
 
-            DocumentType::Csl | DocumentType::Unknown => Ok(None)
+            DocumentType::Csl | DocumentType::C | DocumentType::Unknown => Ok(None)
         }
     }
 
@@ -2439,7 +2440,7 @@ impl LanguageServer for CpcLspBackend {
                 DocumentType::BuildFile => {
                     build_analyzer.prepare_call_hierarchy(&document_for_blocking, position)
                 },
-                DocumentType::Csl | DocumentType::Unknown => None
+                DocumentType::Csl | DocumentType::C | DocumentType::Unknown => None
             }
         })
         .await
