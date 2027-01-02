@@ -15,7 +15,6 @@ use codespan_reporting::term;
 use cpclib_amsdos::{AmsdosError, AmsdosFileName, AmsdosManagerMut};
 use cpclib_asm::{EnvEventObserver, EnvOptions, assemble_with_options};
 use cpclib_basm::BasmArgs;
-use cpclib_basmopt::OptimizationGoal;
 use cpclib_c_codegen::{Options as CodeOptions, Start, bank_file, generate, path_in_basm};
 use cpclib_c_front::{Front, FrontOptions};
 use cpclib_c_preproc::{Diagnostic, Options as PreprocOptions, Sources, preprocess, to_text};
@@ -51,8 +50,6 @@ pub enum Error {
     Source(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("The peephole optimiser has failed: {0}")]
-    Optimiser(#[from] cpclib_basmopt::BasmOptError),
     #[error("{asm} cannot be assembled.\n{message}")]
     Assembler { asm: Utf8PathBuf, message: String },
     #[error(
@@ -93,7 +90,7 @@ pub struct Options {
     pub include_dirs: Vec<Utf8PathBuf>,
     pub defines: Vec<String>,
     pub org: u16,
-    /// Apply the peephole rules to the assembly source
+    /// Use the registers for the variables, and simplify the code
     pub optimise: bool,
     /// Evaluate what is possible while compiling
     pub evaluate: bool,
@@ -209,7 +206,7 @@ pub fn preprocess_only(options: &Options) -> Result<String, Error> {
     Ok(out)
 }
 
-/// The BASM source of the program, not optimised yet. `output` is what it is
+/// The BASM source of the program, with what the optimiser has done. `output` is what it is
 /// going to build.
 pub fn compile(
     options: &Options,
@@ -280,7 +277,8 @@ pub fn compile(
                 _ => Start::Forever
             },
             disconnect_roms: matches!(target, Target::Snapshot | Target::Asm),
-            bank_files: (target == Target::Disc).then(|| amsdos_name(output))
+            bank_files: (target == Target::Disc).then(|| amsdos_name(output)),
+            optimise: options.optimise
         }
     );
 
@@ -364,48 +362,6 @@ fn amsdos_name(path: &Utf8Path) -> String {
     }
 }
 
-/// Apply the safe rules of `basmopt` to an assembly file, until nothing changes.
-/// What is between its `noopt` markers is left alone.
-pub fn optimise(asm: &Utf8Path) -> Result<usize, Error> {
-    let mut total = apply_rules(asm, OptimizationGoal::default(), |_| true)?;
-    // The jumps come last, when the distances are known. `jr` is a rule for size,
-    // as it is slower on other machines; it never is on a CPC.
-    total += apply_rules(asm, OptimizationGoal::Size, |rule| rule == Some("jp2jr"))?;
-    Ok(total)
-}
-
-fn apply_rules(
-    asm: &Utf8Path,
-    goal: OptimizationGoal,
-    wanted: impl Fn(Option<&str>) -> bool
-) -> Result<usize, Error> {
-    const MAX_PASSES: usize = 8;
-    let options = cpclib_basmopt::Options {
-        goal,
-        ..Default::default()
-    };
-    let mut total = 0;
-    for _ in 0..MAX_PASSES {
-        let outcome = cpclib_basmopt::analyze_file(asm, &options)?;
-        let safe: Vec<_> = outcome
-            .suggestions
-            .iter()
-            .filter(|s| !s.bulk_unsafe && wanted(s.rule_name.as_deref()))
-            .cloned()
-            .collect();
-        if safe.is_empty() {
-            break;
-        }
-        let source = cpclib_basmopt::apply_fixes(&outcome.source, &safe);
-        if source == outcome.source {
-            break;
-        }
-        total += safe.len();
-        fs_err::write(asm, source)?;
-    }
-    Ok(total)
-}
-
 fn assemble(asm: &Utf8Path, target: Target, output: &Utf8Path) -> Result<(), Error> {
     let mut args = vec!["basm", asm.as_str()];
     match target {
@@ -487,9 +443,6 @@ fn build_here(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
     check_overwrite(&asm)?;
     let (source, report) = compile(options, target, output)?;
     fs_err::write(&asm, source)?;
-    if options.optimise {
-        optimise(&asm)?;
-    }
     if target != Target::Asm {
         // BASM adds our file to a disc that exists, but does not replace it
         let previous = match target {

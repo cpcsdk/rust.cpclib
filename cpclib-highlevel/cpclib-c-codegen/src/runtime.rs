@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::machine::*;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Routine {
     pub name: &'static str,
@@ -611,6 +613,18 @@ memset:
 "
     }
 ];
+
+/// What the routines called by the generated code read, and modify
+pub(crate) fn registers(name: &str) -> (Regs, Regs) {
+    match name {
+        "__rt_mul16" => (H | L | D | E, A | B | C | H | L | FLAGS),
+        "__rt_mul8" => (A | C, A | B | C | E | FLAGS),
+        "__rt_divu16" | "__rt_divs16" => (H | L | D | E, A | B | C | D | E | H | L | FLAGS),
+        "__rt_divu8" => (A | C, A | B | E | FLAGS),
+        "__rt_shl16" | "__rt_shru16" | "__rt_shrs16" => (A | H | L, B | H | L | FLAGS),
+        _ => (0, ALL)
+    }
+}
 
 pub fn get(name: &str) -> Option<&'static Routine> {
     ROUTINES.iter().find(|r| r.name == name)

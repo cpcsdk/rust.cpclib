@@ -1,0 +1,1461 @@
+//! Makes the instructions of a function better. Everything is done on the list of
+//! [`machine`], and the same analysis serves all the steps: what is still needed
+//! after each instruction.
+//!
+//! The variables it is given are private: nothing else can read or write them. The
+//! rest of the memory is never supposed to keep its value, as some assembly, an
+//! interrupt or the hardware may use it.
+
+use std::collections::HashMap;
+
+use cpclib_c_front::ir::Label;
+
+use crate::machine::*;
+
+/// A variable of the function
+#[derive(Clone, Debug)]
+pub(crate) struct Variable {
+    pub name: String
+}
+
+pub(crate) struct Optimiser {
+    pub items: Vec<Item>,
+    pub variables: Vec<Variable>,
+    /// Where the result is when the function ends
+    pub result: Regs,
+    /// What has to be inserted once a walk is finished
+    pub pending: Vec<(usize, Insn)>
+}
+
+/// What is needed after each item
+struct Liveness {
+    regs: Vec<Regs>,
+    /// One bit by byte of variable
+    bytes: Vec<u64>,
+    stride: usize
+}
+
+impl Liveness {
+    fn is_needed(&self, i: usize, var: usize, byte: u8) -> bool {
+        let bit = var * 2 + byte as usize;
+        self.bytes[i * self.stride + bit / 64] & (1 << (bit % 64)) != 0
+    }
+
+    fn mask(&self, i: usize, var: usize) -> u8 {
+        self.is_needed(i, var, 0) as u8 | (self.is_needed(i, var, 1) as u8) << 1
+    }
+}
+
+fn labels(items: &[Item]) -> HashMap<Label, usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            match item {
+                Item::Label(l) => Some((*l, i)),
+                _ => None
+            }
+        })
+        .collect()
+}
+
+/// What an item reads and modifies
+fn effects(item: &Item) -> (Regs, Regs) {
+    match item {
+        Item::Op(op) => op.effects(),
+        Item::Opaque(_) => (ALL, ALL),
+        _ => (0, 0)
+    }
+}
+
+impl Optimiser {
+    pub fn run(&mut self) {
+        self.split_variables();
+        self.clean(false);
+        for _ in 0..2 {
+            self.stack_to_registers();
+            if !self.allocate() {
+                break;
+            }
+            self.clean(false);
+        }
+        self.stack_to_registers();
+        self.clean(true);
+        self.jumps();
+        // what a jump has made useless
+        self.clean(true);
+        self.tail_calls();
+    }
+
+    fn clean(&mut self, late: bool) {
+        // each step may help the others, but a little more is never worth a long time
+        for _ in 0..8 {
+            let mut changed = self.track_values(late);
+            changed |= self.remove_useless();
+            changed |= self.rewrite(late);
+            self.items
+                .retain(|i| !matches!(i, Item::Note(text) if text.is_empty()));
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// The items that may follow each one
+    fn successors(&self) -> Vec<[Option<usize>; 2]> {
+        let places = labels(&self.items);
+        self.items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let next = (i + 1 < self.items.len()).then_some(i + 1);
+                match item {
+                    Item::Op(op) => {
+                        let target = op.target().map(|l| places[&l]);
+                        if op.is_final() {
+                            [None, target]
+                        }
+                        else {
+                            [next, target]
+                        }
+                    },
+                    _ => [next, None]
+                }
+            })
+            .collect()
+    }
+
+    fn liveness(&self) -> Liveness {
+        let n = self.items.len();
+        let stride = (self.variables.len() * 2).div_ceil(64).max(1);
+        let successors = self.successors();
+        let uses: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| {
+                let variable = match item {
+                    Item::Op(op) => op.variable(),
+                    _ => None
+                };
+                let (mut reads, writes) = effects(item);
+                if matches!(item, Item::Op(op) if op.op == "ret") {
+                    reads |= self.result;
+                }
+                (reads, writes, variable)
+            })
+            .collect();
+        // what is needed before each item, and then after
+        let mut before = vec![0 as Regs; n];
+        let mut bytes_before = vec![0u64; n * stride];
+        let mut regs = vec![0 as Regs; n];
+        let mut bytes = vec![0u64; n * stride];
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in (0..n).rev() {
+                let mut needed = 0;
+                let out = &mut bytes[i * stride..(i + 1) * stride];
+                for next in successors[i].iter().flatten() {
+                    needed |= before[*next];
+                    for (a, b) in out.iter_mut().zip(&bytes_before[next * stride..]) {
+                        *a |= b;
+                    }
+                }
+                regs[i] = needed;
+                let (reads, writes, variable) = uses[i];
+                let now = needed & !writes | reads;
+                changed |= now != before[i];
+                before[i] = now;
+                for (k, word) in out.iter().enumerate() {
+                    let mut word = *word;
+                    if let Some((var, mask, written)) = variable
+                        && var * 2 / 64 == k
+                    {
+                        let mask = (mask as u64) << (var * 2 % 64);
+                        if written {
+                            word &= !mask;
+                        }
+                        else {
+                            word |= mask;
+                        }
+                    }
+                    let old = &mut bytes_before[i * stride + k];
+                    changed |= *old != word;
+                    *old = word;
+                }
+            }
+        }
+        Liveness {
+            regs,
+            bytes,
+            stride
+        }
+    }
+
+    // --------------------------------------------------------- variables
+
+    /// A variable used for unrelated things becomes several ones
+    fn split_variables(&mut self) {
+        const MAX_WORK: usize = 20_000_000;
+        let n = self.items.len();
+        let successors = self.successors();
+        let uses: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| {
+                match item {
+                    Item::Op(op) => op.variable(),
+                    _ => None
+                }
+            })
+            .collect();
+        let mut by_variable: Vec<Vec<usize>> = vec![Vec::new(); self.variables.len()];
+        for (i, used) in uses.iter().enumerate() {
+            if let Some((var, ..)) = used {
+                by_variable[*var].push(i);
+            }
+        }
+        let nb_writes = uses.iter().flatten().filter(|u| u.2).count();
+        if nb_writes * n > MAX_WORK {
+            return;
+        }
+        let mut group: Vec<usize> = (0..n).collect();
+        fn find(group: &mut [usize], mut i: usize) -> usize {
+            while group[i] != i {
+                group[i] = group[group[i]];
+                i = group[i];
+            }
+            i
+        }
+        let mut seen = vec![0u8; n];
+        for (i, used) in uses.iter().enumerate() {
+            let Some((var, mask, true)) = used
+            else {
+                continue;
+            };
+            // the uses that this value reaches
+            seen.fill(0);
+            let mut queue: Vec<(usize, u8)> = successors[i]
+                .iter()
+                .flatten()
+                .map(|next| (*next, *mask))
+                .collect();
+            while let Some((at, mut mask)) = queue.pop() {
+                mask &= !seen[at];
+                if mask == 0 {
+                    continue;
+                }
+                seen[at] |= mask;
+                if let Some((other, used, written)) = uses[at]
+                    && other == *var
+                {
+                    if written {
+                        mask &= !used;
+                    }
+                    else if mask & used != 0 {
+                        let (a, b) = (find(&mut group, i), find(&mut group, at));
+                        group[a] = b;
+                    }
+                }
+                queue.extend(successors[at].iter().flatten().map(|next| (*next, mask)));
+            }
+        }
+        for (var, places) in by_variable.iter().enumerate() {
+            let mut numbers: HashMap<usize, usize> = HashMap::new();
+            for place in places {
+                let root = find(&mut group, *place);
+                let count = numbers.len();
+                let number = *numbers.entry(root).or_insert_with(|| {
+                    if count == 0 {
+                        return var;
+                    }
+                    self.variables.push(self.variables[var].clone());
+                    self.variables.len() - 1
+                });
+                if let Item::Op(op) = &mut self.items[*place] {
+                    for arg in &mut op.args {
+                        if let Arg::Var(v, _) = arg {
+                            *v = number;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// How often each item runs, more or less
+    fn weights(&self) -> Vec<u64> {
+        const MAX_DEPTH: u32 = 5;
+        let places = labels(&self.items);
+        let mut depth = vec![0u32; self.items.len()];
+        for (i, item) in self.items.iter().enumerate() {
+            if let Item::Op(op) = item
+                && let Some(to) = op.target().map(|l| places[&l])
+                && to < i
+            {
+                depth[to..=i].iter_mut().for_each(|d| *d += 1);
+            }
+        }
+        depth
+            .into_iter()
+            .map(|d| 8u64.pow(d.min(MAX_DEPTH)))
+            .collect()
+    }
+
+    /// Give registers to the variables. Says whether one has received some.
+    fn allocate(&mut self) -> bool {
+        let mut weights = self.weights();
+        let mut gains = vec![0u64; self.variables.len()];
+        let mut masks = vec![0u8; self.variables.len()];
+        for (item, weight) in self.items.iter().zip(&weights) {
+            if let Item::Op(op) = item
+                && let Some((var, mask, _)) = op.variable()
+            {
+                gains[var] += weight * op.nops() as u64;
+                masks[var] |= mask;
+            }
+        }
+        let mut order: Vec<usize> = (0..gains.len()).filter(|v| gains[*v] != 0).collect();
+        order.sort_by_key(|v| (std::cmp::Reverse(gains[*v]), *v));
+
+        let mut changed = false;
+        let mut live = self.liveness();
+        for var in order {
+            let choices: Vec<[R8; 2]> = match masks[var] {
+                1 => [2, 1, 4, 3, 6, 5].map(|r| [R8(r), R8(r)]).to_vec(),
+                2 => [1, 2, 3, 4, 5, 6].map(|r| [R8(r), R8(r)]).to_vec(),
+                _ => {
+                    [Pair::BC, Pair::DE, Pair::HL]
+                        .map(|p| [p.low(), p.high()])
+                        .to_vec()
+                },
+            };
+            let mut best: Option<(u64, [R8; 2])> = None;
+            for choice in choices {
+                if let Some(cost) = self.cost(var, choice, &live, &weights)
+                    && best.is_none_or(|(other, _)| cost < other)
+                {
+                    best = Some((cost, choice));
+                }
+            }
+            if let Some((cost, choice)) = best
+                && cost < gains[var]
+            {
+                self.assign(var, choice);
+                live = self.liveness();
+                weights = self.weights();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The cost of a variable once in these registers, or `None` when they are not free
+    fn cost(&self, var: usize, choice: [R8; 2], live: &Liveness, weights: &[u64]) -> Option<u64> {
+        let mut total = 0;
+        for (i, item) in self.items.iter().enumerate() {
+            let mut writes = effects(item).1;
+            let needed = live.mask(i, var);
+            if let Item::Op(op) = item
+                && let Some((other, mask, written)) = op.variable()
+                && other == var
+            {
+                // where each byte goes, or comes from
+                let places = other_bytes(op, mask);
+                if written {
+                    for (byte, place) in places.iter().enumerate() {
+                        // something else is there, and is still needed
+                        if mask & (1 << byte) != 0
+                            && live.regs[i] & choice[byte].bit() != 0
+                            && *place != Some(choice[byte])
+                        {
+                            return None;
+                        }
+                    }
+                }
+                else {
+                    if op.through_hl() {
+                        writes &= !(H | L);
+                        if op.op == "ld" {
+                            writes |= op.args[0].bits();
+                        }
+                    }
+                    for (byte, place) in places.iter().enumerate() {
+                        // it stays where it is
+                        if *place == Some(choice[byte]) {
+                            writes &= !choice[byte].bit();
+                        }
+                    }
+                }
+                let moves = places
+                    .iter()
+                    .enumerate()
+                    .filter(|(byte, place)| {
+                        mask & (1 << byte) != 0 && **place != Some(choice[*byte])
+                    })
+                    .count() as u64;
+                total += weights[i] * moves;
+            }
+            for byte in 0..2 {
+                if needed & (1 << byte) != 0 && writes & choice[byte as usize].bit() != 0 {
+                    return None;
+                }
+            }
+        }
+        Some(total)
+    }
+
+    /// Use registers in the place of a variable
+    fn assign(&mut self, var: usize, choice: [R8; 2]) {
+        let mut items = Vec::with_capacity(self.items.len());
+        for item in std::mem::take(&mut self.items) {
+            let Item::Op(mut op) = item
+            else {
+                items.push(item);
+                continue;
+            };
+            let Some((_, mask, written)) = op.variable().filter(|(v, ..)| *v == var)
+            else {
+                items.push(Item::Op(op));
+                continue;
+            };
+            if op.op != "ld" {
+                let byte = (mask >> 1) as usize;
+                *op.args.last_mut().unwrap() = choice[byte].into();
+                items.push(Item::Op(op));
+                continue;
+            }
+            let places = other_bytes(&op, mask);
+            for byte in [1, 0] {
+                let (Some(other), true) = (places[byte], mask & (1 << byte) != 0)
+                else {
+                    continue;
+                };
+                if other != choice[byte] {
+                    let (to, from) = if written {
+                        (choice[byte], other)
+                    }
+                    else {
+                        (other, choice[byte])
+                    };
+                    items.push(Item::Op(Insn::ld(to, from)));
+                }
+            }
+        }
+        self.items = items;
+    }
+
+    /// What is only pushed for a while can wait in a register
+    fn stack_to_registers(&mut self) {
+        let mut live = self.liveness();
+        let mut i = 0;
+        while i < self.items.len() {
+            let start = i;
+            i += 1;
+            let Item::Op(push) = &self.items[start]
+            else {
+                continue;
+            };
+            let (true, Some(Arg::P(from))) = (push.op == "push", push.args.first().cloned())
+            else {
+                continue;
+            };
+            let mut depth = 0;
+            let mut used: Regs = 0;
+            let mut found = None;
+            for (j, item) in self.items.iter().enumerate().skip(start + 1) {
+                match item {
+                    Item::Op(op) if op.op == "push" => depth += 1,
+                    Item::Op(op) if op.op == "pop" => {
+                        if depth == 0 {
+                            found = Some((j, op.args[0].clone()));
+                            break;
+                        }
+                        depth -= 1;
+                    },
+                    Item::Op(op) if op.op == "ret" => break,
+                    _ => {}
+                }
+                let (reads, writes) = effects(item);
+                used |= reads | writes;
+            }
+            let Some((end, Arg::P(to))) = found
+            else {
+                continue;
+            };
+            let free = |regs: Regs| (used | live.regs[start]) & regs == 0;
+            let moves = |to: R8, from: R8| (to != from).then(|| Item::Op(Insn::ld(to, from)));
+            let (first, last): (Vec<_>, Vec<_>) = if from == Pair::AF {
+                // A is in A, or in the first half of another pair
+                let to = match to {
+                    Pair::AF => R8::A,
+                    Pair::IX | Pair::IY => continue,
+                    pair => pair.high()
+                };
+                // what is needed after and is not touched between is also needed here
+                let mut candidates = vec![to];
+                candidates.extend([2, 1, 4, 3, 6, 5].map(R8));
+                let Some(reg) = candidates
+                    .into_iter()
+                    .find(|r| *r != R8::A && free(r.bit()) || *r == R8::A && used & A == 0)
+                else {
+                    continue;
+                };
+                (vec![moves(reg, R8::A)], vec![moves(to, reg)])
+            }
+            else {
+                if !from.has_halves() || !to.has_halves() {
+                    continue;
+                }
+                let mut candidates = vec![to, from];
+                candidates.extend([Pair::BC, Pair::DE]);
+                let Some(pair) = candidates.into_iter().find(|p| {
+                    if *p == from {
+                        used & p.bits() == 0
+                    }
+                    else {
+                        free(p.bits())
+                    }
+                })
+                else {
+                    continue;
+                };
+                (
+                    vec![
+                        moves(pair.high(), from.high()),
+                        moves(pair.low(), from.low()),
+                    ],
+                    vec![moves(to.high(), pair.high()), moves(to.low(), pair.low())]
+                )
+            };
+            self.items
+                .splice(end..=end, last.into_iter().flatten().collect::<Vec<_>>());
+            self.items.splice(
+                start..=start,
+                first.into_iter().flatten().collect::<Vec<_>>()
+            );
+            live = self.liveness();
+            i = start;
+        }
+    }
+
+    // ------------------------------------------------------------ values
+
+    /// Follow what the registers and the variables contain, to forget the loads that
+    /// change nothing. `late`: the registers are given, so a value can be taken from
+    /// any that has it.
+    fn track_values(&mut self, late: bool) -> bool {
+        let live = self.liveness();
+        let mut values = Values::default();
+        let mut changed = false;
+        for i in 0..self.items.len() {
+            let Item::Op(op) = &self.items[i]
+            else {
+                if matches!(self.items[i], Item::Label(_) | Item::Opaque(_)) {
+                    values.forget();
+                }
+                continue;
+            };
+            let mut new: Option<Vec<Insn>> = None;
+            let mut current = op.clone();
+            if late && let Some(better) = values.better_operands(&current) {
+                current = better;
+                new = Some(vec![current.clone()]);
+            }
+            if values.is_useless(&current, live.regs[i]) {
+                new = Some(Vec::new());
+            }
+            else if late && let Some(moves) = values.take_from_registers(&current) {
+                new = Some(moves);
+            }
+            match &new {
+                Some(insns) => insns.iter().for_each(|insn| values.execute(insn)),
+                None => values.execute(&current)
+            }
+            if let Some(mut insns) = new {
+                changed = true;
+                self.items[i] = match insns.len() {
+                    0 => Item::Note(String::new()),
+                    1 => Item::Op(insns.remove(0)),
+                    _ => {
+                        // both halves of a pair: there is no room for the second one yet
+                        let second = insns.pop().unwrap();
+                        self.pending.push((i + 1, second));
+                        Item::Op(insns.remove(0))
+                    }
+                };
+            }
+        }
+        for (at, insn) in std::mem::take(&mut self.pending).into_iter().rev() {
+            self.items.insert(at, Item::Op(insn));
+        }
+        changed
+    }
+
+    /// Forget what computes something nobody needs
+    fn remove_useless(&mut self) -> bool {
+        let live = self.liveness();
+        let mut i = 0;
+        let before = self.items.len();
+        self.items.retain(|item| {
+            let at = i;
+            i += 1;
+            let Item::Op(op) = item
+            else {
+                return true;
+            };
+            if op.has_effects() || op.effects().1 & live.regs[at] != 0 {
+                return true;
+            }
+            matches!(op.variable(), Some((var, mask, true)) if live.mask(at, var) & mask != 0)
+        });
+        self.items.len() != before
+    }
+
+    // ------------------------------------------------------------- jumps
+
+    fn jumps(&mut self) {
+        for _ in 0..8 {
+            let places = labels(&self.items);
+            let first_op = |mut i: usize| {
+                while matches!(
+                    self.items.get(i),
+                    Some(Item::Label(_) | Item::Note(_) | Item::Mark(_))
+                ) {
+                    i += 1;
+                }
+                i
+            };
+            let mut changes: Vec<(usize, Option<Insn>)> = Vec::new();
+            for (i, item) in self.items.iter().enumerate() {
+                let Item::Op(op) = item
+                else {
+                    continue;
+                };
+                if op.op != "jp" {
+                    continue;
+                }
+                let Some(target) = op.target()
+                else {
+                    continue;
+                };
+                let next = first_op(i + 1);
+                let there = first_op(places[&target]);
+                if next == there {
+                    changes.push((i, None));
+                    continue;
+                }
+                match self.items.get(there) {
+                    // a jump to a jump
+                    Some(Item::Op(other))
+                        if other.op == "jp"
+                            && other.args.len() == 1
+                            && other.target().is_some_and(|t| t != target) =>
+                    {
+                        let mut new = op.clone();
+                        *new.args.last_mut().unwrap() = other.args[0].clone();
+                        changes.push((i, Some(new)));
+                        continue;
+                    },
+                    Some(Item::Op(other)) if other.op == "ret" && op.args.len() == 1 => {
+                        changes.push((i, Some(other.clone())));
+                        continue;
+                    },
+                    _ => {}
+                }
+                // over a jump
+                if let Some(Arg::If(condition)) = op.args.first()
+                    && let Some(Item::Op(other)) = self.items.get(i + 1)
+                    && other.op == "jp"
+                    && other.args.len() == 1
+                    && other.target().is_some()
+                    && first_op(i + 2) == there
+                {
+                    let inverse = match *condition {
+                        "z" => "nz",
+                        "nz" => "z",
+                        "c" => "nc",
+                        _ => "c"
+                    };
+                    let new = Insn::new("jp", vec![Arg::If(inverse), other.args[0].clone()]);
+                    changes.push((i, Some(new)));
+                    changes.push((i + 1, None));
+                }
+            }
+            let mut done = vec![false; self.items.len()];
+            for (i, new) in &changes {
+                // both may concern the same jump
+                if std::mem::replace(&mut done[*i], true) {
+                    continue;
+                }
+                self.items[*i] = match new {
+                    Some(insn) => Item::Op(insn.clone()),
+                    None => Item::Note(String::new())
+                };
+            }
+            // what nothing reaches
+            let used: std::collections::HashSet<Label> = self
+                .items
+                .iter()
+                .filter_map(|item| {
+                    match item {
+                        Item::Op(op) => op.target(),
+                        _ => None
+                    }
+                })
+                .collect();
+            let before = self.items.len();
+            let mut reached = true;
+            self.items.retain(|item| {
+                match item {
+                    Item::Label(l) => {
+                        reached |= used.contains(l);
+                        used.contains(l)
+                    },
+                    Item::Opaque(_) => {
+                        reached = true;
+                        true
+                    },
+                    Item::Note(text) => !text.is_empty(),
+                    Item::Mark(_) => reached,
+                    Item::Op(op) => {
+                        let keep = reached;
+                        if op.is_final() {
+                            reached = false;
+                        }
+                        keep
+                    }
+                }
+            });
+            if changes.is_empty() && self.items.len() == before {
+                break;
+            }
+        }
+    }
+
+    /// `call` then `ret`: a jump is enough
+    fn tail_calls(&mut self) {
+        for i in 1..self.items.len() {
+            if !matches!(&self.items[i], Item::Op(op) if op.op == "ret") {
+                continue;
+            }
+            let Item::Op(call) = &mut self.items[i - 1]
+            else {
+                continue;
+            };
+            // the address of the others is written in the instruction
+            if call.op != "call" || call.args[0] == Arg::Imm("0".into()) {
+                continue;
+            }
+            call.op = "jp";
+            self.items[i] = Item::Note(String::new());
+        }
+        self.items
+            .retain(|i| !matches!(i, Item::Note(text) if text.is_empty()));
+    }
+}
+
+/// The registers that give or receive the bytes of the variable
+fn other_bytes(op: &Insn, mask: u8) -> [Option<R8>; 2] {
+    if op.op != "ld" {
+        return [None, None];
+    }
+    let other = op
+        .args
+        .iter()
+        .find(|a| !matches!(a, Arg::Var(..)))
+        .expect("a register");
+    match other {
+        Arg::R(r) if mask == 2 => [None, Some(*r)],
+        Arg::R(r) => [Some(*r), None],
+        Arg::P(p) => [Some(p.low()), Some(p.high())],
+        _ => [None, None]
+    }
+}
+
+// ---------------------------------------------------------------- values
+
+/// What is in a byte
+#[derive(Clone, Debug, PartialEq)]
+enum Value {
+    Number(u8),
+    /// A byte of an address
+    Low(String),
+    High(String),
+    /// Something else, that has this number
+    Unknown(usize)
+}
+
+#[derive(Default)]
+struct Values {
+    regs: [Option<Value>; 7],
+    bytes: HashMap<(usize, u8), Value>,
+    /// The byte the zero and sign flags are about
+    tested: Option<Value>,
+    /// The carry is 0
+    no_carry: bool,
+    /// A copy, and the register it comes from
+    copies: [Option<R8>; 7],
+    stack: Vec<[Option<Value>; 2]>,
+    count: usize
+}
+
+/// Both bytes of an immediate word, the lowest first
+fn immediate(text: &str) -> [Value; 2] {
+    match text.parse::<i32>() {
+        Ok(n) => [Value::Number(n as u8), Value::Number((n >> 8) as u8)],
+        Err(_) => [Value::Low(text.to_owned()), Value::High(text.to_owned())]
+    }
+}
+
+fn immediate_byte(text: &str) -> Option<Value> {
+    text.parse::<i32>().ok().map(|n| Value::Number(n as u8))
+}
+
+impl Values {
+    fn forget(&mut self) {
+        let count = self.count;
+        *self = Self {
+            count,
+            ..Default::default()
+        };
+    }
+
+    fn new_value(&mut self) -> Value {
+        self.count += 1;
+        Value::Unknown(self.count)
+    }
+
+    fn reg(&mut self, r: R8) -> Value {
+        if let Some(value) = &self.regs[r.index()] {
+            return value.clone();
+        }
+        let value = self.new_value();
+        self.regs[r.index()] = Some(value.clone());
+        value
+    }
+
+    fn byte(&mut self, var: usize, byte: u8) -> Value {
+        if let Some(value) = self.bytes.get(&(var, byte)) {
+            return value.clone();
+        }
+        let value = self.new_value();
+        self.bytes.insert((var, byte), value.clone());
+        value
+    }
+
+    fn set(&mut self, r: R8, value: Option<Value>) {
+        self.regs[r.index()] = value;
+        self.copies[r.index()] = None;
+        for copy in &mut self.copies {
+            if *copy == Some(r) {
+                *copy = None;
+            }
+        }
+    }
+
+    /// The bytes a `ld` gives, the lowest first. The second one is for the pairs.
+    fn loaded(&mut self, op: &Insn) -> [Option<Value>; 2] {
+        let is_pair = op.args.iter().any(|a| matches!(a, Arg::P(_)));
+        match &op.args[1] {
+            Arg::R(r) => [Some(self.reg(*r)), None],
+            Arg::P(p) if p.has_halves() => [Some(self.reg(p.low())), Some(self.reg(p.high()))],
+            Arg::Imm(text) if is_pair => immediate(text).map(Some),
+            Arg::Imm(text) => [immediate_byte(text), None],
+            Arg::Var(v, _) if is_pair => [Some(self.byte(*v, 0)), Some(self.byte(*v, 1))],
+            Arg::Var(v, offset) => [Some(self.byte(*v, *offset)), None],
+            _ => [None, None]
+        }
+    }
+
+    /// Whether everything is already as the instruction would leave it. `needed` are
+    /// the registers used after.
+    fn is_useless(&mut self, op: &Insn, needed: Regs) -> bool {
+        if op.keep {
+            return false;
+        }
+        match (op.op, op.args.as_slice()) {
+            ("ld", [to, _]) => {
+                let [low, high] = self.loaded(op);
+                let Some(low) = low
+                else {
+                    return false;
+                };
+                match to {
+                    Arg::R(r) => self.regs[r.index()].as_ref() == Some(&low),
+                    Arg::P(p) if p.has_halves() => {
+                        self.regs[p.low().index()].as_ref() == Some(&low)
+                            && high.is_some()
+                            && self.regs[p.high().index()] == high
+                    },
+                    Arg::Var(v, offset) => {
+                        match high {
+                            Some(high) => {
+                                self.bytes.get(&(*v, 0)) == Some(&low)
+                                    && self.bytes.get(&(*v, 1)) == Some(&high)
+                            },
+                            None => self.bytes.get(&(*v, *offset)) == Some(&low)
+                        }
+                    },
+                    _ => false
+                }
+            },
+            // the flags are already about A
+            ("or" | "and", [Arg::R(R8::A)]) => {
+                let tested = self.tested.is_some() && self.tested == self.regs[0];
+                (needed & FC == 0 || self.no_carry) && (needed & FZ == 0 || tested)
+            },
+            ("xor", [Arg::R(R8::A)]) => {
+                needed & FLAGS == 0 && self.regs[0] == Some(Value::Number(0))
+            },
+            _ => false
+        }
+    }
+
+    /// Operands that are copies of a register: use it
+    fn better_operands(&self, op: &Insn) -> Option<Insn> {
+        let original = |r: R8| self.copies[r.index()];
+        let pair = |p: Pair| {
+            if !p.has_halves() {
+                return None;
+            }
+            let (high, low) = (original(p.high())?, original(p.low())?);
+            [Pair::BC, Pair::DE, Pair::HL]
+                .into_iter()
+                .find(|o| o.high() == high && o.low() == low)
+        };
+        let mut new = op.clone();
+        match (op.op, op.args.as_slice()) {
+            ("ld", [Arg::R(_) | Arg::Ind(Pair::HL), Arg::R(r)]) => {
+                new.args[1] = original(*r)?.into();
+            },
+            ("ld", [Arg::R(R8::A), Arg::Ind(p)]) => new.args[1] = Arg::Ind(pair(*p)?),
+            ("ld", [Arg::Mem(_), Arg::P(p)]) if *p != Pair::HL => {
+                new.args[1] = pair(*p)?.into();
+            },
+            ("ld", [Arg::Ind(p), Arg::R(R8::A)]) => new.args[0] = Arg::Ind(pair(*p)?),
+            ("add" | "sbc", [Arg::P(Pair::HL), Arg::P(p)]) if *p != Pair::HL => {
+                new.args[1] = pair(*p)?.into();
+            },
+            ("sub" | "and" | "or" | "xor" | "cp", [Arg::R(r)]) if *r != R8::A => {
+                new.args[0] = original(*r)?.into();
+            },
+            ("add" | "sbc", [Arg::R(R8::A), Arg::R(r)]) if *r != R8::A => {
+                let from = original(*r)?;
+                if op.op == "sbc" && from == R8::A {
+                    return None;
+                }
+                new.args[1] = from.into();
+            },
+            _ => return None
+        }
+        // `or a` and the others with A have another meaning
+        if matches!(new.op, "sub" | "xor" | "and" | "or" | "cp") && new.args[0] == Arg::R(R8::A) {
+            return None;
+        }
+        (new != *op).then_some(new)
+    }
+
+    /// The same bytes, from the registers that have them
+    fn take_from_registers(&mut self, op: &Insn) -> Option<Vec<Insn>> {
+        if op.keep || op.op != "ld" || !matches!(op.args[1], Arg::Var(..) | Arg::Imm(_)) {
+            return None;
+        }
+        let loaded = self.loaded(op);
+        let holder = |value: &Option<Value>, except: &[R8]| {
+            let value = value.as_ref()?;
+            (0..7)
+                .map(R8)
+                .find(|r| !except.contains(r) && self.regs[r.index()].as_ref() == Some(value))
+        };
+        match &op.args[0] {
+            Arg::R(r) => Some(vec![Insn::ld(*r, holder(&loaded[0], &[*r])?)]),
+            Arg::P(p) if p.has_halves() => {
+                let (high, low) = (p.high(), p.low());
+                let same = |r: R8, value: &Option<Value>| {
+                    value.is_some() && self.regs[r.index()] == *value
+                };
+                let one = |r: R8, value: &Option<Value>| {
+                    match holder(value, &[high, low]) {
+                        Some(from) => Some(Insn::ld(r, from)),
+                        None => {
+                            match value {
+                                Some(Value::Number(n)) => {
+                                    Some(Insn::ld(r, Arg::Imm(n.to_string())))
+                                },
+                                _ => None
+                            }
+                        },
+                    }
+                };
+                if same(high, &loaded[1]) {
+                    return Some(vec![one(low, &loaded[0])?]);
+                }
+                if same(low, &loaded[0]) {
+                    return Some(vec![one(high, &loaded[1])?]);
+                }
+                Some(vec![
+                    Insn::ld(high, holder(&loaded[1], &[high, low])?),
+                    Insn::ld(low, holder(&loaded[0], &[high, low])?),
+                ])
+            },
+            _ => None
+        }
+    }
+
+    fn execute(&mut self, op: &Insn) {
+        let (_, writes) = op.effects();
+        if writes & FC != 0 {
+            self.no_carry = matches!(op.op, "and" | "or" | "xor");
+        }
+        match (op.op, op.args.as_slice()) {
+            ("ld", [to, from]) => {
+                let [low, high] = self.loaded(op);
+                let through_hl = op.through_hl();
+                if through_hl {
+                    self.set(R8(5), None);
+                    self.set(R8(6), None);
+                }
+                match to {
+                    Arg::R(r) => {
+                        let low = low.or_else(|| Some(self.new_value()));
+                        self.set(*r, low);
+                        if let Arg::R(from) = from {
+                            let origin = self.copies[from.index()].unwrap_or(*from);
+                            self.copies[r.index()] = (origin != *r).then_some(origin);
+                        }
+                    },
+                    Arg::P(p) if p.has_halves() => {
+                        self.set(p.low(), low);
+                        self.set(p.high(), high);
+                    },
+                    Arg::Var(v, offset) => {
+                        match (low, high) {
+                            (Some(low), Some(high)) => {
+                                self.bytes.insert((*v, 0), low);
+                                self.bytes.insert((*v, 1), high);
+                            },
+                            (Some(low), None) => {
+                                self.bytes.insert((*v, *offset), low);
+                            },
+                            _ => {
+                                self.bytes.remove(&(*v, 0));
+                                self.bytes.remove(&(*v, 1));
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+                return;
+            },
+            ("ex", _) => {
+                for (a, b) in [(3, 5), (4, 6)] {
+                    let (x, y) = (self.reg(R8(a)), self.reg(R8(b)));
+                    self.set(R8(a), Some(y));
+                    self.set(R8(b), Some(x));
+                }
+                return;
+            },
+            ("push", [Arg::P(p)]) => {
+                let halves = match p {
+                    Pair::AF => [Some(self.reg(R8::A)), None],
+                    p if p.has_halves() => [Some(self.reg(p.high())), Some(self.reg(p.low()))],
+                    _ => [None, None]
+                };
+                self.stack.push(halves);
+                return;
+            },
+            ("pop", [Arg::P(p)]) => {
+                let [high, low] = self.stack.pop().unwrap_or_default();
+                match p {
+                    Pair::AF => {
+                        self.set(R8::A, high);
+                        self.tested = None;
+                    },
+                    p if p.has_halves() => {
+                        self.set(p.high(), high);
+                        self.set(p.low(), low);
+                    },
+                    _ => {}
+                }
+                return;
+            },
+            ("xor" | "sub", [Arg::R(R8::A)]) => {
+                self.set(R8::A, Some(Value::Number(0)));
+                self.tested = Some(Value::Number(0));
+                return;
+            },
+            ("or" | "and", [Arg::R(R8::A)]) => {
+                self.tested = Some(self.reg(R8::A));
+                return;
+            },
+            _ => {}
+        }
+        for r in (0..7).map(R8) {
+            if writes & r.bit() != 0 {
+                self.set(r, None);
+            }
+        }
+        if writes & FZ != 0 {
+            self.tested = None;
+            let about = match (op.op, op.args.as_slice()) {
+                ("inc" | "dec", [Arg::R(r)]) => Some(*r),
+                ("sla" | "sra" | "srl" | "rr", [Arg::R(r)]) => Some(*r),
+                ("add" | "sbc", [Arg::R(r), _]) => Some(*r),
+                ("sub" | "and" | "or" | "xor", _) | ("neg", _) => Some(R8::A),
+                _ => None
+            };
+            if let Some(r) = about {
+                self.tested = Some(self.reg(r));
+            }
+        }
+    }
+}
+
+// --------------------------------------------------------------- rewrites
+
+/// The instructions of a window
+struct Window<'a> {
+    ops: Vec<(usize, &'a Insn)>
+}
+
+fn r(op: &Insn, i: usize) -> Option<R8> {
+    match op.args.get(i) {
+        Some(Arg::R(r)) => Some(*r),
+        _ => None
+    }
+}
+
+/// `ld r,r'`
+fn copy(op: &Insn) -> Option<(R8, R8)> {
+    (op.op == "ld").then(|| Some((r(op, 0)?, r(op, 1)?)))?
+}
+
+/// A pair copied to another by its halves, in any order
+fn pair_copy(a: &Insn, b: &Insn) -> Option<(Pair, Pair)> {
+    let (a, b) = (copy(a)?, copy(b)?);
+    for to in [Pair::BC, Pair::DE, Pair::HL] {
+        for from in [Pair::BC, Pair::DE, Pair::HL] {
+            let (high, low) = ((to.high(), from.high()), (to.low(), from.low()));
+            if to != from && ((a, b) == (high, low) || (a, b) == (low, high)) {
+                return Some((to, from));
+            }
+        }
+    }
+    None
+}
+
+fn on_pair(op: &Insn, name: &str) -> Option<Pair> {
+    match op.args.first() {
+        Some(Arg::P(p)) if op.op == name => Some(*p),
+        _ => None
+    }
+}
+
+fn copies(to: Pair, from: Pair) -> [Insn; 2] {
+    [
+        Insn::ld(to.high(), from.high()),
+        Insn::ld(to.low(), from.low())
+    ]
+}
+
+impl Optimiser {
+    /// Replace some sequences by shorter ones
+    fn rewrite(&mut self, late: bool) -> bool {
+        let live = self.liveness();
+        let mut changed = false;
+        let mut i = 0;
+        while i < self.items.len() {
+            let mut window = Window { ops: Vec::new() };
+            for (j, item) in self.items.iter().enumerate().skip(i) {
+                match item {
+                    Item::Op(op) => {
+                        window.ops.push((j, op));
+                        if window.ops.len() == 8 {
+                            break;
+                        }
+                    },
+                    // only a comment can be there
+                    Item::Note(_) => {
+                        if window.ops.is_empty() {
+                            break;
+                        }
+                    },
+                    _ => break
+                }
+            }
+            if let Some((count, new)) = window.better(&live, late) {
+                let places: Vec<usize> = window.ops[..count].iter().map(|(j, _)| *j).collect();
+                debug_assert!(new.len() <= count);
+                let mut new = new.into_iter();
+                for place in &places {
+                    self.items[*place] = match new.next() {
+                        Some(insn) => Item::Op(insn),
+                        None => Item::Note(String::new())
+                    };
+                }
+                changed = true;
+                i = places.last().unwrap() + 1;
+            }
+            else {
+                i += 1;
+            }
+        }
+        changed
+    }
+}
+
+impl Window<'_> {
+    /// How many instructions to replace, and by what: never by more
+    fn better(&self, live: &Liveness, late: bool) -> Option<(usize, Vec<Insn>)> {
+        let op = |i: usize| self.ops.get(i).map(|(_, op)| *op);
+        // not needed after the first `n` instructions
+        let dead = |regs: Regs, n: usize| live.regs[self.ops[n - 1].0] & regs == 0;
+        let first = op(0)?;
+        let second = op(1)?;
+        if first.keep || second.keep {
+            return None;
+        }
+
+        // read again what has just been written
+        if first.op == "ld"
+            && second.op == "ld"
+            && matches!(first.args[0], Arg::Mem(_))
+            && matches!(first.args[1], Arg::R(_) | Arg::P(_))
+            && first.args[0] == second.args[1]
+            && first.args[1] == second.args[0]
+        {
+            return Some((2, vec![first.clone()]));
+        }
+
+        // x = *p++, and *p++ = x, as the front end writes them
+        if let (Some(third), Some(fourth), Some(fifth)) = (op(2), op(3), op(4))
+            && let ("ld", [Arg::P(Pair::HL), Arg::Var(p, 0)]) = (first.op, first.args.as_slice())
+            && let ("ld", [Arg::Var(t, 0), Arg::P(Pair::HL)]) = (second.op, second.args.as_slice())
+            && matches!(
+                on_pair(third, "inc").or(on_pair(third, "dec")),
+                Some(Pair::HL)
+            )
+            && let ("ld", [Arg::Var(q, 0), Arg::P(Pair::HL)]) = (fourth.op, fourth.args.as_slice())
+            && let ("ld", [Arg::P(Pair::HL), Arg::Var(u, 0)]) = (fifth.op, fifth.args.as_slice())
+            && p == q
+            && t == u
+            && p != t
+        {
+            let forgotten = |n: usize| live.mask(self.ops[n - 1].0, *t) == 0;
+            let uses_hl = |op: &Insn| {
+                op.op == "ld"
+                    && match op.args.as_slice() {
+                        [Arg::R(r), Arg::Ind(Pair::HL)] => r.bit() & (H | L) == 0,
+                        [Arg::Ind(Pair::HL), Arg::R(r)] => r.bit() & (H | L) == 0,
+                        [Arg::Ind(Pair::HL), Arg::Imm(_)] => true,
+                        _ => false
+                    }
+            };
+            let result = |between: Option<&Insn>, access: &Insn| {
+                let mut new = vec![first.clone()];
+                new.extend(between.cloned());
+                new.extend([access.clone(), third.clone(), fourth.clone()]);
+                new
+            };
+            if let Some(access) = op(5)
+                && uses_hl(access)
+                && dead(H | L, 6)
+                && forgotten(6)
+            {
+                return Some((6, result(None, access)));
+            }
+            if let (Some(between), Some(access)) = (op(5), op(6))
+                && uses_hl(access)
+                && between.op == "ld"
+                && r(between, 0) == Some(R8::A)
+                && between.effects().0 & (H | L) == 0
+                // it is the variable that changes
+                && between.variable().is_none_or(|(v, ..)| v != *p && v != *t)
+                && dead(H | L, 7)
+                && forgotten(7)
+            {
+                return Some((7, result(Some(between), access)));
+            }
+            if forgotten(5) {
+                let back = if third.op == "inc" { "dec" } else { "inc" };
+                return Some((
+                    5,
+                    vec![
+                        first.clone(),
+                        third.clone(),
+                        fourth.clone(),
+                        Insn::new(back, vec![Pair::HL.into()]),
+                    ]
+                ));
+            }
+        }
+
+        // n--, the old value being used
+        if let (Some(third), Some(fourth), Some((home, R8::A))) =
+            (op(2), op(3), op(2).and_then(copy))
+            && let Some((kept, R8::A)) = copy(first)
+            && matches!(second.op, "inc" | "dec")
+            && r(second, 0) == Some(R8::A)
+            && copy(fourth) == Some((R8::A, kept))
+            && home != kept
+            && dead(kept.bit(), 4)
+        {
+            debug_assert!(third.op == "ld");
+            return Some((
+                4,
+                vec![
+                    Insn::ld(home, R8::A),
+                    Insn::new(second.op, vec![home.into()]),
+                ]
+            ));
+        }
+
+        // the same when it stays in memory
+        if let (Some(third), Some(fourth)) = (op(2), op(3))
+            && let Some((kept, R8::A)) = copy(first)
+            && matches!(second.op, "inc" | "dec")
+            && r(second, 0) == Some(R8::A)
+            && third.op == "ld"
+            && third.args[0].is_memory()
+            && third.args[1] == Arg::R(R8::A)
+            && copy(fourth) == Some((R8::A, kept))
+            && dead(kept.bit(), 4)
+        {
+            let back = if second.op == "inc" { "dec" } else { "inc" };
+            return Some((
+                4,
+                vec![
+                    second.clone(),
+                    third.clone(),
+                    Insn::new(back, vec![R8::A.into()]),
+                ]
+            ));
+        }
+
+        // a constant through HL
+        if let (Some(third), Some(Arg::Imm(_))) = (op(2), first.args.get(1))
+            && first.op == "ld"
+            && first.args[0] == Arg::P(Pair::HL)
+            && let Some((to, Pair::HL)) = pair_copy(second, third)
+            && dead(H | L, 3)
+        {
+            return Some((1 + 2, vec![Insn::ld(to, first.args[1].clone())]));
+        }
+
+        // through a register for nothing
+        if let ("ld", Some(through)) = (first.op, r(first, 0))
+            && matches!(first.args[1], Arg::R(_) | Arg::Imm(_) | Arg::Ind(Pair::HL))
+            && second.op == "ld"
+            && second.args[1] == Arg::R(through)
+            && second.args[0] != Arg::R(through)
+            && dead(through.bit(), 2)
+        {
+            let to_register = second.args[0].is_reg();
+            let to_hl = second.args[0] == Arg::Ind(Pair::HL) && through.bit() & (H | L) == 0;
+            if to_register || (to_hl && !matches!(first.args[1], Arg::Ind(_))) {
+                let new = Insn::new("ld", vec![second.args[0].clone(), first.args[1].clone()]);
+                return Some((2, vec![new]));
+            }
+        }
+
+        // a counter that is in a register
+        if let (Some((R8::A, from)), Some(third)) = (copy(first), op(2))
+            && matches!(second.op, "inc" | "dec")
+            && r(second, 0) == Some(R8::A)
+            && copy(third) == Some((from, R8::A))
+        {
+            let mut new = vec![Insn::new(second.op, vec![from.into()])];
+            if !dead(A, 3) {
+                new.push(Insn::ld(R8::A, from));
+            }
+            return Some((3, new));
+        }
+        if let Some((to, from)) = pair_copy(first, second) {
+            // the same for a pair, that may be used once before
+            let mut n = 2;
+            let between = op(2).and_then(|between| {
+                let (reads, writes) = between.effects();
+                let pointer = Arg::Ind(to);
+                let mut between = between.clone();
+                if between.target().is_some()
+                    || matches!(between.op, "call" | "ret" | "push" | "pop" | "ldi" | "ldir")
+                    || (writes & (to.bits() | from.bits())) != 0
+                {
+                    return None;
+                }
+                if reads & to.bits() == 0 {
+                    return Some(between);
+                }
+                let through_a = between.op == "ld"
+                    && between.args.contains(&pointer)
+                    && between.args.contains(&Arg::R(R8::A));
+                let arg = between.args.iter_mut().find(|a| **a == pointer)?;
+                *arg = Arg::Ind(from);
+                through_a.then_some(between)
+            });
+            if between.is_some() {
+                n += 1;
+            }
+            let start = n;
+            while let Some(op) = op(n)
+                && matches!(on_pair(op, "inc").or(on_pair(op, "dec")), Some(p) if p == to)
+            {
+                n += 1;
+            }
+            if n > start
+                && let (Some(a), Some(b)) = (op(n), op(n + 1))
+                && pair_copy(a, b) == Some((from, to))
+            {
+                let mut new: Vec<Insn> = between.into_iter().collect();
+                new.extend((start..n).map(|i| Insn::new(op(i).unwrap().op, vec![from.into()])));
+                if !dead(to.bits(), n + 2) {
+                    new.extend(copies(to, from));
+                }
+                return Some((n + 2, new));
+            }
+            if let Some(third) = op(2)
+                && to == Pair::DE
+                && from != Pair::DE
+                && third.op == "add"
+                && third.args == [Arg::P(Pair::HL), Arg::P(Pair::DE)]
+                && dead(D | E, 3)
+            {
+                return Some((
+                    3,
+                    vec![Insn::new("add", vec![Pair::HL.into(), from.into()])]
+                ));
+            }
+            // the other one is loaded, and the order does not matter
+            if let (Some(third), Some(fourth)) = (op(2), op(3))
+                && to == Pair::HL
+                && third.op == "ld"
+                && third.args[0] == Arg::P(Pair::DE)
+                && matches!(third.args[1], Arg::Imm(_) | Arg::Mem(_) | Arg::Var(..))
+                && from != Pair::DE
+                && fourth.op == "add"
+                && fourth.args == [Arg::P(Pair::HL), Arg::P(Pair::DE)]
+                && !third.keep
+                && dead(D | E, 4)
+            {
+                return Some((
+                    4,
+                    vec![
+                        Insn::ld(Pair::HL, third.args[1].clone()),
+                        Insn::new("add", vec![Pair::HL.into(), from.into()]),
+                    ]
+                ));
+            }
+            if late
+                && matches!((to, from), (Pair::HL, Pair::DE) | (Pair::DE, Pair::HL))
+                && dead(from.bits(), 2)
+            {
+                return Some((
+                    2,
+                    vec![Insn::new("ex", vec![Pair::DE.into(), Pair::HL.into()])]
+                ));
+            }
+        }
+        None
+    }
+}

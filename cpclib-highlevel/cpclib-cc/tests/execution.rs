@@ -447,7 +447,8 @@ void main(void) {
     ] {
         assert!(!asm.contains(gone), "{gone} is in:\n{asm}");
     }
-    for kept in ["impure:", "call wait", "call endless"] {
+    // what waits still does, wherever its code is
+    for kept in ["(global)", "void wait(", "unsigned endless("] {
         assert!(asm.contains(kept), "{kept} is not in:\n{asm}");
     }
 }

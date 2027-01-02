@@ -32,8 +32,10 @@ extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
 - `__reg(r)` gives the register of an argument and `__returns(r)` the one of the
   result (`carry` and `zero` are possible). The call is the loading of the
   registers and a `call`: there is no wrapper.
-- `__clobbers` is only read for now: the generated code keeps nothing in registers
-  during a call.
+- `__clobbers(r, ...)` says which registers the routine modifies, besides its arguments,
+  its result and the flags, which are always supposed to be. The C code may then keep
+  its variables in the other ones during the call, so nothing must be forgotten. Without
+  `__clobbers`, everything is supposed to be modified.
 - `__nops(n)` is verified by BASM, from the label to the local label `.end` the
   routine has to define.
 - Without `__reg`, the first word is in `hl`, the next ones in `de` and `bc`; the
@@ -152,7 +154,21 @@ It can call other C functions, but neither assembly nor the firmware. An access 
 of an array, or to a variable that has no value yet, is an error. `--no-opt` disables
 the evaluation of ordinary calls, not these functions.
 
-`inline` is accepted, but functions are not inlined yet: use a macro.
+## Registers and inlining
+
+The local variables are in registers when there is one that is free, and the others in
+memory. The code is at its best when a loop has few variables.
+
+- Small functions, and those called once if they are not too big, are copied where they
+  are called. `inline` asks it for a bigger one. Recursive functions and those with
+  `__asm` never are, nor those with loops or conditions when the call itself depends on
+  a condition inside an expression, as in `a && f(b)`.
+- A variable that your assembly names (`draw.x`) stays in memory, and its function is
+  not copied.
+- Global variables, arrays and what pointers give are always read and written in memory,
+  where the source does it. `volatile` also keeps a local variable in memory, and the
+  reads whose result is not used.
+- `--no-opt` disables all of it, to compare.
 
 ## What is not supported
 
@@ -164,8 +180,7 @@ given to a function or returned by value (give their address). `int` has 16 bits
   (they are saved around the calls), except when the address of a local variable
   is taken: this is refused. A C function must not be called by an assembly routine
   that it has called, while it is already running: the compiler does not see that.
-- `const` is not enforced, and `volatile` is ignored: every access written in C is
-  done, except a value that is read and not used.
+- `const` is not enforced.
 - The compiler stops at the first error.
 
 ## Tests

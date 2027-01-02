@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use cpclib_c_front::build::{bin, constant};
@@ -9,34 +9,217 @@ use cpclib_c_front::ir::{
 };
 use cpclib_c_preproc::{Loc, Sources};
 
-use crate::emit::{Emitter, address};
+use crate::emit::address;
+use crate::machine::{self, ALL, Arg, Insn, Item, Names, Regs};
+use crate::optimise::{Optimiser, Variable};
+use crate::runtime;
 
 struct Generator<'a> {
     function: &'a Function,
     /// The functions that are in the same bank
     neighbours: &'a HashSet<Sym>,
-    out: Emitter,
+    items: Vec<Item>,
     runtime: &'a mut BTreeSet<&'static str>,
+    /// The registers that the functions already written modify
+    clobbers: &'a HashMap<Sym, Regs>,
     nb_labels: usize,
     calls_by_pointer: usize
+}
+
+/// A function, once written
+pub(crate) struct Written {
+    pub text: String,
+    /// The registers it modifies
+    pub clobbers: Regs,
+    /// Its variables that are not in memory
+    pub gone: HashSet<Sym>
+}
+
+struct FunctionNames<'a> {
+    function: &'a str,
+    variables: Vec<Variable>
+}
+
+impl Names for FunctionNames<'_> {
+    /// With the name of the function: `basmopt` looks for a bare `.label` in the
+    /// last function of the file
+    fn label(&self, label: Label) -> String {
+        format!("{}.__{label}", self.function)
+    }
+
+    fn variable(&self, variable: usize) -> &str {
+        &self.variables[variable].name
+    }
 }
 
 pub(crate) fn generate(
     function: &Function,
     neighbours: &HashSet<Sym>,
     sources: &Sources,
-    runtime: &mut BTreeSet<&'static str>
-) -> String {
+    runtime: &mut BTreeSet<&'static str>,
+    clobbers: &HashMap<Sym, Regs>,
+    optimised: bool
+) -> Written {
     let mut generator = Generator {
         function,
         neighbours,
-        out: Emitter::default(),
+        items: Vec::new(),
         runtime,
+        clobbers,
         nb_labels: function.nb_labels,
         calls_by_pointer: 0
     };
     generator.function(sources);
-    generator.out.text
+    let mut items = generator.items;
+    let mut names = FunctionNames {
+        function: &function.name,
+        variables: Vec::new()
+    };
+    let mut gone = HashSet::new();
+    if optimised {
+        names.variables = private_variables(function, &mut items);
+        let all = names.variables.len();
+        let mut optimiser = Optimiser {
+            items,
+            variables: names.variables,
+            result: match (function.interrupt, function.ret) {
+                (Some(_), _) => ALL,
+                (None, None) => 0,
+                (None, Some(Width::B)) => machine::A,
+                (None, Some(Width::W)) => machine::H | machine::L
+            },
+            pending: Vec::new()
+        };
+        optimiser.run();
+        items = optimiser.items;
+        names.variables = optimiser.variables;
+        let in_memory: HashSet<&str> = items
+            .iter()
+            .filter_map(|item| {
+                match item {
+                    Item::Op(op) => op.variable().map(|(v, ..)| &*names.variables[v].name),
+                    _ => None
+                }
+            })
+            .collect();
+        gone = names.variables[..all]
+            .iter()
+            .filter(|v| !in_memory.contains(&*v.name))
+            .map(|v| Sym::from(&*v.name))
+            .collect();
+    }
+    let clobbers = items
+        .iter()
+        .map(|item| {
+            match item {
+                Item::Op(op) => op.effects().1,
+                Item::Opaque(_) => ALL,
+                _ => 0
+            }
+        })
+        .fold(0, |all, one| all | one);
+    let name = if function.bank.is_some() {
+        banked_name(&function.name)
+    }
+    else {
+        function.name.to_string()
+    };
+    Written {
+        text: format!("\n{name}:\n{}", machine::write(&items, &names, optimised)),
+        clobbers,
+        gone
+    }
+}
+
+/// The variables that only the instructions of the function use, one or two bytes at
+/// a time. They are recognised in the instructions.
+fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
+    // those of a recursive function are also saved around its calls
+    if is_recursive(function) {
+        return Vec::new();
+    }
+    let from_callers: HashSet<&Sym> = function
+        .params
+        .iter()
+        .filter(|p| matches!(p.arg, ArgLoc::Slot(_)))
+        .map(|p| &p.var)
+        .collect();
+    let mut sizes: HashMap<&str, u16> = function
+        .locals
+        .iter()
+        .filter(|l| l.size <= 2 && !l.volatile && !from_callers.contains(&l.sym))
+        .map(|l| (&*l.sym, l.size))
+        .collect();
+    fn split(text: &str) -> (&str, Option<u16>) {
+        match text.split_once(['+', '-']) {
+            None => (text, Some(0)),
+            Some((name, offset)) => {
+                (
+                    name,
+                    offset
+                        .parse()
+                        .ok()
+                        .filter(|_| text.as_bytes()[name.len()] == b'+')
+                )
+            },
+        }
+    }
+    for item in items.iter() {
+        let Item::Op(op) = item
+        else {
+            continue;
+        };
+        let size = if op.args.iter().any(|a| matches!(a, Arg::P(_))) {
+            2
+        }
+        else {
+            1
+        };
+        for arg in &op.args {
+            match arg {
+                Arg::Imm(text) => {
+                    sizes.remove(split(text).0);
+                },
+                Arg::Mem(text) => {
+                    let (name, offset) = split(text);
+                    if let Some(total) = sizes.get(name)
+                        && offset.is_none_or(|offset| offset + size > *total)
+                    {
+                        sizes.remove(name);
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    let variables: Vec<Variable> = function
+        .locals
+        .iter()
+        .filter(|l| sizes.contains_key(&*l.sym))
+        .map(|l| {
+            Variable {
+                name: l.sym.to_string()
+            }
+        })
+        .collect();
+    let index: HashMap<&str, usize> = variables
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.name.as_str(), i))
+        .collect();
+    for item in items {
+        if let Item::Op(op) = item {
+            for arg in &mut op.args {
+                if let Arg::Mem(text) = arg
+                    && let (name, Some(offset)) = split(text)
+                    && let Some(i) = index.get(name)
+                {
+                    *arg = Arg::Var(*i, offset as u8);
+                }
+            }
+        }
+    }
+    variables
 }
 
 fn frame_size(function: &Function) -> u32 {
@@ -54,12 +237,12 @@ fn is_recursive(function: &Function) -> bool {
 }
 
 /// The variables of a function
-pub(crate) fn variables(function: &Function) -> String {
+pub(crate) fn variables(function: &Function, gone: &HashSet<Sym>) -> String {
     let mut out = String::new();
     if is_recursive(function) {
         let _ = writeln!(out, "{}.__frame:", function.name);
     }
-    for local in &function.locals {
+    for local in function.locals.iter().filter(|l| !gone.contains(&l.sym)) {
         let _ = writeln!(out, "{}: defs {}", local.sym, local.size);
     }
     // it is saved by words
@@ -82,6 +265,7 @@ fn fixed(e: &Expr) -> Option<String> {
 fn direct_word(e: &Expr) -> Option<String> {
     debug_assert_eq!(e.width, Width::W);
     match &e.kind {
+        Volatile(a) => direct_word(a),
         Load(a) => fixed(a).map(|a| format!("({a})")),
         _ => fixed(e)
     }
@@ -92,6 +276,7 @@ fn direct_byte(e: &Expr) -> Option<String> {
     debug_assert_eq!(e.width, Width::B);
     match &e.kind {
         Const(v) => Some(v.to_string()),
+        Volatile(a) => direct_byte(a),
         Load(a) => fixed(a).map(|a| format!("({a})")),
         _ => None
     }
@@ -114,7 +299,7 @@ fn halves(reg: Reg) -> (&'static str, &'static str) {
 
 impl Generator<'_> {
     fn op(&mut self, op: impl AsRef<str>) {
-        self.out.op(op);
+        self.items.push(Item::Op(Insn::parse(op.as_ref())));
     }
 
     fn label(&mut self) -> Label {
@@ -122,40 +307,53 @@ impl Generator<'_> {
         self.nb_labels - 1
     }
 
-    /// With the name of the function: `basmopt` looks for a bare `.label` in the
-    /// last function of the file
-    fn label_name(&self, label: Label) -> String {
-        format!("{}.__{label}", self.function.name)
-    }
-
     fn place(&mut self, label: Label) {
-        self.out.raw(format!("{}:", self.label_name(label)));
+        self.items.push(Item::Label(label));
     }
 
     fn jump(&mut self, label: Label) {
-        self.op(format!("jp {}", self.label_name(label)));
+        self.items
+            .push(Item::Op(Insn::new("jp", vec![Arg::To(label)])));
     }
 
-    fn jump_if(&mut self, condition: &str, label: Label) {
-        self.op(format!("jp {condition},{}", self.label_name(label)));
+    fn jump_if(&mut self, condition: &'static str, label: Label) {
+        let args = vec![Arg::If(condition), Arg::To(label)];
+        self.items.push(Item::Op(Insn::new("jp", args)));
+    }
+
+    fn call_to(&mut self, target: impl Into<String>, reads: Regs, writes: Regs) -> &mut Insn {
+        let mut call = Insn::new("call", vec![Arg::Imm(target.into())]);
+        call.reads = reads;
+        call.writes = writes;
+        self.items.push(Item::Op(call));
+        match self.items.last_mut() {
+            Some(Item::Op(call)) => call,
+            _ => unreachable!("it has just been added")
+        }
     }
 
     fn call_runtime(&mut self, name: &'static str) {
         self.runtime.insert(name);
-        self.op(format!("call {name}"));
+        let (reads, writes) = runtime::registers(name);
+        self.call_to(name, reads, writes);
+    }
+
+    /// What has just been written, from the item `start`, reads something volatile
+    fn keep_from(&mut self, start: usize) {
+        for item in &mut self.items[start..] {
+            if let Item::Op(op) = item {
+                op.keep |= op
+                    .args
+                    .iter()
+                    .any(|a| matches!(a, Arg::Mem(_) | Arg::Ind(_)));
+            }
+        }
     }
 
     // -------------------------------------------------------- statements
 
     fn function(&mut self, sources: &Sources) {
         let function = self.function;
-        self.out.raw("");
-        if function.bank.is_some() {
-            self.out.raw(format!("{}:", banked_name(&function.name)));
-        }
-        else {
-            self.out.raw(format!("{}:", function.name));
-        }
         let end = self.label();
         if let Some(interrupt) = function.interrupt {
             self.interrupt_registers(interrupt, "push");
@@ -226,8 +424,8 @@ impl Generator<'_> {
         let text = sources.line_text(loc);
         let name = &sources.get(loc.file).name;
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        self.out
-            .raw(format!("    ; {name}:{}: {text}", sources.line(loc)));
+        self.items
+            .push(Item::Note(format!("{name}:{}: {text}", sources.line(loc))));
     }
 
     fn used_labels(&self) -> BTreeSet<Label> {
@@ -297,11 +495,13 @@ impl Generator<'_> {
                 self.op("ldir");
             },
             Stmt::Asm(text) => {
-                self.out.raw("    ; noopt:begin");
+                let mut out = String::from("    ; noopt:begin\n");
                 for line in text.trim_matches(['\r', '\n']).lines() {
-                    self.out.raw(line.trim_end());
+                    out.push_str(line.trim_end());
+                    out.push('\n');
                 }
-                self.out.raw("    ; noopt:end");
+                out.push_str("    ; noopt:end\n");
+                self.items.push(Item::Opaque(out));
             },
             Stmt::Takeover => self.call_runtime("__rt_takeover"),
             Stmt::Release => self.call_runtime("__rt_release"),
@@ -339,6 +539,7 @@ impl Generator<'_> {
     fn effects(&mut self, e: &Expr) {
         match &e.kind {
             _ if e.is_pure() => {},
+            Volatile(_) => self.value(e),
             Assign(to, value) => self.assign(to, value, false),
             Copy { to, from, len } => self.copy(to, from, *len, false),
             Comma(a, b) => {
@@ -381,6 +582,12 @@ impl Generator<'_> {
 
     /// Needs nothing but the destination
     fn byte(&mut self, e: &Expr) {
+        if let Volatile(a) = &e.kind {
+            let start = self.items.len();
+            self.byte(a);
+            self.keep_from(start);
+            return;
+        }
         if is_const(e, 0) {
             self.op("xor a");
             return;
@@ -423,13 +630,19 @@ impl Generator<'_> {
                 self.effects(a);
                 self.byte(b);
             },
-            Const(_) | Addr(..) | SExt(_) | ZExt(_) | Copy { .. } => {
+            Const(_) | Addr(..) | SExt(_) | ZExt(_) | Copy { .. } | Volatile(_) => {
                 unreachable!("not a byte: {e:?}")
             }
         }
     }
 
     fn word(&mut self, e: &Expr) {
+        if let Volatile(a) = &e.kind {
+            let start = self.items.len();
+            self.word(a);
+            self.keep_from(start);
+            return;
+        }
         if let Some(direct) = direct_word(e) {
             self.op(format!("ld hl,{direct}"));
             return;
@@ -475,7 +688,14 @@ impl Generator<'_> {
                 self.effects(a);
                 self.word(b);
             },
-            Const(_) | Addr(..) | Trunc(_) | Cmp { .. } | And(..) | Or(..) | LNot(_) => {
+            Const(_)
+            | Addr(..)
+            | Trunc(_)
+            | Cmp { .. }
+            | And(..)
+            | Or(..)
+            | LNot(_)
+            | Volatile(_) => {
                 unreachable!("not a word: {e:?}")
             }
         }
@@ -711,12 +931,10 @@ impl Generator<'_> {
             self.byte(a);
             return value.to_string();
         }
-        if let Load(from) = &b.kind
-            && let Some(from) = fixed(from)
-        {
+        // HL is used if it stays in memory: see `Insn::through_hl`
+        if let Some(from) = direct_byte(b) {
             self.byte(a);
-            self.op(format!("ld hl,{from}"));
-            return "(hl)".into();
+            return from;
         }
         if let Load(from) = &b.kind
             && let Load(pointer) = &from.kind
@@ -814,7 +1032,8 @@ impl Generator<'_> {
                     _ => "srl a"
                 });
                 self.place(test);
-                self.op(format!("djnz {}", self.label_name(next)));
+                self.items
+                    .push(Item::Op(Insn::new("djnz", vec![Arg::To(next)])));
             }
         }
     }
@@ -1086,9 +1305,19 @@ impl Generator<'_> {
                 self.op(format!("cp {second}"));
             },
             Width::W => {
-                self.two_words(a, b);
-                self.op("or a");
-                self.op("sbc hl,de");
+                if let (CmpOp::Lt | CmpOp::Ge, Some(v)) = (op, b.as_const()) {
+                    // only the carry is needed
+                    self.word(a);
+                    self.op("ld a,l");
+                    self.op(format!("sub {}", v & 0xFF));
+                    self.op("ld a,h");
+                    self.op(format!("sbc a,{}", v >> 8));
+                }
+                else {
+                    self.two_words(a, b);
+                    self.op("or a");
+                    self.op("sbc hl,de");
+                }
             }
         }
         self.jump_if(
@@ -1120,20 +1349,53 @@ impl Generator<'_> {
             }
         }
         self.arguments(call);
+        let reads = call
+            .args
+            .iter()
+            .map(|(_, at)| {
+                match at {
+                    ArgLoc::Reg(reg) => registers(*reg),
+                    ArgLoc::Slot(_) => 0
+                }
+            })
+            .fold(0, |all, one| all | one);
+        let writes = match &call.clobbers {
+            None => ALL,
+            Some(regs) => {
+                let result = match call.ret {
+                    Some(RetLoc::Reg(reg)) => registers(reg),
+                    _ => 0
+                };
+                regs.iter()
+                    .fold(reads | result | machine::FLAGS, |all, reg| {
+                        all | registers(*reg)
+                    })
+            }
+        };
         match &call.callee {
             Callee::Sym(name) if self.neighbours.contains(name) => {
-                self.op(format!("call {}", banked_name(name)));
+                let writes = self.clobbers.get(name).copied().unwrap_or(ALL);
+                self.call_to(banked_name(name), reads, writes);
             },
-            Callee::Sym(name) => self.op(format!("call {name}")),
-            Callee::At(at, name) => self.op(format!("call #{at:04x} ; {name}")),
+            Callee::Sym(name) => {
+                // what is known is better than what is declared
+                let writes = self.clobbers.get(name).copied().unwrap_or(writes);
+                self.call_to(&**name, reads, writes);
+            },
+            Callee::At(at, name) => {
+                let note = Some(name.to_string());
+                self.call_to(format!("#{at:04x}"), reads, writes).note = note;
+            },
             Callee::Ptr(_) => {
                 // the address has been written in the instruction
                 self.calls_by_pointer += 1;
                 let n = self.calls_by_pointer;
-                self.out.raw("    ; noopt:begin");
-                self.out.raw(format!("{}.__call{n}:", self.function.name));
-                self.op("call 0");
-                self.out.raw("    ; noopt:end");
+                self.items.push(Item::Mark(format!(
+                    "    ; noopt:begin\n{}.__call{n}:",
+                    self.function.name
+                )));
+                self.call_to("0", reads, ALL);
+                self.items.push(Item::Mark("    ; noopt:end".into()));
             }
         }
         if wanted {
@@ -1336,5 +1598,23 @@ fn logic_name(op: BinOp) -> &'static str {
         BinOp::And => "and",
         BinOp::Or => "or",
         _ => "xor"
+    }
+}
+
+/// As the optimiser sees them
+fn registers(reg: Reg) -> Regs {
+    match reg {
+        Reg::A => machine::A,
+        Reg::B => machine::B,
+        Reg::C => machine::C,
+        Reg::D => machine::D,
+        Reg::E => machine::E,
+        Reg::H => machine::H,
+        Reg::L => machine::L,
+        Reg::BC => machine::B | machine::C,
+        Reg::DE => machine::D | machine::E,
+        Reg::HL => machine::H | machine::L,
+        Reg::IX => machine::IX,
+        Reg::IY => machine::IY
     }
 }

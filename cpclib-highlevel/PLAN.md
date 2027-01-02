@@ -21,10 +21,10 @@ calling it from C costs nothing more than loading its registers.
 ## 2. Pipeline and crates
 
 ```
- .c/.h ─► preprocessor ─► parser + types ─► IR ─► Z80 ─► peephole ─► .asm ─► BASM ─► .sna/.dsk/.bin
-          cpclib-c-preproc cpclib-c-front  cpclib-c-codegen  cpclib-basmopt   ▲
-          └──────────────────── cpclib-cc (driver, runtime, headers) ─────────┘
-                                                                  your .asm files
+ .c/.h ─► preprocessor ─► parser + types ─► IR ─► Z80 ─► optimiser ─► .asm ─► BASM ─► .sna/.dsk/.bin
+          cpclib-c-preproc cpclib-c-front  └ cpclib-c-codegen ┘        ▲
+          └──────────────────── cpclib-cc (driver, runtime, headers) ──┘
+                                                           your .asm files
 ```
 
 | Crate (in `cpclib-highlevel/`) | Role | Knows about |
@@ -43,8 +43,7 @@ the front end and the code generator: another language could produce it.
 |---|---|
 | Assembling, `INCLUDE`, `ASSERT`, `countnops`, SNA/DSK output | `cpclib-basm`, `cpclib-asm` |
 | Booted 6128 snapshot, firmware addresses | `inner://cpc6128.sna`, `inner://firmware/*.asm` |
-| Peephole optimisation | `cpclib-basmopt` (rules of `cpclib-asmoptim`) |
-| Liveness, register effects, durations | `cpclib-z80flow` (from M3) |
+| Durations | `cpclib-z80flow` (from M4) |
 | Names BASM reserves | asked to the BASM parser itself |
 | Error display | `codespan-reporting`, already used by BASM |
 | Whole-machine tests | bemu (`$CPCLIB_BEMU`, as `cpclib-dap` does) |
@@ -84,7 +83,7 @@ Two neighbours of preprocessing:
 
 | | M1 | Later |
 |---|---|---|
-| Types | 8/16-bit integers, `_Bool`, pointers, arrays, structs, unions, enums, typedef, function pointers | `long` (M3), bit-fields |
+| Types | 8/16-bit integers, `_Bool`, pointers, arrays, structs, unions, enums, typedef, function pointers | `long` (M3b), bit-fields |
 | Statements | all, `switch` and `goto` included | |
 | Expressions | all on those types | struct assignment (M2) |
 | Initialisers | scalars, arrays, structs, strings, designated | |
@@ -111,7 +110,7 @@ extern void raster_line(u8 ink __reg(a)) __clobbers(bc) __nops(11);
 
 * `__reg(r)` the register of an argument
 * `__returns(r)` the register, or the flag (`carry`, `zero`), of the result
-* `__clobbers(...)` what is modified (recorded in M1, exploited in M3)
+* `__clobbers(...)` what is modified (the other registers may hold variables during the call)
 * `__nops(n)` checked by BASM from the label to the label's `.end`
 * `__at(address)` something that is already in memory: a ROM routine, a hardware
   table
@@ -162,17 +161,28 @@ constants and variables are used in place. What makes it decent:
 * multiplications by constants become shifts and additions
 * comparisons jump directly
 * only the runtime routines that are used are emitted
-* `cpclib-basmopt`'s safe rules are applied to the C part, never to your assembly
 
-M3 is a real optimiser: a control-flow graph, register allocation of locals
-together with the choice of instructions (`djnz`, `ldir`, `(hl)`), using the liveness
-of `cpclib-z80flow`.
+M3: the small functions are copied where they are called, on the IR. Then an optimiser
+works on the instructions of each function, as a typed list (`machine.rs`,
+`optimise.rs`) that is only made text at the end:
+
+* a variable used for unrelated things becomes several ones
+* the variables, and what is pushed for a while, go to the registers that are free, the
+  most used in the loops first. What each function really modifies is known, as its
+  callees are written first
+* the loads of what is already there, and what computes something nobody needs, are
+  removed, and short sequences are rewritten
+
+Only the local variables that nothing else can see are concerned. `cpclib-basmopt` was
+used before: each pass had to assemble the source again, which took most of the time,
+and it only gained 1.5 % more after this one. The `noopt` marks that protect your
+assembly from it are still written, so it can be run by hand on the `.asm`.
 
 ## 8. Tests
 
 1. Unit tests in each crate.
 2. **Execution**: C is compiled, assembled by BASM, run by a Z80 emulator, and the
-   result compared with the expected one, with and without the peephole optimiser.
+   result compared with the expected one, with and without the optimiser.
 3. **Differential**: random expressions are compared with a reference evaluator
    in Rust.
 4. **Rejection**: each unsupported or forbidden construct gives its error.
@@ -185,10 +195,8 @@ of `cpclib-z80flow`.
   raster, come back, print again. The four crates, the `cpcc` command, SNA and DSK.
 * **M2, files and demo needs** (done): load/save hooks with AMSDOS, `bndbuild` task, `__bank`
   and `__align`, interrupt handlers in C, struct assignment.
-* **M3, speed**: register allocation, inlining, `long`, use of `__clobbers`. Inlining is
-  done on the IR: all the files are compiled together and variables are static, so a
-  call becomes assignments to the parameters and a copy of the body. It is for
-  `inline` functions, small ones, and those called once.
+* **M3, speed** (done): register allocation, inlining, `volatile`, use of `__clobbers`.
+* **M3b, `long`**: 32-bit integers.
 * **M4, timing**: `__exact(64) { }` blocks, equal branches
   (`cpclib-z80flow::balance_branches`).
 * **M5, comfort**: C lines in the debugger (source map), LSP.
@@ -198,6 +206,6 @@ of `cpclib-z80flow`.
 | Risk | Answer |
 |---|---|
 | Slow code for the inner loops | They are written in assembly; M3 |
-| A peephole rule breaks the code | Execution tests with and without it, `--no-opt` |
+| The optimiser breaks the code | Execution tests with and without it, `--no-opt` |
 | Static locals and interrupts | A function used by both an interrupt and the main program is refused |
 | The firmware after bare metal | bemu test; the CRTC and the inks are documented as yours to restore |

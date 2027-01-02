@@ -175,7 +175,10 @@ pub struct Call {
     /// `None` for `void`
     pub ret: Option<RetLoc>,
     /// Its number in the function, to know where it comes from
-    pub site: usize
+    pub site: usize,
+    /// What it modifies besides the arguments, the result and the flags, when its
+    /// declaration says it
+    pub clobbers: Option<Vec<Reg>>
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +193,8 @@ pub enum ExprKind {
     Addr(Sym, i32),
     /// Read at an address
     Load(Box<Expr>),
+    /// A [`Self::Load`] that has to be done, once
+    Volatile(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
@@ -288,7 +293,9 @@ pub struct Param {
 #[derive(Clone, Debug)]
 pub struct Local {
     pub sym: Sym,
-    pub size: u16
+    pub size: u16,
+    /// It has to stay in memory
+    pub volatile: bool
 }
 
 #[derive(Clone, Debug)]
@@ -313,6 +320,13 @@ pub struct Function {
     /// The bank of the extended memory it is in
     pub bank: Option<u8>,
     pub interrupt: Option<Interrupt>
+}
+
+impl Function {
+    /// The functions it calls by their name
+    pub fn calls(&self) -> Vec<Sym> {
+        crate::inline::called(&self.body)
+    }
 }
 
 /// What is special in a function called by the interrupts

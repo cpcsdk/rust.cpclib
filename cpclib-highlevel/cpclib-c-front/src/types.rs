@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::ir::{ArgLoc, Reg, RetLoc, Width};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Type {
     Void,
     Bool,
@@ -17,7 +17,30 @@ pub enum Type {
     Array(Rc<Type>, Option<u16>),
     /// Index in [`Structs`]
     Struct(usize),
-    Func(Rc<FuncType>)
+    Func(Rc<FuncType>),
+    /// Each access has to be done: never around an array, `void`, or a function.
+    /// It is the same type as what is inside.
+    Volatile(Rc<Type>)
+}
+
+impl PartialEq for Type {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.plain(), other.plain()) {
+            (Self::Void, Self::Void) | (Self::Bool, Self::Bool) => true,
+            (
+                Self::Int { bytes, signed },
+                Self::Int {
+                    bytes: other_bytes,
+                    signed: other_signed
+                }
+            ) => bytes == other_bytes && signed == other_signed,
+            (Self::Ptr(a), Self::Ptr(b)) => a == b,
+            (Self::Array(a, n), Self::Array(b, m)) => a == b && n == m,
+            (Self::Struct(a), Self::Struct(b)) => a == b,
+            (Self::Func(a), Self::Func(b)) => a == b,
+            _ => false
+        }
+    }
 }
 
 pub const U8: Type = Type::Int {
@@ -48,6 +71,8 @@ pub struct Attributes {
     pub bare: bool,
     /// Run while compiling
     pub compile_time: bool,
+    /// Its calls are replaced by its body
+    pub inline: bool,
     /// Called by the interrupts, and by nothing else
     pub interrupt: bool,
     /// In the extended memory
@@ -65,6 +90,7 @@ impl Attributes {
         self.firmware |= other.firmware;
         self.bare |= other.bare;
         self.compile_time |= other.compile_time;
+        self.inline |= other.inline;
         self.interrupt |= other.interrupt;
         self.bank = self.bank.or(other.bank);
         self.align = self.align.max(other.align);
@@ -145,21 +171,41 @@ impl Type {
         Self::Ptr(Rc::new(self))
     }
 
+    /// Without `volatile`
+    pub fn plain(&self) -> &Self {
+        match self {
+            Self::Volatile(inside) => inside.plain(),
+            other => other
+        }
+    }
+
+    pub fn is_volatile(&self) -> bool {
+        matches!(self, Self::Volatile(_))
+    }
+
+    pub fn volatile(self) -> Self {
+        match self {
+            Self::Array(of, len) => Self::Array(Rc::new((*of).clone().volatile()), len),
+            Self::Void | Self::Func(_) | Self::Volatile(_) => self,
+            other => Self::Volatile(Rc::new(other))
+        }
+    }
+
     pub fn is_integer(&self) -> bool {
-        matches!(self, Self::Int { .. } | Self::Bool)
+        matches!(self.plain(), Self::Int { .. } | Self::Bool)
     }
 
     pub fn is_scalar(&self) -> bool {
-        self.is_integer() || matches!(self, Self::Ptr(_))
+        self.is_integer() || matches!(self.plain(), Self::Ptr(_))
     }
 
     pub fn is_signed(&self) -> bool {
-        matches!(self, Self::Int { signed: true, .. })
+        matches!(self.plain(), Self::Int { signed: true, .. })
     }
 
     /// The width of a scalar
     pub fn width(&self) -> Width {
-        match self {
+        match self.plain() {
             Self::Bool | Self::Int { bytes: 1, .. } | Self::Void => Width::B,
             _ => Width::W
         }
@@ -190,6 +236,7 @@ impl Structs {
     /// `None` when the type is not complete, or too big for the memory
     pub fn size_of(&self, ty: &Type) -> Option<u16> {
         match ty {
+            Type::Volatile(inside) => self.size_of(inside),
             Type::Void | Type::Func(_) => None,
             Type::Bool => Some(1),
             Type::Int { bytes, .. } => Some(*bytes as u16),
@@ -209,8 +256,8 @@ impl Structs {
                 return Some((member.ty.clone(), member.offset));
             }
             if member.name.is_empty()
-                && let Type::Struct(inner) = member.ty
-                && let Some((ty, offset)) = self.member(inner, name)
+                && let Type::Struct(inner) = member.ty.plain()
+                && let Some((ty, offset)) = self.member(*inner, name)
             {
                 return Some((ty, member.offset + offset));
             }
@@ -221,6 +268,7 @@ impl Structs {
     /// The type as C writes it, for the messages
     pub fn show(&self, ty: &Type) -> String {
         match ty {
+            Type::Volatile(inside) => format!("volatile {}", self.show(inside)),
             Type::Void => "void".into(),
             Type::Bool => "_Bool".into(),
             Type::Int { bytes, signed } => {

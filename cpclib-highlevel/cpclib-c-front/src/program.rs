@@ -8,6 +8,7 @@ use cpclib_c_preproc::{Diagnostic, Loc};
 
 use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
+use crate::inline::{Hints, inline_calls};
 use crate::ir::{
     BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label, Local,
     Program, Stmt, Sym, Width
@@ -143,6 +144,7 @@ fn escaping_local(function: &Function) -> Option<(Loc, String)> {
             ExprKind::Const(_) => None,
             ExprKind::Addr(sym, _) => sym.strip_prefix(prefix).map(str::to_owned),
             ExprKind::Load(a) => place(a, prefix),
+            ExprKind::Volatile(a) => value(a, prefix),
             ExprKind::Assign(to, v) => place(to, prefix).or_else(|| value(v, prefix)),
             ExprKind::Copy { to, from, .. } => place(to, prefix).or_else(|| place(from, prefix)),
             ExprKind::Neg(a)
@@ -218,7 +220,8 @@ fn arguments_before_saving(function: &mut Function) {
             let sym: Sym = format!("{function}.__early{}", locals.len()).into();
             locals.push(Local {
                 sym: sym.clone(),
-                size: 2
+                size: 2,
+                volatile: false
             });
             let read = build::load(value.width, build::addr(sym.clone()));
             before.push(build::assign(
@@ -455,9 +458,89 @@ impl Whole {
         }
         for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
             remove_unreachable(&mut body.body);
+        }
+        if evaluate {
+            self.inline();
+        }
+        for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+            remove_unreachable(&mut body.body);
             arguments_before_saving(body);
         }
+        self.keep_named_variables();
         Ok(self.keep_used(&index))
+    }
+
+    /// The variables that some assembly names stay in memory
+    fn keep_named_variables(&mut self) {
+        let mut assembly: Vec<String> = self.asm_texts.clone();
+        for body in self.functions.iter().filter_map(|f| f.body.as_ref()) {
+            assembly.extend(body.body.iter().filter_map(|s| {
+                match s {
+                    Stmt::Asm(text) => Some(text.to_string()),
+                    _ => None
+                }
+            }));
+        }
+        let named: HashSet<&str> = assembly
+            .iter()
+            .flat_map(|text| {
+                text.split(|c: char| !(c.is_ascii_alphanumeric() || "_.".contains(c)))
+                    .filter(|w| w.contains('.'))
+            })
+            .collect();
+        for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+            for local in &mut body.locals {
+                local.volatile |= named.contains(&*local.sym);
+            }
+        }
+    }
+
+    /// Copy the small functions where they are called
+    fn inline(&mut self) {
+        let mut by_address: HashSet<String> = HashSet::new();
+        let mut assembly: Vec<String> = self.asm_texts.clone();
+        for body in self.functions.iter().filter_map(|f| f.body.as_ref()) {
+            visit_expressions(&body.body, &mut |e| {
+                if let ExprKind::Addr(sym, _) = &e.kind {
+                    by_address.insert(sym.to_string());
+                }
+            });
+            assembly.extend(body.body.iter().filter_map(|s| {
+                match s {
+                    Stmt::Asm(text) => Some(text.to_string()),
+                    _ => None
+                }
+            }));
+        }
+        for cell in self.data.iter().filter_map(|d| d.cells.as_ref()).flatten() {
+            if let Cell::Addr(sym, _) = cell {
+                by_address.insert(sym.to_string());
+            }
+        }
+        let named: HashSet<&str> = assembly.iter().flat_map(|text| words(text)).collect();
+        let (mut functions, mut hints, mut places) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, f) in self.functions.iter_mut().enumerate() {
+            let Some(body) = f.body.take()
+            else {
+                continue;
+            };
+            let in_assembly = named.contains(&*f.name);
+            hints.push(Hints {
+                // its variables may be used there
+                fixed: in_assembly
+                    && assembly
+                        .iter()
+                        .any(|text| text.contains(&format!("{}.", f.name))),
+                wanted: f.ty.attributes.inline,
+                only_called: !in_assembly && !by_address.contains(&*f.name)
+            });
+            functions.push(body);
+            places.push(i);
+        }
+        inline_calls(&mut functions, &hints);
+        for (i, body) in places.into_iter().zip(functions) {
+            self.functions[i].body = Some(body);
+        }
     }
 
     /// The functions each call may reach

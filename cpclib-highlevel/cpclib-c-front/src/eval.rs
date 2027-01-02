@@ -485,6 +485,12 @@ impl<'a> Evaluator<'a> {
                     other => other
                 }
             },
+            ExprKind::Volatile(a) => {
+                if matches!(self.access, Access::Constants) {
+                    return fail("it is volatile");
+                }
+                self.expr(a, frame)?
+            },
             ExprKind::Load(a) => {
                 let at = self.expr(a, frame)?;
                 self.load(&at, e.width)?
@@ -627,7 +633,7 @@ pub(crate) fn replace_calls(e: &mut Expr, known: &mut impl FnMut(&Call) -> Optio
 }
 
 /// Build an expression again, as its operands are simpler
-fn simplify(e: Expr) -> Expr {
+pub(crate) fn simplify(e: Expr) -> Expr {
     let width = e.width;
     match e.kind {
         ExprKind::Bin(op, a, b) => build::bin(op, *a, *b),

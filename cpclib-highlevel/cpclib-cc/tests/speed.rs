@@ -1,0 +1,188 @@
+//! What makes the code faster: registers, inlining, and the promises they rely on.
+
+mod common;
+
+use common::{compile, execute, run, with_stack};
+
+const OUT: &str = "typedef unsigned char u8;
+extern void out(unsigned v __reg(hl)) __at(0xBE00);\n";
+
+/// The code of a function, without the comments
+fn function<'a>(asm: &'a str, name: &str) -> Vec<&'a str> {
+    asm.lines()
+        .skip_while(|l| *l != format!("{name}:"))
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .filter(|l| !l.trim_start().starts_with(';'))
+        .map(str::trim)
+        .collect()
+}
+
+fn assembly(source: &str) -> String {
+    let source = format!("{OUT}{source}");
+    with_stack(move || {
+        compile(&[("test.c", &source)], true, true)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .1
+    })
+}
+
+#[test]
+fn the_variables_of_a_loop_are_in_registers() {
+    let source = "
+unsigned sum(const u8 *p, u8 n) { unsigned t = 0; while (n--) t += *p++; return t; }
+unsigned (*volatile by_address)(const u8 *, u8) = sum;
+const u8 values[5] = {1, 2, 3, 200, 100};
+void main(void) { out(by_address(values, 5)); }";
+    assert_eq!(run(&format!("{OUT}{source}")).values, [306]);
+    let asm = assembly(source);
+    let code = function(&asm, "sum");
+    let in_memory = code.iter().filter(|l| l.contains("(sum.")).count();
+    // only one of the three has no room
+    assert!(in_memory <= 3, "{code:#?}");
+}
+
+#[test]
+fn small_functions_are_inlined() {
+    let source = "
+static u8 twice(u8 x) { return x << 1; }
+static u8 min(u8 a, u8 b) { if (a < b) return a; return b; }
+// its loop or condition cannot be moved out of a condition
+static u8 low(u8 a, u8 b) { if (a < b) return a; return b; }
+static unsigned weigh(unsigned a, unsigned b) { a = a * 3; return a + b; }
+inline void twins(unsigned a) { for (u8 i = 0; i < 2; i++) { if (a == 7) continue; out(a + i); } }
+volatile u8 three = 3;
+void main(void) {
+    u8 n = three;
+    out(twice(twice(n)));
+    out(min(min(n, 9), min(2, n)));
+    out(weigh(n, weigh(n + 1, weigh(1, n))));
+    u8 once = n++ + min(n, 100) * 0;
+    out(once);
+    if (n > 200 && low(n, 3) == 3) out(0);
+    out(n > 3 ? low(n, 50) : weigh(n, n));
+    twins(5); twins(7);
+    while (min(n, 6) < 6) n++;
+    out(n);
+}";
+    // a = 1, b = 3: 6; a = 4: 18; a = 3: 27
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [12, 2, 27, 3, 4, 5, 6, 6]
+    );
+    let asm = assembly(source);
+    for gone in ["twice:", "min:", "weigh:", "twins:"] {
+        assert!(!asm.contains(gone), "{gone} is in:\n{asm}");
+    }
+}
+
+#[test]
+fn volatile_accesses_are_all_done() {
+    let source = "
+extern volatile u8 port __at(0xBE40);
+struct chip { u8 status; volatile u8 data; };
+#define CHIP ((volatile struct chip *)0xBE50)
+void main(void) {
+    volatile u8 wait;
+    u8 normal = 1;
+    *(volatile u8 *)0xBE30;
+    port; port;
+    (void)CHIP->status;
+    CHIP->data, normal++;
+    for (wait = 0; wait < 3; wait++);
+    out(wait + normal);
+}";
+    assert_eq!(run(&format!("{OUT}{source}")).values, [5]);
+    let asm = assembly(source);
+    let code = function(&asm, "main");
+    let count = |text: &str| code.iter().filter(|l| l.contains(text)).count();
+    let (port, other) = (0xBE40, 0xBE30);
+    assert_eq!(count(&format!("({port})")), 2, "{code:#?}");
+    assert_eq!(count(&format!("({other})")), 1, "{code:#?}");
+    assert_eq!(count(&format!("({})", 0xBE50)), 1, "{code:#?}");
+    assert_eq!(count(&format!("({})", 0xBE51)), 1, "{code:#?}");
+    assert!(count("(main.wait)") >= 4, "{code:#?}");
+}
+
+#[test]
+fn the_types_of_volatile_things() {
+    let source = "
+typedef volatile unsigned reg;
+reg registers[3] = {1, 2, 3};
+volatile struct { u8 a; struct { u8 b[2]; } in; } s = {4, {{5, 6}}};
+u8 *volatile pointer;
+u8 plain = 9;
+unsigned total(reg *from, u8 n) { unsigned t = 0; while (n--) t += *from++; return t; }
+void main(void) {
+    volatile u8 *to = &s.in.b[1];
+    *to += 1;
+    pointer = &plain;
+    registers[1]++;
+    out(total(registers, 3)); out(s.a + s.in.b[0] + s.in.b[1]);
+    out(*pointer); out(sizeof registers + sizeof s);
+}";
+    assert_eq!(run(&format!("{OUT}{source}")).values, [7, 16, 9, 9]);
+}
+
+/// A register is only kept during a call when its declaration says it can be
+#[test]
+fn the_registers_that_assembly_modifies_are_known() {
+    let asm_file = "
+careful: ; only a and the flags
+    add a,7
+    ret
+careless:
+    ld bc,#dead
+    ld de,#beef
+    ld hl,#1234
+    xor a
+    ret
+";
+    let source = format!(
+        "{OUT}
+#include_asm \"test.asm\"
+extern u8 careful(u8 x __reg(a)) __clobbers(af);
+extern void careless(void);
+volatile u8 five = 5;
+void main(void) {{
+    u8 a = five, b = a + 1;
+    unsigned c = a * 1000, d = c + 3;
+    for (u8 i = 0; i < 3; i++) {{ b += careful(i); c += b; }}
+    out(a); out(b); out(c); out(d);
+    for (u8 i = 0; i < 3; i++) {{ careless(); a += i; d -= b; }}
+    out(a); out(b); out(c); out(d);
+}}"
+    );
+    for optimise in [false, true] {
+        let source = source.clone();
+        let (code, asm) = with_stack(move || {
+            compile(
+                &[("test.c", &source), ("test.asm", asm_file)],
+                optimise,
+                optimise
+            )
+            .unwrap_or_else(|e| panic!("{e}"))
+        });
+        assert_eq!(
+            execute(&code).values,
+            [5, 30, 5055 + 9, 5003, 8, 30, 5064, 5003 - 90],
+            "{asm}"
+        );
+    }
+}
+
+#[test]
+fn assembly_can_name_a_local_variable() {
+    let source = "
+static void step(u8 by) {
+    u8 x = by + 1;
+    __asm
+        ld a,(test__step.x)
+        add a,a
+        ld (test__step.x),a
+    __endasm;
+    out(x);
+}
+void main(void) { step(3); step(4); }";
+    assert_eq!(run(&format!("{OUT}{source}")).values, [8, 10]);
+}

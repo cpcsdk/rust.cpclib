@@ -35,7 +35,7 @@ pub struct Args {
     #[arg(long, default_value = "0x4000", value_parser = parse_address)]
     pub org: u16,
 
-    /// Do not apply the peephole rules, nor evaluate calls while compiling
+    /// Do not optimise, nor inline or evaluate calls while compiling
     #[arg(long)]
     pub no_opt: bool
 }
