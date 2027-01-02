@@ -743,6 +743,10 @@ impl Optimiser {
         let stores = is_written && falls && end + 1 < self.items.len() && is_needed(end + 1);
 
         let free = !self.needed_before(entry, &live);
+        let needed_after = match stores {
+            true => self.needed_before(end + 1, &live),
+            false => 0
+        };
         let (by, choices): (Arg, Vec<[R8; 2]>) = if mask == 3 {
             (
                 Pair::HL.into(),
@@ -753,7 +757,7 @@ impl Optimiser {
         }
         else {
             // A is needed to read the memory
-            if free & A == 0 || (stores && self.needed_before(end + 1, &live) & A != 0) {
+            if free & A == 0 || needed_after & A != 0 {
                 return false;
             }
             (
@@ -764,7 +768,8 @@ impl Optimiser {
         let new = self.variables.len();
         for choice in choices {
             let bits = choice[0].bit() | choice[1].bit();
-            if free & bits != bits {
+            // the variable goes through the pair, before and after
+            if free & bits != bits || (mask == 3 && needed_after & bits != 0) {
                 continue;
             }
             // a pair is loaded at once

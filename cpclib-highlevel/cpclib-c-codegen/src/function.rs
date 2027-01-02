@@ -330,9 +330,7 @@ fn upper_bound(e: &Expr) -> Option<u16> {
                 BinOp::Shl => x?.checked_mul(1u16.checked_shl(b.as_const()?)?),
                 // one of the two is enough
                 BinOp::And => Some(x.unwrap_or(0xFFFF).min(y.unwrap_or(0xFFFF))),
-                BinOp::Shr { signed: false } => {
-                    x.unwrap_or(0xFFFF).checked_shr(b.as_const()?)
-                },
+                BinOp::Shr { signed: false } => x.unwrap_or(0xFFFF).checked_shr(b.as_const()?),
                 _ => None
             }
         },

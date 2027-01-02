@@ -150,3 +150,43 @@ void main(void) {{ __bare_metal {{
         }
     });
 }
+
+/// The pair that a variable uses during a loop is needed by another one after it
+#[test]
+fn the_pair_of_a_loop_is_still_needed_after_it() {
+    let run = run_files(&[
+        (
+            "main.c",
+            &format!(
+                "{PRELUDE}
+extern void accumulate(u16 x __reg(iy)) __clobbers(af);
+extern u16 mix(u16 x __reg(ix), u8 y __reg(l)) __returns(bc) __clobbers(af);
+#include_asm \"routines.asm\"
+u32 big = 100000; i32 start = -70000; volatile u32 seen; u16 total;
+u16 f(void) {{
+    u8 v = (u16)(big >> 16) + 1;
+    u32 l = (u32)start + v;
+    v = mix((u8)(l >> 8), 255);
+    for (u8 i = 4; i; i--) {{
+        accumulate(v * i);
+        u8 j = 3;
+        do {{
+            u8 k = 3;
+            seen;
+            do {{ l &= l; v = 255; }} while (--k);
+        }} while (--j);
+    }}
+    return 7;
+}}
+void main(void) {{ out(f()); out(total); }}"
+            )
+        ),
+        (
+            "routines.asm",
+            "accumulate: push hl : push de : ld hl,(total) : add hl,hl : push iy : pop de : add hl,de
+ ld (total),hl : pop de : pop hl : ret
+mix: push ix : pop bc : ld a,c : xor l : ld c,a : ret\n"
+        )
+    ]);
+    assert_eq!(run.values, [7, 4879]);
+}
