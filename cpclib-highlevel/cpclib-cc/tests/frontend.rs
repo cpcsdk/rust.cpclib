@@ -113,3 +113,18 @@ fn constants_of_a_signed_byte() {
         [1, 2, 0xFFFF, 0]
     );
 }
+
+#[test]
+fn elements_that_are_given_twice() {
+    assert_eq!(
+        values(
+            "u8 k; union { u8 *p; u8 b; struct { u8 l, h; } s; } v = {.p = &k, .b = 1}, w = {.p = &k, .s = {2, 3}};
+             u16 g(void) { return 9; }",
+            "out(v.s.l); out(w.s.l); out(w.s.h);
+             u16 t[2] = {[0] = g(), [1] = 2, [0] = 1}; out(t[0]); u16 q[2] = {[0] = 1, [0] = g()}; out(q[0]);"
+        ),
+        [1, 2, 3, 1, 9]
+    );
+    let message = error("u8 t[] = {[65535] = 1}; void main(void) { }");
+    assert!(message.contains("does not fit in the memory"), "{message}");
+}

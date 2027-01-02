@@ -1598,6 +1598,8 @@ impl<'a> Parser<'a> {
         let mut cells = vec![Cell::Byte(0); size as usize];
         let mut computed = Vec::new();
         for (offset, value) in elements {
+            // the last one counts when a designator gives two values to an element
+            computed.retain(|(other, _)| *other != offset);
             if !place(&mut cells, offset, &value) {
                 computed.push((offset, value));
             }
@@ -1779,7 +1781,11 @@ impl<'a> Parser<'a> {
                 return self.error("this array does not fit in the memory");
             };
             self.initialise(of, at, out)?;
-            index += 1;
+            let Some(next) = index.checked_add(1)
+            else {
+                return self.error("this array does not fit in the memory");
+            };
+            index = next;
             max = max.max(index);
             if !braces && Some(index) == len {
                 break;
@@ -1868,6 +1874,14 @@ impl<'a> Parser<'a> {
 /// Write a constant in an initialised variable
 fn place(cells: &mut [Cell], offset: u16, value: &Expr) -> bool {
     let i = offset as usize;
+    // no half of an address stays when something else is written over the other one
+    let end = (i + if value.width == Width::B { 1 } else { 2 }).min(cells.len());
+    if cells[i] == Cell::AddrHigh {
+        cells[i - 1] = Cell::Byte(0);
+    }
+    if cells.get(end) == Some(&Cell::AddrHigh) {
+        cells[end] = Cell::Byte(0);
+    }
     match (&value.kind, value.width) {
         (ExprKind::Const(v), Width::B) => cells[i] = Cell::Byte(*v as u8),
         (ExprKind::Const(v), Width::W) => {
