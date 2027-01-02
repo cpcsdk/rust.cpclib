@@ -371,7 +371,12 @@ impl Inliner<'_> {
         let mut values: HashMap<Sym, Expr> = HashMap::new();
         let mut before = Vec::new();
         for (param, (arg, _)) in callee.params.iter().zip(args) {
+            let size = match param.width {
+                Width::B => 1,
+                Width::W => 2
+            };
             let fixed = !usage.written.contains(&param.var)
+                && usage.reads.get(&param.var).is_none_or(|end| *end <= size)
                 && !usage.escapes.contains(&param.var)
                 && !callee
                     .locals
@@ -436,7 +441,6 @@ fn rename(mut e: Expr, names: &HashMap<Sym, Sym>, values: &HashMap<Sym, Expr>) -
         && let ExprKind::Addr(sym, offset) = &from.kind
         && let Some(value) = values.get(sym)
     {
-        debug_assert!(matches!(offset, 0 | 1));
         return match (e.width, value.width, offset) {
             (Width::B, Width::W, 0) => build::trunc(value.clone()),
             (Width::B, Width::W, _) => {
@@ -467,7 +471,9 @@ fn rename(mut e: Expr, names: &HashMap<Sym, Sym>, values: &HashMap<Sym, Expr>) -
 struct Usage {
     written: HashSet<Sym>,
     /// Used in another way than to be read or written
-    escapes: HashSet<Sym>
+    escapes: HashSet<Sym>,
+    /// The bytes that are read, up to this one excluded: a cast may go too far
+    reads: HashMap<Sym, i32>
 }
 
 impl Usage {
@@ -489,7 +495,19 @@ impl Usage {
             ExprKind::Addr(sym, _) => {
                 self.escapes.insert(sym.clone());
             },
-            ExprKind::Load(from) if matches!(from.kind, ExprKind::Addr(..)) => {},
+            ExprKind::Load(from) => {
+                let ExprKind::Addr(sym, offset) = &from.kind
+                else {
+                    return self.expression(from);
+                };
+                let end = match e.width {
+                    _ if *offset < 0 => i32::MAX,
+                    Width::B => offset + 1,
+                    Width::W => offset + 2
+                };
+                let known = self.reads.entry(sym.clone()).or_default();
+                *known = end.max(*known);
+            },
             ExprKind::Assign(to, value) => {
                 match &to.kind {
                     ExprKind::Addr(sym, _) => {

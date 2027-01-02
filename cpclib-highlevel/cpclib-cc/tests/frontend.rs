@@ -18,3 +18,18 @@ fn an_argument_is_read_before_its_address_is_used() {
         [1, 5, 2, 6, 3, 6]
     );
 }
+
+#[test]
+fn an_argument_read_with_another_size() {
+    assert_eq!(
+        values(
+            "volatile u16 w = 0x1234; volatile u8 b = 0x56;
+             u8 high(u16 v) { return ((u8 *)&v)[1]; } u8 low(u16 v) { return *(u8 *)&v; }
+             u16 wide(u8 v) { return *(u16 *)&v; } u8 after(u16 v) { return ((u8 *)&v)[2]; }",
+            "u16 x = w; u8 y = b; out(high(x)); out(low(x)); out(high(0x789A));
+             // what is beyond is not known, but it is not an error
+             out(wide(y) & 255); out(wide(7) & 255); out(after(x) & 0); out(after(1) & 0);"
+        ),
+        [0x12, 0x34, 0x78, 0x56, 7, 0, 0]
+    );
+}
