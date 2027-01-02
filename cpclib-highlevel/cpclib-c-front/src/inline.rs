@@ -37,7 +37,7 @@ const WANTED: usize = 400;
 /// What a function can become
 const MAX_RESULT: usize = 3000;
 
-fn expressions(stmt: &Stmt) -> Option<&Expr> {
+pub(crate) fn expressions(stmt: &Stmt) -> Option<&Expr> {
     match stmt {
         Stmt::Expr(e)
         | Stmt::Branch { cond: e, .. }
@@ -212,6 +212,7 @@ impl Inliner<'_> {
             None => f.ret.is_none(),
             Some(RetLoc::Reg(Reg::A)) => f.ret == Some(Width::B),
             Some(RetLoc::Reg(Reg::HL)) => f.ret == Some(Width::W),
+            Some(RetLoc::Reg(Reg::DEHL)) => f.ret == Some(Width::L),
             _ => false
         };
         // what is in a bank stays there
@@ -430,18 +431,13 @@ fn rename(mut e: Expr, names: &HashMap<Sym, Sym>, values: &HashMap<Sym, Expr>) -
         && let ExprKind::Addr(sym, offset) = &from.kind
         && let Some(value) = values.get(sym)
     {
-        debug_assert!(matches!(offset, 0 | 1));
-        return match (e.width, value.width, offset) {
-            (Width::B, Width::W, 0) => build::trunc(value.clone()),
-            (Width::B, Width::W, _) => {
-                build::trunc(build::bin(
-                    crate::ir::BinOp::Shr { signed: false },
-                    value.clone(),
-                    build::constant(Width::B, 8)
-                ))
-            },
-            _ => value.clone()
-        };
+        debug_assert!((0..4).contains(offset));
+        let shift = build::bin(
+            crate::ir::BinOp::Shr { signed: false },
+            value.clone(),
+            build::constant(Width::B, *offset as i64 * 8)
+        );
+        return build::resize(shift, e.width, false);
     }
     if let ExprKind::Addr(sym, _) = &mut e.kind {
         if let Some(new) = names.get(sym) {

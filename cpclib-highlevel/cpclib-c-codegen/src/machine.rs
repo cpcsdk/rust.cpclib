@@ -156,9 +156,9 @@ pub(crate) enum Item {
 }
 
 const OPS: &[&str] = &[
-    "ld", "push", "pop", "inc", "dec", "add", "sub", "sbc", "and", "or", "xor", "cp", "neg", "cpl",
-    "bit", "sla", "sra", "srl", "rr", "rrca", "rlca", "ex", "ldi", "ldir", "call", "jp", "djnz",
-    "ret", "ei"
+    "ld", "push", "pop", "inc", "dec", "add", "adc", "sub", "sbc", "and", "or", "xor", "cp", "neg",
+    "cpl", "bit", "sla", "sra", "srl", "rl", "rr", "rrca", "rlca", "ex", "ldi", "ldir", "call",
+    "jp", "djnz", "ret", "ei"
 ];
 
 impl Arg {
@@ -292,7 +292,9 @@ impl Insn {
                 }
             },
             "add" if self.args[0] == Arg::P(Pair::HL) => (bits(0) | bits(1), H | L | FC),
-            "sbc" if self.args[0] == Arg::P(Pair::HL) => (bits(0) | bits(1) | FC, H | L | FLAGS),
+            "adc" | "sbc" if self.args[0] == Arg::P(Pair::HL) => {
+                (bits(0) | bits(1) | FC, H | L | FLAGS)
+            },
             // all the bits are the carry
             "sbc" if self.args[1] == Arg::R(R8::A) => (FC, A | FLAGS),
             "sbc" => (A | FC | bits(1), A | FLAGS),
@@ -304,7 +306,7 @@ impl Insn {
             "cpl" => (A, A),
             "bit" => (bits(1), FZ),
             "sla" | "sra" | "srl" => (bits(0), bits(0) | FLAGS),
-            "rr" => (bits(0) | FC, bits(0) | FLAGS),
+            "rl" | "rr" => (bits(0) | FC, bits(0) | FLAGS),
             "rrca" | "rlca" => (A, A | FC),
             "ex" => (D | E | H | L, D | E | H | L),
             "ldi" | "ldir" => (B | C | D | E | H | L, B | C | D | E | H | L),
@@ -372,11 +374,11 @@ impl Insn {
             ("inc" | "dec", [Arg::P(_)]) => 2,
             ("inc" | "dec", [Arg::Ind(_)]) => 3,
             ("add", [Arg::P(_), _]) => 3,
-            ("sbc", [Arg::P(_), _]) => 4,
+            ("adc" | "sbc", [Arg::P(_), _]) => 4,
             ("add" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
                 1 + !args.last().unwrap().is_reg() as usize
             },
-            ("neg" | "bit" | "sla" | "sra" | "srl" | "rr", _) => 2,
+            ("neg" | "bit" | "sla" | "sra" | "srl" | "rl" | "rr", _) => 2,
             ("ldi" | "call", _) => 5,
             ("djnz", _) => 4,
             ("jp" | "pop" | "ret", _) => 3,
@@ -396,11 +398,11 @@ impl Insn {
             // the longest ones
             ("ld", _) => 4,
             ("push" | "pop", [Arg::P(Pair::IX | Pair::IY)]) => 2,
-            ("add" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
+            ("add" | "adc" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
                 1 + matches!(args.last(), Some(Arg::Imm(_))) as usize
-                    + (self.op == "sbc" && args[0] == Arg::P(Pair::HL)) as usize
+                    + (matches!(self.op, "adc" | "sbc") && args[0] == Arg::P(Pair::HL)) as usize
             },
-            ("neg" | "bit" | "sla" | "sra" | "srl" | "rr" | "ldi" | "ldir" | "djnz", _) => 2,
+            ("neg" | "bit" | "sla" | "sra" | "srl" | "rl" | "rr" | "ldi" | "ldir" | "djnz", _) => 2,
             ("call" | "jp", _) => 3,
             _ => 1
         }

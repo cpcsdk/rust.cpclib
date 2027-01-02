@@ -1,6 +1,6 @@
 //! The intermediate representation: a flat list of statements, over typed trees.
 //!
-//! It knows nothing of C types, only of bytes and words, and is not tied to C.
+//! It knows nothing of C types, only of 8, 16 and 32 bits, and is not tied to C.
 
 use std::rc::Rc;
 
@@ -10,12 +10,39 @@ use cpclib_c_preproc::Loc;
 pub type Sym = Rc<str>;
 pub type Label = usize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Width {
     /// 8 bits
     B,
     /// 16 bits
-    W
+    W,
+    /// 32 bits
+    L
+}
+
+impl Width {
+    pub fn bytes(self) -> u16 {
+        match self {
+            Self::B => 1,
+            Self::W => 2,
+            Self::L => 4
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        self.bytes() as u32 * 8
+    }
+
+    /// The biggest number without sign
+    pub fn biggest(self) -> u32 {
+        u32::MAX >> (32 - self.bits())
+    }
+
+    /// The bits of `value` that it can hold, as a number with a sign
+    pub fn signed(self, value: u32) -> i64 {
+        let unused = 32 - self.bits();
+        (((value << unused) as i32) >> unused) as i64
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,7 +58,9 @@ pub enum Reg {
     DE,
     HL,
     IX,
-    IY
+    IY,
+    /// 32 bits, the most significant ones in DE
+    DEHL
 }
 
 impl Reg {
@@ -49,6 +78,7 @@ impl Reg {
             "hl" => Self::HL,
             "ix" => Self::IX,
             "iy" => Self::IY,
+            "dehl" => Self::DEHL,
             _ => return None
         })
     }
@@ -66,13 +96,15 @@ impl Reg {
             Self::DE => "de",
             Self::HL => "hl",
             Self::IX => "ix",
-            Self::IY => "iy"
+            Self::IY => "iy",
+            Self::DEHL => "dehl"
         }
     }
 
     pub fn width(self) -> Width {
         match self {
             Self::BC | Self::DE | Self::HL | Self::IX | Self::IY => Width::W,
+            Self::DEHL => Width::L,
             _ => Width::B
         }
     }
@@ -189,7 +221,7 @@ pub struct Expr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
-    Const(u16),
+    Const(u32),
     Addr(Sym, i32),
     /// Read at an address
     Load(Box<Expr>),
@@ -198,10 +230,10 @@ pub enum ExprKind {
     Bin(BinOp, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
-    /// Byte to word
+    /// To a bigger width
     SExt(Box<Expr>),
     ZExt(Box<Expr>),
-    /// Word to byte
+    /// To a smaller width
     Trunc(Box<Expr>),
     /// The next ones give a byte, 0 or 1
     Cmp {
@@ -242,7 +274,7 @@ pub enum Stmt {
     },
     Switch {
         value: Expr,
-        cases: Vec<(u16, Label)>,
+        cases: Vec<(u32, Label)>,
         default: Label
     },
     Return(Option<Expr>),

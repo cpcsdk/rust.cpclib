@@ -220,7 +220,7 @@ fn arguments_before_saving(function: &mut Function) {
             let sym: Sym = format!("{function}.__early{}", locals.len()).into();
             locals.push(Local {
                 sym: sym.clone(),
-                size: 2,
+                size: value.width.bytes(),
                 volatile: false
             });
             let read = build::load(value.width, build::addr(sym.clone()));
@@ -373,7 +373,7 @@ impl Whole {
         const MAX_FAILURES: usize = 200;
         let mut changes = Vec::new();
         let mut evaluator = Evaluator::new(self.runnable(), self.data.iter(), Access::Constants);
-        let mut results: HashMap<(Sym, Vec<u16>), Option<u16>> = HashMap::new();
+        let mut results: HashMap<(Sym, Vec<u32>), Option<u32>> = HashMap::new();
         let mut failures = 0;
         for (i, f) in self.functions.iter().enumerate() {
             let Some(mut body) = f.body.as_ref().map(|b| b.body.clone())
@@ -387,7 +387,7 @@ impl Whole {
                 };
                 // without result, it may be there to wait
                 call.ret?;
-                let args: Vec<u16> = call
+                let args: Vec<u32> = call
                     .args
                     .iter()
                     .map(|(e, _)| e.as_const())
@@ -924,7 +924,7 @@ impl Whole {
                 let f = &self.functions[*i];
                 let clobbers = &f.ty.attributes.clobbers;
                 match &f.body {
-                    Some(body) => body.body.iter().any(|s| matches!(s, Stmt::Asm(_))),
+                    Some(body) => body.body.iter().any(uses_index),
                     None => {
                         clobbers.is_empty()
                             || clobbers
@@ -1014,4 +1014,20 @@ impl Whole {
             externals
         }
     }
+}
+
+/// Whether a statement needs IX: it is the case of the runtime routines that multiply
+/// and divide 32 bits
+fn uses_index(stmt: &Stmt) -> bool {
+    let mut found = matches!(stmt, Stmt::Asm(_));
+    if let Some(e) = crate::inline::expressions(stmt) {
+        e.visit(&mut |e| {
+            found |= e.width == Width::L
+                && matches!(
+                    e.kind,
+                    ExprKind::Bin(BinOp::Mul | BinOp::Div { .. } | BinOp::Mod { .. }, ..)
+                );
+        });
+    }
+    found
 }

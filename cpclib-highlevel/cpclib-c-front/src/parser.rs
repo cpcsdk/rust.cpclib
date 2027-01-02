@@ -35,7 +35,7 @@ impl std::fmt::Debug for FrontOptions {
 #[derive(Clone, Debug)]
 enum Entity {
     Typedef(Type),
-    Constant(i32),
+    Constant(i64),
     Variable { address: Expr, ty: Type },
     Function(Sym)
 }
@@ -74,9 +74,7 @@ struct Value {
     lvalue: bool,
     volatile: bool,
     /// The constant 0 is also a null pointer
-    zero: bool,
-    /// A decimal number that only fits in the `long` of C
-    wide: bool
+    zero: bool
 }
 
 impl Value {
@@ -86,8 +84,7 @@ impl Value {
             ty: ty.plain().clone(),
             expr,
             lvalue: false,
-            volatile: false,
-            wide: false
+            volatile: false
         }
     }
 
@@ -97,8 +94,7 @@ impl Value {
             ty: ty.plain().clone(),
             expr: address,
             lvalue: true,
-            zero: false,
-            wide: false
+            zero: false
         }
     }
 }
@@ -111,7 +107,7 @@ struct Loop {
 
 struct SwitchCases {
     ty: Type,
-    cases: Vec<(u16, Label)>,
+    cases: Vec<(u32, Label)>,
     default: Option<Label>,
     block: usize
 }
@@ -140,7 +136,6 @@ struct Current {
     first_block: Option<Loc>,
     /// Temporaries used by the current statement
     temporaries: usize,
-    nb_temporaries: usize,
     nb_statics: usize
 }
 
@@ -487,21 +482,25 @@ impl<'a> Parser<'a> {
         sym
     }
 
-    /// A word to hold something for the time of a statement
-    fn temporary(&mut self, loc: Loc) -> Result<Expr> {
+    /// A place to hold something for the time of a statement
+    fn temporary(&mut self, width: Width, loc: Loc) -> Result<Expr> {
         if self.current.is_none() {
             return self.error_at(loc, "a constant is expected");
         }
         let current = self.cur();
         let sym: Sym = format!("{}.__tmp{}", current.name, current.temporaries).into();
         current.temporaries += 1;
-        if current.temporaries > current.nb_temporaries {
-            current.nb_temporaries = current.temporaries;
-            current.locals.push(Local {
-                sym: sym.clone(),
-                size: 2,
-                volatile: false
-            });
+        let size = width.bytes().max(2);
+        // another statement may have used it for something smaller
+        match current.locals.iter_mut().find(|l| l.sym == sym) {
+            Some(local) => local.size = local.size.max(size),
+            None => {
+                current.locals.push(Local {
+                    sym: sym.clone(),
+                    size,
+                    volatile: false
+                })
+            },
         }
         Ok(addr(sym))
     }
@@ -550,7 +549,7 @@ impl<'a> Parser<'a> {
         let mut ty: Option<Type> = None;
         let mut signed: Option<bool> = None;
         // int, short and char
-        let (mut int, mut short, mut char) = (false, false, false);
+        let (mut int, mut short, mut char, mut long) = (false, false, false, false);
         let mut volatile = false;
         while !self.at_end() && self.starts_type(&self.peek().clone()) {
             let token = self.peek().clone();
@@ -576,9 +575,10 @@ impl<'a> Parser<'a> {
                 "int" => int = true,
                 "short" => short = true,
                 "char" => char = true,
-                "long" => {
-                    return self.error("`long` is not supported yet: 16 bits is the maximum");
+                "long" if long => {
+                    return self.error("`long long` is not supported: 32 bits is the maximum");
                 },
+                "long" => long = true,
                 name if UNSUPPORTED_TYPES.contains(&name) => {
                     return self.error("floating-point types are not supported");
                 },
@@ -612,7 +612,7 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
         }
-        let arithmetic = signed.is_some() || int || short || char;
+        let arithmetic = signed.is_some() || int || short || char || long;
         let ty = match ty {
             Some(_) if arithmetic => {
                 return self.error_at(start, "these types cannot be combined");
@@ -621,12 +621,16 @@ impl<'a> Parser<'a> {
             None if !arithmetic => {
                 return self.error(format!("a type is expected, not `{}`", self.peek().text));
             },
-            None if char && (int || short) => {
+            None if (char && (int || short)) || (long && (char || short)) => {
                 return self.error_at(start, "these types cannot be combined");
             },
             None => {
                 Type::Int {
-                    bytes: if char { 1 } else { 2 },
+                    bytes: match (char, long) {
+                        (true, _) => 1,
+                        (_, true) => 4,
+                        _ => 2
+                    },
                     signed: signed.unwrap_or(!char)
                 }
             },
@@ -763,8 +767,8 @@ impl<'a> Parser<'a> {
             if self.take("=") {
                 value = self.constant_expression()?;
             }
-            if value > 0xFFFF {
-                return self.error_at(name.loc, "16 bits is the maximum: 65535");
+            if !(-0x8000..=0xFFFF).contains(&value) {
+                return self.error_at(name.loc, "an `enum` has 16 bits: 65535 is the maximum");
             }
             self.bind(&name, Entity::Constant(value))?;
             value += 1;
@@ -1463,7 +1467,6 @@ impl<'a> Parser<'a> {
             nb_blocks: 0,
             first_block: None,
             temporaries: 0,
-            nb_temporaries: 0,
             nb_statics: 0
         });
         self.scopes.push(Scope::default());
@@ -1868,10 +1871,10 @@ impl<'a> Parser<'a> {
 fn place(cells: &mut [Cell], offset: u16, value: &Expr) -> bool {
     let i = offset as usize;
     match (&value.kind, value.width) {
-        (ExprKind::Const(v), Width::B) => cells[i] = Cell::Byte(*v as u8),
-        (ExprKind::Const(v), Width::W) => {
-            cells[i] = Cell::Byte(*v as u8);
-            cells[i + 1] = Cell::Byte((*v >> 8) as u8);
+        (ExprKind::Const(v), width) => {
+            for (at, byte) in v.to_le_bytes()[..width.bytes() as usize].iter().enumerate() {
+                cells[i + at] = Cell::Byte(*byte);
+            }
         },
         (ExprKind::Addr(sym, at), _) => {
             cells[i] = Cell::Addr(sym.clone(), *at);
@@ -2291,7 +2294,7 @@ impl Parser<'_> {
                     Type::Int { bytes: 1, .. } | Type::Bool => (0..256).contains(&value),
                     _ => true
                 };
-                let key = constant(width, value as i64).as_const().unwrap();
+                let key = constant(width, value).as_const().unwrap();
                 if fits {
                     if switch.cases.iter().any(|(k, _)| *k == key) {
                         return self.error_at(loc, "this case already exists");
@@ -2392,19 +2395,12 @@ fn forget(e: &mut Expr, sym: &Sym) {
 
 // ------------------------------------------------------------- expressions
 impl Parser<'_> {
-    fn constant_expression(&mut self) -> Result<i32> {
+    fn constant_expression(&mut self) -> Result<i64> {
         let loc = self.loc();
         let value = self.conditional()?;
-        let signed = !matches!(
-            value.ty,
-            Type::Int {
-                bytes: 2,
-                signed: false
-            }
-        );
         match (value.lvalue, value.expr.as_const()) {
-            (false, Some(v)) if signed && value.expr.width == Width::W => Ok(v as i16 as i32),
-            (false, Some(v)) => Ok(v as i32),
+            (false, Some(v)) if value.ty.is_signed() => Ok(value.expr.width.signed(v)),
+            (false, Some(v)) => Ok(v as i64),
             _ => self.error_at(loc, "a constant is expected")
         }
     }
@@ -2473,10 +2469,7 @@ impl Parser<'_> {
                 boolean(expr)
             };
         }
-        match to.width() {
-            Width::B => trunc(expr),
-            Width::W => extend(expr, from.is_signed())
-        }
+        resize(expr, to.width(), from.is_signed())
     }
 
     /// The implicit conversion of an assignment
@@ -2603,7 +2596,7 @@ impl Parser<'_> {
             (None, target.expr)
         }
         else {
-            let tmp = self.temporary(loc)?;
+            let tmp = self.temporary(Width::W, loc)?;
             (Some(assign(tmp.clone(), target.expr)), load(Width::W, tmp))
         };
         let ty = target.ty;
@@ -2734,7 +2727,7 @@ impl Parser<'_> {
             && b.ty.is_integer()
         {
             let size = self.size_of(to, loc)?;
-            let index = extend(b.expr, b.ty.is_signed());
+            let index = resize(b.expr, Width::W, b.ty.is_signed());
             let index = bin(BinOp::Mul, index, constant(Width::W, size as i64));
             let op = if op == "+" { BinOp::Add } else { BinOp::Sub };
             return Ok(Value::new(a.ty.clone(), bin(op, a.expr, index)));
@@ -2775,7 +2768,8 @@ impl Parser<'_> {
             if !compatible {
                 return bad(self, &a, &b);
             }
-            let result = cmp(compare, false, extend(a.expr, false), extend(b.expr, false));
+            let word = |e| resize(e, Width::W, false);
+            let result = cmp(compare, false, word(a.expr), word(b.expr));
             return Ok(Value::new(INT, extend(result, false)));
         }
         if !a.ty.is_integer() || !b.ty.is_integer() {
@@ -2795,27 +2789,10 @@ impl Parser<'_> {
             };
             return Ok(Value::new(a.ty, bin(op, a.expr, count)));
         }
-        if compare.is_some() || matches!(op, "/" | "%") {
-            for (number, other) in [(&a, &b), (&b, &a)] {
-                let other = self.promote(other.clone());
-                let positive =
-                    fits_u8(&other.expr) || other.expr.as_const().is_some_and(|v| v < 0x8000);
-                if number.wide && other.ty.is_signed() && !positive {
-                    let number = number.expr.as_const().unwrap_or_default();
-                    return self.error_at(
-                        loc,
-                        format!(
-                            "{number} does not fit in an `int`, the type of the other operand: \
-                             write `{number}u` to compute without sign"
-                        )
-                    );
-                }
-            }
-        }
         let ty = common(&a.ty, &b.ty);
         let signed = ty.is_signed();
-        let x = extend(a.expr, a.ty.is_signed());
-        let y = extend(b.expr, b.ty.is_signed());
+        let x = resize(a.expr, ty.width(), a.ty.is_signed());
+        let y = resize(b.expr, ty.width(), b.ty.is_signed());
         if let Some(compare) = compare {
             return Ok(Value::new(INT, extend(cmp(compare, signed, x, y), false)));
         }
@@ -2938,16 +2915,6 @@ impl Parser<'_> {
                     return self.error_at(loc, "an integer is expected");
                 }
                 let value = self.promote(value);
-                if value.wide && token.is("-") {
-                    let number = value.expr.as_const().unwrap_or_default();
-                    if number != 0x8000 {
-                        return self.error_at(
-                            loc,
-                            format!("-{number} does not fit in 16 bits: -32768 is the minimum")
-                        );
-                    }
-                    return Ok(Value::new(INT, value.expr));
-                }
                 Ok(Value::new(
                     value.ty,
                     match &*token.text {
@@ -3026,7 +2993,7 @@ impl Parser<'_> {
                 let op = self.next().text[..1].to_owned();
                 self.check_lvalue(&value, loc)?;
                 let ty = value.ty.clone();
-                let tmp = self.temporary(loc)?;
+                let tmp = self.temporary(ty.width(), loc)?;
                 let saved = tmp.clone();
                 let updated = self.update(value, loc, |parser, old| {
                     // the old value is kept aside, then used
@@ -3060,23 +3027,29 @@ impl Parser<'_> {
             Kind::Number => {
                 self.pos += 1;
                 let (value, suffix) = number(&token)?;
-                if suffix.contains('l') {
-                    return self.error_at(token.loc, "`long` is not supported yet");
+                if suffix.contains("ll") {
+                    return self.error_at(
+                        token.loc,
+                        "`long long` is not supported: 32 bits is the maximum"
+                    );
                 }
-                let Ok(value) = u16::try_from(value)
+                let Ok(value) = u32::try_from(value)
                 else {
-                    return self.error_at(token.loc, "16 bits is the maximum: 65535");
+                    return self.error_at(token.loc, "32 bits is the maximum: 4294967295");
                 };
-                let ty = if suffix.contains('u') || value > 0x7FFF {
-                    UINT
-                }
-                else {
-                    INT
+                // the first type that can hold it, `unsigned` only being possible when it is
+                // asked for, or when the number is not decimal
+                let only_unsigned = suffix.contains('u');
+                let unsigned = only_unsigned || token.text.starts_with('0');
+                let long = suffix.contains('l');
+                let ty = match value {
+                    0..=0x7FFF if !long && !only_unsigned => INT,
+                    0..=0xFFFF if !long && unsigned => UINT,
+                    0..=0x7FFF_FFFF if !only_unsigned => LONG,
+                    _ => ULONG
                 };
-                let decimal = !token.text.starts_with('0');
-                let mut number = Value::new(ty, constant(Width::W, value as i64));
-                number.wide = decimal && value > 0x7FFF && !suffix.contains('u');
-                Ok(number)
+                let number = constant(ty.width(), value as i64);
+                Ok(Value::new(ty, number))
             },
             Kind::Char => {
                 self.pos += 1;
@@ -3120,7 +3093,7 @@ impl Parser<'_> {
                 match self.lookup(&token.text).cloned() {
                     Some(Entity::Constant(value)) => {
                         let ty = if value > 0x7FFF { UINT } else { INT };
-                        Ok(Value::new(ty, constant(Width::W, value as i64)))
+                        Ok(Value::new(ty, constant(Width::W, value)))
                     },
                     Some(Entity::Variable { address, ty }) => Ok(Value::lvalue(ty, address)),
                     Some(Entity::Function(sym)) => {
@@ -3175,7 +3148,7 @@ impl Parser<'_> {
                         self.front
                             .functions
                             .iter()
-                            .find(|f| f.ty.attributes.at == Some(*at))
+                            .find(|f| f.ty.attributes.at == Some(*at as u16))
                             .map(|f| f.name.clone())
                     },
                     _ => None
@@ -3242,7 +3215,7 @@ impl Parser<'_> {
                 .collect()
         });
         let callee = match (direct, callee.expr.kind) {
-            (Some(name), ExprKind::Const(at)) => Callee::At(at, name),
+            (Some(name), ExprKind::Const(at)) => Callee::At(at as u16, name),
             (Some(name), _) => Callee::Sym(name),
             (None, kind) => {
                 let mut expr = Expr {
@@ -3273,7 +3246,13 @@ impl Parser<'_> {
 
 /// The type in which two integers are computed
 fn common(a: &Type, b: &Type) -> Type {
-    if *a == UINT || *b == UINT { UINT } else { INT }
+    match a.width().max(b.width()) {
+        // a `long` can hold any `unsigned int`
+        Width::L if *a == ULONG || *b == ULONG => ULONG,
+        Width::L => LONG,
+        _ if *a == UINT || *b == UINT => UINT,
+        _ => INT
+    }
 }
 
 fn is_keyword(name: &str) -> bool {

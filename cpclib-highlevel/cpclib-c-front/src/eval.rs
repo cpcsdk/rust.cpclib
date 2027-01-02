@@ -43,7 +43,7 @@ pub(crate) enum Access {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
-    Int(u16),
+    Int(u32),
     /// An object, and an offset
     Pointer(usize, i32),
     Function(Sym),
@@ -101,7 +101,7 @@ impl<'a> Evaluator<'a> {
     }
 
     /// Call a function with integers, for at most `max_steps` operations
-    pub fn run(&mut self, name: &Sym, args: &[u16], max_steps: usize) -> Result<Option<u16>> {
+    pub fn run(&mut self, name: &Sym, args: &[u32], max_steps: usize) -> Result<Option<u32>> {
         self.steps = max_steps;
         self.depth = 0;
         self.line = None;
@@ -375,26 +375,30 @@ impl<'a> Evaluator<'a> {
     }
 
     fn load(&mut self, at: &Value, width: Width) -> Result<Value> {
-        let low = self.byte(at, 0)?.clone();
-        let high = match width {
-            Width::B => Byte::Known(0),
-            Width::W => self.byte(at, 1)?.clone()
-        };
-        match (low, high) {
-            (Byte::Known(l), Byte::Known(h)) => Ok(Value::Int(u16::from_le_bytes([l, h]))),
-            (Byte::Low(value), Byte::High) => Ok(value),
-            (Byte::Unknown, _) | (_, Byte::Unknown) => {
-                let Value::Pointer(object, _) = at
-                else {
-                    unreachable!("it has bytes")
-                };
-                fail(format!(
-                    "`{}` is read before it has a value",
-                    self.objects[*object].name
-                ))
-            },
-            _ => fail("only a part of an address is read")
+        let bytes = (0..width.bytes() as i32)
+            .map(|i| Ok(self.byte(at, i)?.clone()))
+            .collect::<Result<Vec<_>>>()?;
+        if let [Byte::Low(value), Byte::High] = &bytes[..] {
+            return Ok(value.clone());
         }
+        let mut number = 0;
+        for byte in bytes.iter().rev() {
+            match byte {
+                Byte::Known(v) => number = number << 8 | *v as u32,
+                Byte::Unknown => {
+                    let Value::Pointer(object, _) = at
+                    else {
+                        unreachable!("it has bytes")
+                    };
+                    return fail(format!(
+                        "`{}` is read before it has a value",
+                        self.objects[*object].name
+                    ));
+                },
+                _ => return fail("only a part of an address is read")
+            }
+        }
+        Ok(Value::Int(number))
     }
 
     fn copy(&mut self, to: &Value, from: &Value, len: u16) -> Result<()> {
@@ -419,17 +423,18 @@ impl<'a> Evaluator<'a> {
 
     fn store(&mut self, at: &Value, width: Width, value: Value) -> Result<()> {
         self.check_writable(at)?;
-        let (low, high) = match value {
-            Value::Int(v) => (Byte::Known(v as u8), Byte::Known((v >> 8) as u8)),
-            address => (Byte::Low(address), Byte::High)
-        };
-        if width == Width::W {
-            *self.byte(at, 1)? = high;
+        match value {
+            Value::Int(v) => {
+                for i in (0..width.bytes() as i32).rev() {
+                    *self.byte(at, i)? = Byte::Known((v >> (8 * i)) as u8);
+                }
+            },
+            address if width == Width::W => {
+                *self.byte(at, 1)? = Byte::High;
+                *self.byte(at, 0)? = Byte::Low(address);
+            },
+            _ => return fail("only a part of an address is kept")
         }
-        else if matches!(low, Byte::Low(_)) {
-            return fail("only a part of an address is kept");
-        }
-        *self.byte(at, 0)? = low;
         Ok(())
     }
 
@@ -456,7 +461,7 @@ impl<'a> Evaluator<'a> {
 
     // ------------------------------------------------------- expressions
 
-    fn int(&mut self, e: &Expr, frame: &Frame) -> Result<u16> {
+    fn int(&mut self, e: &Expr, frame: &Frame) -> Result<u32> {
         match self.expr(e, frame)? {
             Value::Int(v) => Ok(v),
             _ => fail("the address of a variable is not known while compiling")
@@ -470,12 +475,7 @@ impl<'a> Evaluator<'a> {
 
     fn expr(&mut self, e: &Expr, frame: &Frame) -> Result<Value> {
         self.step()?;
-        let mask = |v: u16| {
-            Value::Int(match e.width {
-                Width::B => v & 0xFF,
-                Width::W => v
-            })
-        };
+        let mask = |v: u32| Value::Int(v & e.width.biggest());
         Ok(match &e.kind {
             ExprKind::Const(v) => Value::Int(*v),
             ExprKind::Addr(sym, offset) => {
@@ -497,8 +497,8 @@ impl<'a> Evaluator<'a> {
             },
             ExprKind::Neg(a) => mask(self.int(a, frame)?.wrapping_neg()),
             ExprKind::Not(a) => mask(!self.int(a, frame)?),
-            ExprKind::SExt(a) => Value::Int(self.int(a, frame)? as u8 as i8 as u16),
-            ExprKind::ZExt(a) => Value::Int(self.int(a, frame)? & 0xFF),
+            ExprKind::SExt(a) => mask(a.width.signed(self.int(a, frame)?) as u32),
+            ExprKind::ZExt(a) => mask(self.int(a, frame)?),
             ExprKind::Trunc(a) => mask(self.int(a, frame)?),
             ExprKind::Bin(op, a, b) => {
                 let b = self.expr(b, frame)?;
@@ -510,15 +510,15 @@ impl<'a> Evaluator<'a> {
                 let width = a.width;
                 let b = self.expr(b, frame)?;
                 let a = self.expr(a, frame)?;
-                Value::Int(compare(*op, *signed, width, a, b)? as u16)
+                Value::Int(compare(*op, *signed, width, a, b)? as u32)
             },
             ExprKind::And(a, b) => {
-                Value::Int((self.is_true(a, frame)? && self.is_true(b, frame)?) as u16)
+                Value::Int((self.is_true(a, frame)? && self.is_true(b, frame)?) as u32)
             },
             ExprKind::Or(a, b) => {
-                Value::Int((self.is_true(a, frame)? || self.is_true(b, frame)?) as u16)
+                Value::Int((self.is_true(a, frame)? || self.is_true(b, frame)?) as u32)
             },
-            ExprKind::LNot(a) => Value::Int(!self.is_true(a, frame)? as u16),
+            ExprKind::LNot(a) => Value::Int(!self.is_true(a, frame)? as u32),
             ExprKind::Cond(c, a, b) => {
                 let chosen = if self.is_true(c, frame)? { a } else { b };
                 self.expr(chosen, frame)?
@@ -547,8 +547,7 @@ fn binary(op: BinOp, width: Width, a: Value, b: Value) -> Result<Value> {
     Ok(match (op, a, b) {
         (_, Value::Int(a), Value::Int(b)) => {
             match build::fold(op, width, a, b) {
-                Some(v) if width == Width::B => Value::Int(v as u8 as u16),
-                Some(v) => Value::Int(v as u16),
+                Some(v) => Value::Int(v as u32 & width.biggest()),
                 None => return fail("division by 0")
             }
         },
@@ -567,20 +566,14 @@ fn binary(op: BinOp, width: Width, a: Value, b: Value) -> Result<Value> {
             Value::Symbol(sym, offset - v as i16 as i32)
         },
         (BinOp::Sub, Value::Pointer(a, x), Value::Pointer(b, y)) if a == b => {
-            Value::Int((x - y) as u16)
+            Value::Int((x - y) as u16 as u32)
         },
         _ => return fail("the address of a variable is not known while compiling")
     })
 }
 
 fn compare(op: CmpOp, signed: bool, width: Width, a: Value, b: Value) -> Result<bool> {
-    let number = |v: u16| {
-        match (signed, width) {
-            (false, _) => v as i32,
-            (true, Width::B) => v as u8 as i8 as i32,
-            (true, Width::W) => v as i16 as i32
-        }
-    };
+    let number = |v: u32| if signed { width.signed(v) } else { v as i64 };
     let order = match (&a, &b) {
         (Value::Int(a), Value::Int(b)) => number(*a).cmp(&number(*b)),
         (Value::Pointer(a, x), Value::Pointer(b, y)) if a == b => x.cmp(y),
@@ -613,7 +606,7 @@ fn compare(op: CmpOp, signed: bool, width: Width, a: Value, b: Value) -> Result<
 
 /// Replace the calls `known` has the result of, and simplify what uses them. Says
 /// whether something has changed.
-pub(crate) fn replace_calls(e: &mut Expr, known: &mut impl FnMut(&Call) -> Option<u16>) -> bool {
+pub(crate) fn replace_calls(e: &mut Expr, known: &mut impl FnMut(&Call) -> Option<u32>) -> bool {
     let width = e.width;
     let mut changed = false;
     for child in e.children_mut() {
@@ -643,9 +636,8 @@ pub(crate) fn simplify(e: Expr) -> Expr {
         ExprKind::LNot(a) => build::lnot(*a),
         ExprKind::Neg(a) => build::neg(*a),
         ExprKind::Not(a) => build::not(*a),
-        ExprKind::SExt(a) => build::extend(*a, true),
-        ExprKind::ZExt(a) => build::extend(*a, false),
-        ExprKind::Trunc(a) => build::trunc(*a),
+        ExprKind::SExt(a) => build::resize(*a, width, true),
+        ExprKind::ZExt(a) | ExprKind::Trunc(a) => build::resize(*a, width, false),
         ExprKind::Cond(c, a, b) => build::cond(*c, *a, *b),
         ExprKind::Comma(a, b) => build::comma(*a, *b),
         kind => Expr { width, kind }

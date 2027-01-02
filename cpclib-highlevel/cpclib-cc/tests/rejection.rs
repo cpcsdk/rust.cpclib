@@ -58,10 +58,13 @@ fn firmware_and_bare_metal() {
 #[test]
 fn unsupported() {
     for (source, expected) in [
-        ("long x; void main(void) {}", "`long` is not supported"),
+        (
+            "long long x; void main(void) {}",
+            "`long long` is not supported"
+        ),
         ("float x; void main(void) {}", "floating-point"),
         ("void main(void) { out(1.5); }", "floating-point"),
-        ("void main(void) { out(70000); }", "65535"),
+        ("void main(void) { out(5000000000); }", "4294967295"),
         ("struct s { u8 a : 3; }; void main(void) {}", "bit-fields"),
         ("void f(u8 a, ...); void main(void) {}", "variadic"),
         (
