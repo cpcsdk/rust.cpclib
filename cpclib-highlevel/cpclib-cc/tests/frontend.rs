@@ -1,7 +1,9 @@
 //! Bugs found by a review of the front end, one test for each
 
 mod common;
-use common::values;
+use camino_tempfile::tempdir;
+use common::{PRELUDE, values, with_stack};
+use cpclib_cc::{Options, build};
 
 #[test]
 fn an_argument_is_read_before_its_address_is_used() {
@@ -32,4 +34,42 @@ fn an_argument_read_with_another_size() {
         ),
         [0x12, 0x34, 0x78, 0x56, 7, 0, 0]
     );
+}
+
+/// The assembly source of a program for a snapshot, that can have banks
+fn assembly(source: &str) -> String {
+    let source = format!("{PRELUDE}{source}");
+    with_stack(move || {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("test.c");
+        fs_err::write(&input, source).unwrap();
+        let output = dir.path().join("test.asm");
+        let options = Options {
+            inputs: vec![input],
+            org: 0x8000,
+            ..Default::default()
+        };
+        build(&options, &output).unwrap_or_else(|e| panic!("{e}"));
+        fs_err::read_to_string(output).unwrap()
+    })
+}
+
+#[test]
+fn a_bank_does_not_remove_itself() {
+    let asm = assembly(
+        "#include <cpc/hardware.h>
+         __bank(0xC5) static u8 map[4] = {1, 2, 3, 4};
+         static u8 half(u8 x) { return x >> 1; }
+         static u8 read(u8 i) { u8 old = set_bank(0xC5); u8 v = map[i]; set_bank(old); return v; }
+         __bank(0xC4) void draw(u8 x) { out(read(half(x))); }
+         void main(void) { draw(2); }"
+    );
+    let (central, bank) = asm.split_once("bank #c4").expect("there is a bank");
+    let (bank, _) = bank.split_once("bank #c5").expect("there are two banks");
+    assert!(
+        central.contains("call set_bank") && !bank.contains("call set_bank"),
+        "{asm}"
+    );
+    // the other ones are still copied there
+    assert!(!asm.contains("half:"), "{asm}");
 }

@@ -13,8 +13,9 @@ use crate::ir::{
 #[derive(Clone, Debug)]
 struct Candidate {
     function: Function,
-    /// The calls to replace: all of them, or only the one there is
-    size: usize
+    size: usize,
+    /// It still calls something
+    calls: bool
 }
 
 /// What the program says of a function
@@ -156,11 +157,16 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
             && f.interrupt.is_none()
             && f.locals.iter().all(|l| l.size <= 32)
         {
+            let mut calls = false;
+            for e in f.body.iter().filter_map(expressions) {
+                e.visit(&mut |e| calls |= matches!(e.kind, ExprKind::Call(_)));
+            }
             candidates.insert(
                 f.name.clone(),
                 Candidate {
                     function: f.clone(),
-                    size
+                    size,
+                    calls
                 }
             );
         }
@@ -219,8 +225,10 @@ impl Inliner<'_> {
             Some(RetLoc::Reg(Reg::HL)) => f.ret == Some(Width::W),
             _ => false
         };
-        // what is in a bank stays there
-        let place = f.bank.is_none() || f.bank == self.function.bank;
+        // what is in a bank stays there, and what may connect another one, by what it
+        // calls, stays out of it
+        let place = f.bank == self.function.bank
+            || (f.bank.is_none() && (self.function.bank.is_none() || !found.calls));
         (usual && place && call.args.len() == f.params.len() && size + found.size <= MAX_RESULT)
             .then_some(found)
     }
