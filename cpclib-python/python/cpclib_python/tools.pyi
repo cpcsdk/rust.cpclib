@@ -768,3 +768,10 @@ def SongToYm(
     capture: bool = False,
 ) -> dict[str, str] | None:
     """Runs `SongToYm`."""
+
+def cro(
+    *args: str,
+    on_output: OutputCallback | None = None,
+    capture: bool = False,
+) -> dict[str, str] | None:
+    """Create, show or take apart CRO files, the containers of ROMs."""
