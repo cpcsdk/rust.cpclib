@@ -1,17 +1,19 @@
 //! From the intermediate representation to a BASM source.
 //!
 //! A byte is computed in A, and a word in HL. The second operand is in DE or C,
-//! or is used where it is. No other register lives from one expression to the
-//! next, so a call may destroy everything.
+//! or is used where it is. As first written, nothing else is in the registers:
+//! [`optimise`] then moves the variables there.
 
 mod emit;
 mod function;
+mod machine;
+mod optimise;
 pub mod runtime;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
-use cpclib_c_front::ir::{Cell, Data, Function, Program};
+use cpclib_c_front::ir::{Cell, Data, Function, Program, Sym};
 use cpclib_c_preproc::Sources;
 use emit::Emitter;
 
@@ -33,7 +35,9 @@ pub struct Options {
     pub disconnect_roms: bool,
     /// The program has to load its banks: their files are this name and the number
     /// of the bank
-    pub bank_files: Option<String>
+    pub bank_files: Option<String>,
+    /// Use the registers for the variables, and simplify the code
+    pub optimise: bool
 }
 
 /// The name of the file of a bank
@@ -49,7 +53,7 @@ pub struct Bank {
     pub data: String
 }
 
-/// The source, cut where the peephole optimiser has to stop
+/// The source, cut where `basmopt` would have to stop
 #[derive(Clone, Debug)]
 pub struct Output {
     /// Code that comes from C
@@ -147,6 +151,69 @@ fn write_bank_switch(out: &mut String, function: &Function, bank: u8) {
     );
 }
 
+/// The functions called by each one come first, as the registers they modify are then
+/// known. The order of the sources is kept in the result.
+fn write_functions(
+    program: &Program,
+    sources: &Sources,
+    options: &Options,
+    runtime: &mut BTreeSet<&'static str>
+) -> Vec<function::Written> {
+    let functions = &program.functions;
+    let index: HashMap<&str, usize> = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (&*f.name, i))
+        .collect();
+    let mut written: Vec<Option<function::Written>> = functions.iter().map(|_| None).collect();
+    let mut clobbers: HashMap<Sym, machine::Regs> = HashMap::new();
+    let mut seen = vec![false; functions.len()];
+    let mut stack: Vec<(usize, bool)> = (0..functions.len()).rev().map(|i| (i, false)).collect();
+    while let Some((i, callees_done)) = stack.pop() {
+        let function = &functions[i];
+        if !callees_done {
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            stack.push((i, true));
+            for name in function.calls() {
+                if let Some(callee) = index.get(&*name) {
+                    stack.push((*callee, false));
+                }
+            }
+            continue;
+        }
+        let neighbours: HashSet<_> = functions
+            .iter()
+            .filter(|f| f.bank.is_some() && f.bank == function.bank)
+            .map(|f| f.name.clone())
+            .collect();
+        // nothing is known inside a recursion, and to connect a bank needs registers
+        let known: HashMap<Sym, machine::Regs> = functions
+            .iter()
+            .map(|f| {
+                let direct = f.bank.is_none() || neighbours.contains(&f.name);
+                let regs = clobbers.get(&f.name).copied().filter(|_| direct);
+                (f.name.clone(), regs.unwrap_or(machine::ALL))
+            })
+            .collect();
+        let result = function::generate(
+            function,
+            &neighbours,
+            sources,
+            runtime,
+            &known,
+            options.optimise
+        );
+        clobbers.insert(function.name.clone(), result.clobbers);
+        written[i] = Some(result);
+    }
+    written
+        .into_iter()
+        .map(|w| w.expect("they are all done"))
+        .collect()
+}
+
 /// Write the whole program
 pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Output {
     let mut runtime: BTreeSet<&'static str> = BTreeSet::new();
@@ -212,17 +279,11 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
     }
     code.push_str(&start.text);
 
-    for function in &program.functions {
-        let neighbours: HashSet<_> = program
-            .functions
-            .iter()
-            .filter(|f| f.bank.is_some() && f.bank == function.bank)
-            .map(|f| f.name.clone())
-            .collect();
-        let text = function::generate(function, &neighbours, sources, &mut runtime);
+    let written = write_functions(program, sources, options, &mut runtime);
+    for (function, written) in program.functions.iter().zip(&written) {
         match function.bank {
-            Some(bank) => banks.get_mut(&bank).unwrap().code.push_str(&text),
-            None => code.push_str(&text)
+            Some(bank) => banks.get_mut(&bank).unwrap().code.push_str(&written.text),
+            None => code.push_str(&written.text)
         }
     }
 
@@ -246,8 +307,8 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
         let data = program.data.iter().filter(|d| d.bank == Some(bank.number));
         write_all_data(&mut bank.data, data);
     }
-    for function in &program.functions {
-        rest.push_str(&function::variables(function));
+    for (function, written) in program.functions.iter().zip(&written) {
+        rest.push_str(&function::variables(function, &written.gone));
     }
     for file in &program.asm_files {
         let _ = writeln!(rest, "    include \"{}\"", path_in_basm(file));

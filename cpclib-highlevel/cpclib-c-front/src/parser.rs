@@ -72,6 +72,7 @@ struct Value {
     /// The address when `lvalue`, else the value
     expr: Expr,
     lvalue: bool,
+    volatile: bool,
     /// The constant 0 is also a null pointer
     zero: bool,
     /// A decimal number that only fits in the `long` of C
@@ -82,16 +83,18 @@ impl Value {
     fn new(ty: Type, expr: Expr) -> Self {
         Self {
             zero: expr.as_const() == Some(0) && ty.is_integer(),
-            ty,
+            ty: ty.plain().clone(),
             expr,
             lvalue: false,
+            volatile: false,
             wide: false
         }
     }
 
     fn lvalue(ty: Type, address: Expr) -> Self {
         Self {
-            ty,
+            volatile: ty.is_volatile(),
+            ty: ty.plain().clone(),
             expr: address,
             lvalue: true,
             zero: false,
@@ -466,7 +469,7 @@ impl<'a> Parser<'a> {
         current.nb_labels - 1
     }
 
-    fn new_local(&mut self, name: &str, size: u16) -> Sym {
+    fn new_local(&mut self, name: &str, size: u16, volatile: bool) -> Sym {
         let function = self.cur().name.clone();
         let mut sym: Sym = format!("{function}.{name}").into();
         let mut n = 2;
@@ -478,7 +481,8 @@ impl<'a> Parser<'a> {
         }
         self.cur().locals.push(Local {
             sym: sym.clone(),
-            size
+            size,
+            volatile
         });
         sym
     }
@@ -495,7 +499,8 @@ impl<'a> Parser<'a> {
             current.nb_temporaries = current.temporaries;
             current.locals.push(Local {
                 sym: sym.clone(),
-                size: 2
+                size: 2,
+                volatile: false
             });
         }
         Ok(addr(sym))
@@ -546,11 +551,14 @@ impl<'a> Parser<'a> {
         let mut signed: Option<bool> = None;
         // int, short and char
         let (mut int, mut short, mut char) = (false, false, false);
+        let mut volatile = false;
         while !self.at_end() && self.starts_type(&self.peek().clone()) {
             let token = self.peek().clone();
             let is_base = signed.is_some() || int || short || char || ty.is_some();
             match &*token.text {
-                "const" | "volatile" | "restrict" | "register" | "auto" | "inline" => {},
+                "const" | "restrict" | "register" | "auto" => {},
+                "volatile" => volatile = true,
+                "inline" => specifiers.attributes.inline = true,
                 "typedef" => specifiers.typedef = true,
                 "extern" => specifiers.is_extern = true,
                 "static" => specifiers.is_static = true,
@@ -623,7 +631,7 @@ impl<'a> Parser<'a> {
                 }
             },
         };
-        Ok((specifiers, ty))
+        Ok((specifiers, if volatile { ty.volatile() } else { ty }))
     }
 
     fn struct_type(&mut self, keyword: &Token) -> Result<Type> {
@@ -685,7 +693,7 @@ impl<'a> Parser<'a> {
             loop {
                 let (member_name, ty, loc) = if self.is(";") {
                     // only the anonymous structs can have no name
-                    if !matches!(base, Type::Struct(_)) {
+                    if !matches!(base.plain(), Type::Struct(_)) {
                         return self.error("a name is expected");
                     }
                     ("".into(), base.clone(), self.loc())
@@ -775,7 +783,10 @@ impl<'a> Parser<'a> {
             if self.take("*") {
                 ty = ty.ptr();
             }
-            else if !self.take("const") && !self.take("volatile") && !self.take("restrict") {
+            else if self.take("volatile") {
+                ty = ty.volatile();
+            }
+            else if !self.take("const") && !self.take("restrict") {
                 break;
             }
         }
@@ -855,6 +866,7 @@ impl<'a> Parser<'a> {
             if matches!(ty, Type::Array(..) | Type::Func(_)) {
                 return self.error_at(loc, "a function cannot return this");
             }
+            let ty = ty.plain().clone();
             if matches!(ty, Type::Struct(_)) {
                 return self.error_at(
                     loc,
@@ -946,7 +958,7 @@ impl<'a> Parser<'a> {
             let ty = match ty {
                 Type::Array(of, _) => Type::Ptr(of),
                 Type::Func(_) => ty.ptr(),
-                Type::Struct(_) => {
+                ref ty if matches!(ty.plain(), Type::Struct(_)) => {
                     return self
                         .error_at(loc, "a struct cannot be an argument yet: give its address");
                 },
@@ -1464,12 +1476,13 @@ impl<'a> Parser<'a> {
             let width = param.ty.width();
             let size = self.size_of(&param.ty, name.loc)?;
             let var = match arg {
-                ArgLoc::Reg(_) => self.new_local(param_name, size),
+                ArgLoc::Reg(_) => self.new_local(param_name, size, param.ty.is_volatile()),
                 ArgLoc::Slot(_) => {
                     let var = slot_name(&sym, index);
                     self.cur().locals.push(Local {
                         sym: var.clone(),
-                        size
+                        size,
+                        volatile: param.ty.is_volatile()
                     });
                     var
                 }
@@ -1535,7 +1548,7 @@ impl<'a> Parser<'a> {
         else {
             self.size_of(&ty, name.loc)?
         };
-        let sym = self.new_local(&name.text, size);
+        let sym = self.new_local(&name.text, size, ty.is_volatile());
         let entity = |ty: &Type| {
             Entity::Variable {
                 address: addr(sym.clone()),
@@ -1546,7 +1559,7 @@ impl<'a> Parser<'a> {
         if !self.take("=") {
             return Ok(());
         }
-        if matches!(ty, Type::Struct(_)) && !self.is("{") {
+        if matches!(ty.plain(), Type::Struct(_)) && !self.is("{") {
             let loc = self.loc();
             let value = self.assignment()?;
             let from = self.struct_value(value, &ty, loc)?;
@@ -1682,7 +1695,7 @@ impl<'a> Parser<'a> {
     }
 
     fn initialise(&mut self, ty: &Type, offset: u16, out: &mut Vec<(u16, Expr)>) -> Result<()> {
-        match ty {
+        match ty.plain() {
             Type::Array(of, len) => {
                 self.array_initialiser(of, *len, offset, out)?;
                 Ok(())
@@ -1711,7 +1724,7 @@ impl<'a> Parser<'a> {
         out: &mut Vec<(u16, Expr)>
     ) -> Result<u16> {
         let is_string = |t: &Token| t.kind == Kind::Str;
-        if matches!(of, Type::Int { bytes: 1, .. })
+        if matches!(of.plain(), Type::Int { bytes: 1, .. })
             && (is_string(self.peek()) || (self.is("{") && is_string(self.peek_at(1))))
         {
             let braces = self.take("{");
@@ -2130,12 +2143,20 @@ impl Parser<'_> {
         Ok(())
     }
 
+    /// What is left of a value nobody uses
+    fn for_effects(value: Value) -> Expr {
+        if value.lvalue && value.volatile && value.ty.is_scalar() {
+            return volatile_load(value.ty.width(), value.expr);
+        }
+        without_result(value.expr)
+    }
+
     fn expression_statement(&mut self) -> Result<()> {
         self.cur().temporaries = 0;
         let value = self.expression()?;
-        let expr = value.expr;
+        let expr = Self::for_effects(value);
         if !expr.is_pure() {
-            self.emit(Stmt::Expr(without_result(expr)));
+            self.emit(Stmt::Expr(expr));
         }
         Ok(())
     }
@@ -2391,7 +2412,15 @@ impl Parser<'_> {
     /// The value of something: what is in a variable, the address of an array
     fn rvalue(&mut self, value: Value, loc: Loc) -> Result<Value> {
         match &value.ty {
-            Type::Array(of, _) => Ok(Value::new(Type::Ptr(of.clone()), value.expr)),
+            Type::Array(of, _) => {
+                let of = if value.volatile {
+                    Rc::new((**of).clone().volatile())
+                }
+                else {
+                    of.clone()
+                };
+                Ok(Value::new(Type::Ptr(of), value.expr))
+            },
             Type::Func(ty) => {
                 // the address of a routine of the firmware is a number: remember who it is
                 if ty.attributes.at.is_some() {
@@ -2411,7 +2440,12 @@ impl Parser<'_> {
             _ if value.lvalue => {
                 Ok(Value::new(
                     value.ty.clone(),
-                    load(value.ty.width(), value.expr)
+                    if value.volatile {
+                        volatile_load(value.ty.width(), value.expr)
+                    }
+                    else {
+                        load(value.ty.width(), value.expr)
+                    }
                 ))
             },
             _ => Ok(value)
@@ -2447,6 +2481,7 @@ impl Parser<'_> {
 
     /// The implicit conversion of an assignment
     fn convert(&mut self, value: Value, to: &Type, loc: Loc) -> Result<Expr> {
+        let to = to.plain();
         let value = self.rvalue(value, loc)?;
         let compatible = match (to, &value.ty) {
             (Type::Bool, from) => from.is_scalar(),
@@ -2491,7 +2526,7 @@ impl Parser<'_> {
             else {
                 self.rvalue(next, loc)?
             };
-            value = Value::new(next.ty, comma(without_result(value.expr), next.expr));
+            value = Value::new(next.ty, comma(Self::for_effects(value), next.expr));
         }
         Ok(value)
     }
@@ -2572,7 +2607,9 @@ impl Parser<'_> {
             (Some(assign(tmp.clone(), target.expr)), load(Width::W, tmp))
         };
         let ty = target.ty;
-        let old = self.rvalue(Value::lvalue(ty.clone(), address.clone()), loc)?;
+        let mut old = Value::lvalue(ty.clone(), address.clone());
+        old.volatile = target.volatile;
+        let old = self.rvalue(old, loc)?;
         let value = new(self, old)?;
         let value = self.convert(value, &ty, loc)?;
         let mut expr = assign(address, value);
@@ -2813,7 +2850,7 @@ impl Parser<'_> {
             }
             let value = self.cast()?;
             if ty == Type::Void {
-                return Ok(Value::new(Type::Void, value.expr));
+                return Ok(Value::new(Type::Void, Self::for_effects(value)));
             }
             let value = self.rvalue(value, loc)?;
             if !ty.is_scalar() || !value.ty.is_scalar() {
@@ -2879,7 +2916,13 @@ impl Parser<'_> {
                 if !value.lvalue || matches!(value.expr.kind, ExprKind::Copy { .. }) {
                     return self.error_at(loc, "this has no address");
                 }
-                Ok(Value::new(value.ty.ptr(), value.expr))
+                let ty = if value.volatile {
+                    value.ty.volatile()
+                }
+                else {
+                    value.ty
+                };
+                Ok(Value::new(ty.ptr(), value.expr))
             },
             "*" => {
                 self.pos += 1;
@@ -2929,7 +2972,7 @@ impl Parser<'_> {
         else {
             return self.error_at(loc, format!("`{}` is not a pointer", self.show(&value.ty)));
         };
-        match &**to {
+        match to.plain() {
             Type::Void => self.error_at(loc, "a `void *` has to be converted first"),
             Type::Func(_) => Ok(Value::new((**to).clone(), value.expr)),
             _ => Ok(Value::lvalue((**to).clone(), value.expr))
@@ -2975,7 +3018,9 @@ impl Parser<'_> {
                     );
                 };
                 let address = bin(BinOp::Add, value.expr, constant(Width::W, offset as i64));
+                let volatile = value.volatile;
                 value = Value::lvalue(ty, address);
+                value.volatile |= volatile;
             }
             else if self.is("++") || self.is("--") {
                 let op = self.next().text[..1].to_owned();
@@ -3188,6 +3233,14 @@ impl Parser<'_> {
             in_block
         });
         let ret = func.return_location();
+        let clobbers = &func.attributes.clobbers;
+        let clobbers = (!clobbers.is_empty()).then(|| {
+            clobbers
+                .iter()
+                // only `f` and `af` have no register
+                .map(|name| Reg::parse(name).unwrap_or(Reg::A))
+                .collect()
+        });
         let callee = match (direct, callee.expr.kind) {
             (Some(name), ExprKind::Const(at)) => Callee::At(at, name),
             (Some(name), _) => Callee::Sym(name),
@@ -3210,7 +3263,8 @@ impl Parser<'_> {
                     callee,
                     args: values.into_iter().zip(places).collect(),
                     ret,
-                    site
+                    site,
+                    clobbers
                 }))
             }
         ))

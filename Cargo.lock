@@ -2547,7 +2547,6 @@ dependencies = [
  "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basm",
- "cpclib-basmopt",
  "cpclib-c-codegen",
  "cpclib-c-front",
  "cpclib-c-preproc",
