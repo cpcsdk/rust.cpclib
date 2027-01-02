@@ -15,7 +15,9 @@ use crate::machine::*;
 /// A variable of the function
 #[derive(Clone, Debug)]
 pub(crate) struct Variable {
-    pub name: String
+    pub name: String,
+    /// The first of those that share this name, and so the same bytes in memory
+    pub home: usize
 }
 
 pub(crate) struct Optimiser {
@@ -546,7 +548,10 @@ impl Optimiser {
     /// any that has it.
     fn track_values(&mut self, late: bool) -> bool {
         let live = self.liveness();
-        let mut values = Values::default();
+        let mut values = Values {
+            homes: self.variables.iter().map(|v| v.home).collect(),
+            ..Default::default()
+        };
         let mut changed = false;
         for i in 0..self.items.len() {
             let Item::Op(op) = &self.items[i]
@@ -797,6 +802,8 @@ struct Values {
     /// A copy, and the register it comes from
     copies: [Option<R8>; 7],
     stack: Vec<[Option<Value>; 2]>,
+    /// The [`Variable::home`] of each variable
+    homes: Vec<usize>,
     count: usize
 }
 
@@ -814,9 +821,9 @@ fn immediate_byte(text: &str) -> Option<Value> {
 
 impl Values {
     fn forget(&mut self) {
-        let count = self.count;
         *self = Self {
-            count,
+            count: self.count,
+            homes: std::mem::take(&mut self.homes),
             ..Default::default()
         };
     }
@@ -852,6 +859,14 @@ impl Values {
                 *copy = None;
             }
         }
+    }
+
+    /// Those that have the same place in memory lose their value
+    fn store(&mut self, var: usize, byte: u8, value: Value) {
+        let homes = &self.homes;
+        self.bytes
+            .retain(|(other, b), _| *b != byte || homes[*other] != homes[var]);
+        self.bytes.insert((var, byte), value);
     }
 
     /// The bytes a `ld` gives, the lowest first. The second one is for the pairs.
@@ -1030,18 +1045,11 @@ impl Values {
                         self.set(p.high(), high);
                     },
                     Arg::Var(v, offset) => {
-                        match (low, high) {
-                            (Some(low), Some(high)) => {
-                                self.bytes.insert((*v, 0), low);
-                                self.bytes.insert((*v, 1), high);
-                            },
-                            (Some(low), None) => {
-                                self.bytes.insert((*v, *offset), low);
-                            },
-                            _ => {
-                                self.bytes.remove(&(*v, 0));
-                                self.bytes.remove(&(*v, 1));
-                            }
+                        let low = low.unwrap_or_else(|| self.new_value());
+                        self.store(*v, *offset, low);
+                        if matches!(from, Arg::P(_)) {
+                            let high = high.unwrap_or_else(|| self.new_value());
+                            self.store(*v, 1, high);
                         }
                     },
                     _ => {}

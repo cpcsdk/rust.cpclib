@@ -196,9 +196,11 @@ fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
         .locals
         .iter()
         .filter(|l| sizes.contains_key(&*l.sym))
-        .map(|l| {
+        .enumerate()
+        .map(|(home, l)| {
             Variable {
-                name: l.sym.to_string()
+                name: l.sym.to_string(),
+                home
             }
         })
         .collect();
