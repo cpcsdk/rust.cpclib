@@ -1036,7 +1036,8 @@ impl AssemblerControlCommand for LocatedAssemblerControlCommand {
     fn get_listing(&self) -> &[Self::T] {
         match self {
             LocatedAssemblerControlCommand::RestrictedAssemblingEnvironment { lst, .. } => lst,
-            _ => unreachable!()
+            // nothing is inside a print, as a walk over the whole source finds
+            _ => &[]
         }
     }
 

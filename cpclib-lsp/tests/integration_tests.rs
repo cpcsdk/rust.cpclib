@@ -2263,3 +2263,138 @@ async fn test_catart_document_gets_error_and_warning_diagnostics() {
         "expected a WARNING diagnostic for CURSOR: {severities:?}"
     );
 }
+
+/// A server on the files of a project, `main.asm` being the only opened one.
+async fn project_server(
+    backend: &CpcLspBackend,
+    root: &std::path::Path,
+    files: &[(&str, &str)]
+) -> Url {
+    for (name, text) in files {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    backend
+        .initialize(InitializeParams {
+            workspace_folders: Some(vec![WorkspaceFolder {
+                uri: Url::from_file_path(root).unwrap(),
+                name: "test-workspace".to_string()
+            }]),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let uri = Url::from_file_path(root.join("main.asm")).unwrap();
+    backend
+        .did_open(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "z80-asm".to_string(),
+                version: 1,
+                text: std::fs::read_to_string(root.join("main.asm")).unwrap()
+            }
+        })
+        .await;
+    uri
+}
+
+/// Two globals with a local of the same name, a module, a file included from a
+/// module, and macros.
+const PROJECT: [(&str, &str); 3] = [
+    (
+        "main.asm",
+        "start\n.loop\n    jr .loop\n    jp draw.loop\n    jp gfx.pen.wait\n    jp made\n    jp plain\n    jp gfx.inside\n    include \"lib.asm\"\n    module gfx\n    include \"inside.asm\"\n    endmodule\nother\n.loop\n    jr .loop\n"
+    ),
+    (
+        "lib.asm",
+        "draw\n.loop\n    ret\n    module gfx\npen\n.wait\n    ret\n    endmodule\n    macro mk name\n{name} nop\nplain nop\n    endm\n    mk made\n"
+    ),
+    ("inside.asm", "inside\n    ret\n")
+];
+
+#[tokio::test]
+async fn test_goto_definition_finds_full_names_and_labels_of_macros() {
+    let (service, _socket) = LspService::build(|client| CpcLspBackend::new(client)).finish();
+    let backend = service.inner();
+    let tmp = camino_tempfile::tempdir().unwrap();
+    let uri = project_server(backend, tmp.path().as_std_path(), &PROJECT).await;
+
+    // (the line of the jump, the file and the line of the definition)
+    for (line, file, expected) in [
+        (2, "main.asm", 1),
+        (3, "lib.asm", 1),
+        (4, "lib.asm", 5),
+        (5, "lib.asm", 12),
+        (6, "lib.asm", 10),
+        (7, "inside.asm", 0),
+        (14, "main.asm", 13)
+    ] {
+        let result = backend
+            .goto_definition(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position { line, character: 8 }
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default()
+            })
+            .await
+            .unwrap();
+        let Some(GotoDefinitionResponse::Scalar(found)) = result
+        else {
+            panic!("nothing for line {line}: {result:?}");
+        };
+        assert_eq!(
+            (found.uri, found.range.start.line),
+            (
+                Url::from_file_path(tmp.path().join(file)).unwrap(),
+                expected
+            ),
+            "for line {line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_workspace_symbols_have_the_full_names_of_basm() {
+    let (service, _socket) = LspService::build(|client| CpcLspBackend::new(client)).finish();
+    let backend = service.inner();
+    let tmp = camino_tempfile::tempdir().unwrap();
+    project_server(backend, tmp.path().as_std_path(), &PROJECT).await;
+
+    let names = async |query: &str| -> Vec<String> {
+        backend
+            .symbol(WorkspaceSymbolParams {
+                query: query.to_string(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|symbol| symbol.name)
+            .collect()
+    };
+    assert_eq!(names("draw").await, ["draw", "draw.loop"]);
+    assert_eq!(names("GFX.P").await, ["gfx.pen", "gfx.pen.wait"]);
+    assert_eq!(names("inside").await, ["gfx.inside"]);
+    assert_eq!(
+        names("").await,
+        [
+            "draw",
+            "draw.loop",
+            // opened in two files
+            "gfx",
+            "gfx",
+            "gfx.inside",
+            "gfx.pen",
+            "gfx.pen.wait",
+            "made",
+            "mk",
+            "other",
+            "other.loop",
+            "plain",
+            "start",
+            "start.loop"
+        ]
+    );
+}

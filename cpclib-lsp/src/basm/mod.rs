@@ -45,6 +45,7 @@ pub mod overflow;
 pub mod parse;
 pub mod peephole;
 pub mod pushpop;
+pub(crate) mod qualified;
 pub mod refactor;
 pub mod references_lens;
 pub mod registers;
@@ -186,6 +187,8 @@ pub struct AssemblyAnalyzer {
     /// seen mention it. Best-effort, not a complete workspace oracle on its
     /// own - see `label_index`'s own module doc comment.
     global_name_index: DashMap<String, HashSet<Url>>,
+    /// See `qualified::ProgramCache`.
+    program_cache: qualified::ProgramCache,
     /// Loaded once at `initialize()` (see `common::config`) - defaults to
     /// today's exact behavior until/unless a real `cpclib-lsp.toml` is
     /// found. `RwLock<Arc<_>>` rather than a plain field so callers can grab
@@ -206,6 +209,7 @@ impl AssemblyAnalyzer {
             symbols_cache: DashMap::new(),
             label_index: DashMap::new(),
             global_name_index: DashMap::new(),
+            program_cache: Default::default(),
             config: RwLock::new(Arc::new(AsmConfig::default()))
         }
     }

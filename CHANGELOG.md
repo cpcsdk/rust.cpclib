@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `cpclib-lsp` the symbols of the workspace (`workspace/symbol`), under the full names `basm` exports. The server announced them and answered "Method not found"
+
 ### Fixed
+- `cpclib-lsp` the definition of a full name (`draw.loop`, `gfx.pen`, `gfx.pen.wait`) and of a label made by a macro is found, also in a file included from a `MODULE`
+- `cpclib-lsp` the definition of a local label is the one of its own global label, and no longer the first of the file with the same name
+- `cpclib-asm` `cpclib-lsp` a source with `ASMCONTROL PRINT_PARSE` no longer makes the server panic
 - `cpclib-amstrad-database` CPCRulez gives its files again: the pages of the RulezCharge ROM are asked first, in plain HTTP as a CPC does (the download address of `DSKapi.php` is a 404), and a game of several discs or sides has a link for each
 
 ## [0.15.1] - 2027-01-01

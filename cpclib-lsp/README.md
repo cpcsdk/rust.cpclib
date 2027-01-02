@@ -31,12 +31,16 @@ binary.
 - **Completion** — Z80 mnemonics/operands, registers, directives, labels from other open files
 - **Go to definition / references** — labels/symbols, `INCLUDE`/`INCBIN`/`BINCLUDE` targets
   (including basm's embedded `inner://` resources), embedded-BASIC line targets, workspace-wide
-  fallback when not defined locally
+  fallback when not defined locally; full names as basm exports them (`draw.loop`,
+  `module.label.local`) and labels made by a macro, found in its body or at the call whose
+  arguments make them
 - **Rename** — single-file and cross-workspace (a `Global` label's every reference, across every
   `.asm` file under the workspace roots)
 - **Call hierarchy** — `CALL`/`CALL cc,label`
 - **Document symbols / outline** — modules, sections, labels, macros, functions, `EQU`/assign,
   local labels nested under their global label
+- **Workspace symbols** — the symbols of every `.asm` file of the workspace under their full names,
+  `INCLUDE`s inside a `MODULE` and labels made by macros comprised
 - **Semantic tokens** — AST-derived syntax highlighting, plus embedded Locomotive BASIC blocks
 - **Inlay hints** — closing-directive hints (which `IF`/`REPEAT`/... an `ENDIF`/`ENDM`/... closes)
 - **Code actions / refactorings** — wrap in `REPEAT`, join/split statement lines, remove an
