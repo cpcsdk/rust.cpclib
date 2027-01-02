@@ -65,10 +65,6 @@ fn unsupported() {
         ("struct s { u8 a : 3; }; void main(void) {}", "bit-fields"),
         ("void f(u8 a, ...); void main(void) {}", "variadic"),
         (
-            "struct s { u8 a; } x, y; void main(void) { x = y; }",
-            "cannot be assigned yet"
-        ),
-        (
             "struct s { u8 a; }; void f(struct s x); void main(void) {}",
             "give its address"
         ),

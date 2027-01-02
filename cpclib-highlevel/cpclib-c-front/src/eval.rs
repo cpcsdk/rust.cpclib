@@ -288,10 +288,7 @@ impl<'a> Evaluator<'a> {
                 Stmt::Return(Some(e)) => return self.expr(e, frame).map(Some),
                 Stmt::Copy { to, from, len } => {
                     let (to, from) = (self.symbol(to, frame)?, self.symbol(from, frame)?);
-                    for i in 0..*len as i32 {
-                        let byte = self.byte(&from, i)?.clone();
-                        *self.byte(&to, i)? = byte;
-                    }
+                    self.copy(&to, &from, *len)?;
                 },
                 Stmt::Asm(_) => return fail("assembly cannot be run while compiling"),
                 Stmt::Takeover | Stmt::Release => {
@@ -400,13 +397,28 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn store(&mut self, at: &Value, width: Width, value: Value) -> Result<()> {
+    fn copy(&mut self, to: &Value, from: &Value, len: u16) -> Result<()> {
+        self.check_writable(to)?;
+        for i in 0..len as i32 {
+            self.step()?;
+            let byte = self.byte(from, i)?.clone();
+            *self.byte(to, i)? = byte;
+        }
+        Ok(())
+    }
+
+    fn check_writable(&self, at: &Value) -> Result<()> {
         if let Value::Pointer(object, _) = at
             && self.access == Access::Constants
             && self.objects[*object].global
         {
             return fail("a constant is modified");
         }
+        Ok(())
+    }
+
+    fn store(&mut self, at: &Value, width: Width, value: Value) -> Result<()> {
+        self.check_writable(at)?;
         let (low, high) = match value {
             Value::Int(v) => (Byte::Known(v as u8), Byte::Known((v >> 8) as u8)),
             address => (Byte::Low(address), Byte::High)
@@ -512,6 +524,11 @@ impl<'a> Evaluator<'a> {
                 value
             },
             ExprKind::Call(call) => self.call(call, frame)?,
+            ExprKind::Copy { to, from, len } => {
+                let (to, from) = (self.expr(to, frame)?, self.expr(from, frame)?);
+                self.copy(&to, &from, *len)?;
+                to
+            },
             ExprKind::Comma(a, b) => {
                 self.expr(a, frame)?;
                 self.expr(b, frame)?

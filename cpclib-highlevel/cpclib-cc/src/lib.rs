@@ -16,7 +16,7 @@ use cpclib_amsdos::{AmsdosError, AmsdosFileName, AmsdosManagerMut};
 use cpclib_asm::{EnvEventObserver, EnvOptions, assemble_with_options};
 use cpclib_basm::BasmArgs;
 use cpclib_basmopt::OptimizationGoal;
-use cpclib_c_codegen::{Options as CodeOptions, Start, generate};
+use cpclib_c_codegen::{Options as CodeOptions, Start, bank_file, generate};
 use cpclib_c_front::{Front, FrontOptions};
 use cpclib_c_preproc::{Diagnostic, Options as PreprocOptions, Sources, preprocess, to_text};
 use cpclib_disc::disc::Disc;
@@ -25,6 +25,7 @@ use cpclib_disc::open_disc;
 
 /// The headers that come with the compiler
 pub const HEADERS: &[(&str, &str)] = &[
+    ("cpc/files.h", include_str!("../include/cpc/files.h")),
     ("cpc/firmware.h", include_str!("../include/cpc/firmware.h")),
     ("cpc/hardware.h", include_str!("../include/cpc/hardware.h")),
     ("cpc/types.h", include_str!("../include/cpc/types.h")),
@@ -129,7 +130,9 @@ pub struct Report {
     pub warnings: Vec<String>,
     /// The functions expected from the assembly: their name there, and what to say
     /// when it does not have them
-    expected: Vec<(String, String)>
+    expected: Vec<(String, String)>,
+    /// The files of its banks
+    banks: Vec<String>
 }
 
 /// Show an error with the lines it is about
@@ -237,7 +240,8 @@ pub fn compile(
         front.finish()
     })();
     let program = result.map_err(|e| Error::Source(show(&e, &sources, true, options.colour)))?;
-    let report = Report {
+    let mut report = Report {
+        banks: Vec::new(),
         warnings: warnings
             .iter()
             .map(|w| show(w, &sources, false, options.colour))
@@ -274,7 +278,9 @@ pub fn compile(
                 Target::Binary => Start::Call,
                 // the firmware resets the machine when what `RUN"` has started ends
                 _ => Start::Forever
-            }
+            },
+            disconnect_roms: matches!(target, Target::Snapshot | Target::Asm),
+            bank_files: (target == Target::Disc).then(|| amsdos_name(output))
         }
     );
 
@@ -287,7 +293,13 @@ pub fn compile(
     out.push_str(&generated.code);
     out.push_str("\n    ; noopt:begin\n");
     out.push_str(&generated.rest);
-    let last = if bare {
+    if target == Target::Binary && !generated.banks.is_empty() {
+        return Err(Error::Usage(format!(
+            "{output}: a .bin has no room for what is in a `__bank`; build a .sna or a .dsk"
+        )));
+    }
+    // the firmware has to be there to load the banks
+    let last = if bare && (generated.banks.is_empty() || target != Target::Disc) {
         LAST_WITHOUT_FIRMWARE
     }
     else {
@@ -298,6 +310,12 @@ pub fn compile(
         "    assert __program_end <= #{:04x}, \"the program is too big\"\n",
         last + 1
     ));
+    if !generated.banks.is_empty() {
+        out.push_str(
+            "    assert __start >= #8000 || __program_end <= #4000, \"a bank takes the place of \
+             #4000-#7fff: use --org 0x8000, or a program that ends before #4000\"\n"
+        );
+    }
     out.push_str("    run __start\n");
     if target == Target::Disc {
         out.push_str(&format!(
@@ -306,6 +324,25 @@ pub fn compile(
         ));
     }
     out.push_str("    ; noopt:end\n");
+    for bank in &generated.banks {
+        let number = bank.number;
+        out.push_str(&format!("\n    bank #{number:02x}\n    org #4000\n"));
+        out.push_str(&bank.code);
+        out.push_str("\n    ; noopt:begin\n");
+        out.push_str(&bank.data);
+        out.push_str(&format!(
+            "__bank_{number:02x}_end:\n    assert __bank_{number:02x}_end <= #8000, \"the bank \
+             #{number:02X} is too big\"\n"
+        ));
+        if target == Target::Disc {
+            let file = bank_file(&amsdos_name(output), number);
+            out.push_str(&format!(
+                "    save \"{file}\", #4000, __bank_{number:02x}_end-#4000, DSK, \"{output}\"\n"
+            ));
+            report.banks.push(file);
+        }
+        out.push_str("    ; noopt:end\n");
+    }
     Ok((out, report))
 }
 
@@ -387,16 +424,18 @@ fn assemble(asm: &Utf8Path, target: Target, output: &Utf8Path) -> Result<(), Err
 }
 
 /// Erase the program a previous build has put on this disc
-fn erase_from_disc(output: &Utf8Path) -> Result<(), Error> {
+fn erase_from_disc(output: &Utf8Path, banks: &[String]) -> Result<(), Error> {
     let on_disc = |e: String| Error::Usage(format!("{output}: {e}"));
-    let name = format!("{}.BIN", amsdos_name(output));
-    let name = AmsdosFileName::try_from(name.as_str()).map_err(|e| on_disc(e.to_string()))?;
+    let program = format!("{}.BIN", amsdos_name(output));
     let mut disc = open_disc(output, true).map_err(on_disc)?;
-    match AmsdosManagerMut::new_from_disc(&mut disc, Head::A).erase_file(name, false) {
-        Ok(()) => disc.save(output).map_err(on_disc),
-        Err(AmsdosError::FileDoesNotExist(_)) => Ok(()),
-        Err(e) => Err(on_disc(e.to_string()))
+    for name in std::iter::once(&program).chain(banks) {
+        let name = AmsdosFileName::try_from(name).map_err(|e| on_disc(e.to_string()))?;
+        match AmsdosManagerMut::new_from_disc(&mut disc, Head::A).erase_file(name, false) {
+            Ok(()) | Err(AmsdosError::FileDoesNotExist(_)) => {},
+            Err(e) => return Err(on_disc(e.to_string()))
+        }
     }
+    disc.save(output).map_err(on_disc)
 }
 
 /// Say in terms of C what BASM has not found
@@ -457,7 +496,7 @@ fn build_here(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
             _ => None
         };
         if previous.is_some() {
-            erase_from_disc(output)?;
+            erase_from_disc(output, &report.banks)?;
         }
         if let Err(error) = assemble(&asm, target, output) {
             if let Some(previous) = previous {

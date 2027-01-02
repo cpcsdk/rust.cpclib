@@ -66,11 +66,18 @@ pub fn compile(
 }
 
 pub fn execute(code: &[u8]) -> Run {
+    execute_with(code, None)
+}
+
+/// With an interrupt every `period` instructions, when they are enabled
+pub fn execute_with(code: &[u8], period: Option<usize>) -> Run {
     let mut machine = PlainMachine::new();
     for (i, byte) in code.iter().enumerate() {
         machine.poke(ORG + i as u16, *byte);
     }
     machine.poke(TXT_OUTPUT, 0xC9);
+    // ei : ret, for the interrupts of the firmware
+    machine.poke16(0x38, 0xC9FB);
     machine.poke(OUT, 0xC9);
     let mut cpu = Cpu::new_z80();
     let stack = 0xBFF0;
@@ -80,7 +87,10 @@ pub fn execute(code: &[u8]) -> Run {
     machine.poke16(stack, 0);
 
     let mut run = Run::default();
-    for _ in 0..20_000_000 {
+    for step in 1..20_000_000 {
+        // not where the harness watches: it would see the same call twice
+        let watched = matches!(cpu.registers().pc(), TXT_OUTPUT | OUT);
+        cpu.signal_interrupt(!watched && period.is_some_and(|period| step % period == 0));
         match cpu.registers().pc() {
             0 => {
                 assert_eq!(

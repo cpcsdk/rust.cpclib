@@ -211,6 +211,12 @@ pub enum ExprKind {
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// Address, and value, which is also the result
     Assign(Box<Expr>, Box<Expr>),
+    /// Copy bytes. The result is the address of the copy.
+    Copy {
+        to: Box<Expr>,
+        from: Box<Expr>,
+        len: u16
+    },
     Call(Box<Call>),
     /// The first one is only evaluated for its effects
     Comma(Box<Expr>, Box<Expr>)
@@ -263,7 +269,11 @@ pub struct Data {
     pub cells: Option<Vec<Cell>>,
     pub size: u16,
     /// The program never writes there
-    pub constant: bool
+    pub constant: bool,
+    /// Its address is a multiple of it
+    pub align: Option<u16>,
+    /// The bank of the extended memory it is in, none for the central memory
+    pub bank: Option<u8>
 }
 
 /// A parameter: where it comes from, and the variable that holds it
@@ -299,7 +309,17 @@ pub struct Function {
     /// have to be saved around their calls
     pub reenters: Vec<Sym>,
     /// The same for the calls by address
-    pub reenters_by_pointer: bool
+    pub reenters_by_pointer: bool,
+    /// The bank of the extended memory it is in
+    pub bank: Option<u8>,
+    pub interrupt: Option<Interrupt>
+}
+
+/// What is special in a function called by the interrupts
+#[derive(Clone, Copy, Debug)]
+pub struct Interrupt {
+    /// It runs some assembly, that may use IX and IY
+    pub saves_index: bool
 }
 
 /// A whole program, ready to be written
@@ -320,5 +340,7 @@ pub struct External {
     /// As the user wrote it
     pub c_name: Rc<str>,
     /// Where it is declared
-    pub loc: Loc
+    pub loc: Loc,
+    /// It is declared as a user of the firmware
+    pub firmware: bool
 }

@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write;
 
 use cpclib_c_front::build::{bin, constant};
 use cpclib_c_front::ir::ExprKind::*;
 use cpclib_c_front::ir::{
-    ArgLoc, BinOp, Call, Callee, CmpOp, Expr, Function, Label, Reg, RetLoc, Stmt, Width, slot_name
+    ArgLoc, BinOp, Call, Callee, CmpOp, Expr, Function, Interrupt, Label, Reg, RetLoc, Stmt, Sym,
+    Width, slot_name
 };
 use cpclib_c_preproc::{Loc, Sources};
 
@@ -12,6 +13,8 @@ use crate::emit::{Emitter, address};
 
 struct Generator<'a> {
     function: &'a Function,
+    /// The functions that are in the same bank
+    neighbours: &'a HashSet<Sym>,
     out: Emitter,
     runtime: &'a mut BTreeSet<&'static str>,
     nb_labels: usize,
@@ -20,11 +23,13 @@ struct Generator<'a> {
 
 pub(crate) fn generate(
     function: &Function,
+    neighbours: &HashSet<Sym>,
     sources: &Sources,
     runtime: &mut BTreeSet<&'static str>
 ) -> String {
     let mut generator = Generator {
         function,
+        neighbours,
         out: Emitter::default(),
         runtime,
         nb_labels: function.nb_labels,
@@ -36,6 +41,12 @@ pub(crate) fn generate(
 
 fn frame_size(function: &Function) -> u32 {
     function.locals.iter().map(|l| l.size as u32).sum()
+}
+
+/// Where the code of a function that is in a bank begins: its own name is the one
+/// of a routine that connects the bank
+pub(crate) fn banked_name(name: &str) -> String {
+    format!("__banked_{name}")
 }
 
 fn is_recursive(function: &Function) -> bool {
@@ -139,7 +150,16 @@ impl Generator<'_> {
     fn function(&mut self, sources: &Sources) {
         let function = self.function;
         self.out.raw("");
-        self.out.raw(format!("{}:", function.name));
+        if function.bank.is_some() {
+            self.out.raw(format!("{}:", banked_name(&function.name)));
+        }
+        else {
+            self.out.raw(format!("{}:", function.name));
+        }
+        let end = self.label();
+        if let Some(interrupt) = function.interrupt {
+            self.interrupt_registers(interrupt, "push");
+        }
         self.prologue();
         let used = self.used_labels();
         let mut line = None;
@@ -169,11 +189,36 @@ impl Generator<'_> {
             if let Some(loc) = line.take() {
                 self.comment(loc, sources);
             }
-            self.statement(stmt);
+            if function.interrupt.is_some() && matches!(stmt, Stmt::Return(_)) {
+                self.jump(end);
+            }
+            else {
+                self.statement(stmt);
+            }
             ended = matches!(stmt, Stmt::Jump(_) | Stmt::Return(_) | Stmt::Switch { .. });
         }
-        if !ended {
+        if let Some(interrupt) = function.interrupt {
+            self.place(end);
+            self.interrupt_registers(interrupt, "pop");
+            self.op("ei");
             self.op("ret");
+        }
+        else if !ended {
+            self.op("ret");
+        }
+    }
+
+    /// C does not use the other ones
+    fn interrupt_registers(&mut self, interrupt: Interrupt, op: &str) {
+        let mut registers = vec!["af", "bc", "de", "hl"];
+        if interrupt.saves_index {
+            registers.extend(["ix", "iy"]);
+        }
+        if op == "pop" {
+            registers.reverse();
+        }
+        for reg in registers {
+            self.op(format!("{op} {reg}"));
         }
     }
 
@@ -295,6 +340,7 @@ impl Generator<'_> {
         match &e.kind {
             _ if e.is_pure() => {},
             Assign(to, value) => self.assign(to, value, false),
+            Copy { to, from, len } => self.copy(to, from, *len, false),
             Comma(a, b) => {
                 self.effects(a);
                 self.effects(b);
@@ -377,7 +423,9 @@ impl Generator<'_> {
                 self.effects(a);
                 self.byte(b);
             },
-            Const(_) | Addr(..) | SExt(_) | ZExt(_) => unreachable!("not a byte: {e:?}")
+            Const(_) | Addr(..) | SExt(_) | ZExt(_) | Copy { .. } => {
+                unreachable!("not a byte: {e:?}")
+            }
         }
     }
 
@@ -421,6 +469,7 @@ impl Generator<'_> {
             },
             Cond(c, a, b) => self.conditional(c, a, b),
             Assign(to, value) => self.assign(to, value, true),
+            Copy { to, from, len } => self.copy(to, from, *len, true),
             Call(call) => self.call(call, true),
             Comma(a, b) => {
                 self.effects(a);
@@ -806,6 +855,31 @@ impl Generator<'_> {
 
     // ------------------------------------------------------- assignments
 
+    /// The result is the address of the copy
+    fn copy(&mut self, to: &Expr, from: &Expr, len: u16, wanted: bool) {
+        /// Up to there, `ldi` is not longer than `ldir` and its counter
+        const MAX_UNROLLED: u16 = 3;
+        self.two_words(from, to);
+        let known = fixed(to);
+        if wanted && known.is_none() {
+            self.op("push de");
+        }
+        if len <= MAX_UNROLLED {
+            for _ in 0..len {
+                self.op("ldi");
+            }
+        }
+        else {
+            self.op(format!("ld bc,{len}"));
+            self.op("ldir");
+        }
+        match known {
+            Some(to) if wanted => self.op(format!("ld hl,{to}")),
+            None if wanted => self.op("pop hl"),
+            _ => {}
+        }
+    }
+
     fn assign(&mut self, to: &Expr, value: &Expr, wanted: bool) {
         if let Some(to) = fixed(to) {
             self.value(value);
@@ -1047,6 +1121,9 @@ impl Generator<'_> {
         }
         self.arguments(call);
         match &call.callee {
+            Callee::Sym(name) if self.neighbours.contains(name) => {
+                self.op(format!("call {}", banked_name(name)));
+            },
             Callee::Sym(name) => self.op(format!("call {name}")),
             Callee::At(at, name) => self.op(format!("call #{at:04x} ; {name}")),
             Callee::Ptr(_) => {

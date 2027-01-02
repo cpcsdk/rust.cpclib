@@ -58,6 +58,8 @@ struct Global {
     loc: Loc,
     ty: Type,
     at: Option<u16>,
+    bank: Option<u8>,
+    align: Option<u16>,
     defined: bool,
     initialised: bool,
     cells: Option<Vec<Cell>>
@@ -274,7 +276,9 @@ impl Front {
                 sym: sym.clone(),
                 cells: global.cells.clone(),
                 size,
-                constant: false
+                constant: false,
+                align: global.align,
+                bank: global.bank
             });
         }
         Whole {
@@ -528,6 +532,9 @@ impl<'a> Parser<'a> {
                 | "__firmware"
                 | "__bare"
                 | "__compile_time"
+                | "__interrupt"
+                | "__bank"
+                | "__align"
         ) || UNSUPPORTED_TYPES.contains(&&*token.text)
             || matches!(self.lookup(&token.text), Some(Entity::Typedef(_)))
     }
@@ -550,6 +557,12 @@ impl<'a> Parser<'a> {
                 "__firmware" => specifiers.attributes.firmware = true,
                 "__bare" => specifiers.attributes.bare = true,
                 "__compile_time" => specifiers.attributes.compile_time = true,
+                "__interrupt" => specifiers.attributes.interrupt = true,
+                "__bank" | "__align" => {
+                    self.pos += 1;
+                    self.placement(&token, &mut specifiers.attributes)?;
+                    continue;
+                },
                 "signed" => signed = Some(true),
                 "unsigned" => signed = Some(false),
                 "int" => int = true,
@@ -988,6 +1001,14 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     attributes.compile_time = true;
                 },
+                "__interrupt" => {
+                    self.pos += 1;
+                    attributes.interrupt = true;
+                },
+                "__bank" | "__align" => {
+                    self.pos += 1;
+                    self.placement(&token, &mut attributes)?;
+                },
                 "__at" | "__nops" => {
                     self.pos += 1;
                     self.expect("(")?;
@@ -1033,6 +1054,36 @@ impl<'a> Parser<'a> {
                 _ => return Ok(attributes)
             }
         }
+    }
+
+    /// What follows `__bank` or `__align`
+    fn placement(&mut self, token: &Token, attributes: &mut Attributes) -> Result<()> {
+        self.expect("(")?;
+        let loc = self.loc();
+        let value = self.constant_expression()?;
+        self.expect(")")?;
+        if token.is("__align") {
+            match u16::try_from(value) {
+                Ok(value) if value.is_power_of_two() && value <= 0x4000 => {
+                    attributes.align = Some(value);
+                },
+                _ => return self.error_at(loc, "a power of two is expected, up to 0x4000")
+            }
+        }
+        else {
+            match u8::try_from(value) {
+                // the one of the Gate Array that puts a bank in 0x4000-0x7FFF
+                Ok(value) if value & 0xC4 == 0xC4 => attributes.bank = Some(value),
+                _ => {
+                    return self.error_at(
+                        loc,
+                        "a bank is expected: 0xC4, 0xC5, 0xC6 or 0xC7, and 0xCC to 0xFF for the \
+                         memory expansions"
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn type_name(&mut self) -> Result<Type> {
@@ -1115,24 +1166,40 @@ impl<'a> Parser<'a> {
             || attributes.firmware
             || attributes.bare
             || attributes.compile_time
+            || attributes.interrupt
+            || specifiers.attributes.interrupt
         {
             return self.error_at(name.loc, "this attribute is for functions");
         }
+        let mut attributes = attributes;
+        attributes.add(&specifiers.attributes);
         if ty == Type::Void {
             return self.error_at(name.loc, "a variable cannot be `void`");
         }
         if self.current.is_some() && !specifiers.is_extern {
             return if specifiers.is_static {
-                self.static_local(name, ty)
+                self.static_local(name, ty, &attributes)
             }
-            else if attributes.at.is_some() {
-                self.error_at(name.loc, "`__at` is for global variables")
+            else if attributes.at.is_some()
+                || attributes.bank.is_some()
+                || attributes.align.is_some()
+            {
+                self.error_at(
+                    name.loc,
+                    "`__at`, `__bank` and `__align` are for global and `static` variables"
+                )
             }
             else {
                 self.local(name, ty)
             };
         }
-        self.global(name, ty, specifiers, attributes.at)
+        if attributes.at.is_some() && (attributes.bank.is_some() || attributes.align.is_some()) {
+            return self.error_at(
+                name.loc,
+                "`__at` gives its place: `__bank` and `__align` are not for it"
+            );
+        }
+        self.global(name, ty, specifiers, &attributes)
     }
 
     fn global(
@@ -1140,8 +1207,9 @@ impl<'a> Parser<'a> {
         name: &Token,
         mut ty: Type,
         specifiers: &Specifiers,
-        at: Option<u16>
+        attributes: &Attributes
     ) -> Result<()> {
+        let at = attributes.at;
         let sym = self.global_name(&name.text, specifiers.is_static);
         if self.front.function_index.contains_key(&sym) {
             return self.error_at(name.loc, format!("`{}` is already a function", name.text));
@@ -1203,6 +1271,18 @@ impl<'a> Parser<'a> {
                 if !matches!(ty, Type::Array(_, None)) {
                     known.ty = ty;
                 }
+                if let (Some(a), Some(b)) = (known.bank, attributes.bank)
+                    && a != b
+                {
+                    let loc = known.loc;
+                    return Err(Diagnostic::new(
+                        name.loc,
+                        format!("`{}` is in another bank elsewhere", name.text)
+                    )
+                    .note(loc, "here"));
+                }
+                known.bank = known.bank.or(attributes.bank);
+                known.align = known.align.max(attributes.align);
                 known.defined |= defined;
                 if initialised {
                     known.initialised = true;
@@ -1217,6 +1297,8 @@ impl<'a> Parser<'a> {
                         loc: name.loc,
                         ty,
                         at,
+                        bank: attributes.bank,
+                        align: attributes.align,
                         defined,
                         initialised,
                         cells
@@ -1237,9 +1319,30 @@ impl<'a> Parser<'a> {
         specifiers: &Specifiers
     ) -> Result<usize> {
         let mut func = (*func).clone();
-        func.attributes.firmware |= specifiers.attributes.firmware;
-        func.attributes.bare |= specifiers.attributes.bare;
-        func.attributes.compile_time |= specifiers.attributes.compile_time;
+        func.attributes.add(&specifiers.attributes);
+        if func.attributes.align.is_some() {
+            return self.error_at(name.loc, "`__align` is for variables");
+        }
+        if func.attributes.interrupt {
+            if !func.params.is_empty() || func.ret != Type::Void {
+                return self.error_at(
+                    name.loc,
+                    "an `__interrupt` function has no argument and no result"
+                );
+            }
+            if func.attributes.bank.is_some() {
+                return self.error_at(
+                    name.loc,
+                    "an `__interrupt` function cannot be in a bank: another one may be there when \
+                     it is called"
+                );
+            }
+            // the firmware has its own
+            func.attributes.bare = true;
+        }
+        if func.attributes.bank.is_some() && &*name.text == "main" {
+            return self.error_at(name.loc, "`main` cannot be in a bank");
+        }
         if func.attributes.compile_time && !(func.params.is_empty() && func.ret == Type::Void) {
             return self.error_at(
                 name.loc,
@@ -1273,11 +1376,17 @@ impl<'a> Parser<'a> {
             // the attributes add up
             let known = &info.ty.attributes;
             let new = &mut func.attributes;
-            new.firmware |= known.firmware;
-            new.bare |= known.bare;
-            new.compile_time |= known.compile_time;
-            new.at = new.at.or(known.at);
-            new.nops = new.nops.or(known.nops);
+            if let (Some(a), Some(b)) = (known.bank, new.bank)
+                && a != b
+            {
+                let loc = info.loc;
+                return Err(Diagnostic::new(
+                    name.loc,
+                    format!("`{}` is in another bank elsewhere", name.text)
+                )
+                .note(loc, "here"));
+            }
+            new.add(known);
             if new.firmware && new.bare {
                 let loc = info.loc;
                 return Err(Diagnostic::new(
@@ -1406,7 +1515,10 @@ impl<'a> Parser<'a> {
             ret: (func.ret != Type::Void).then(|| func.ret.width()),
             bare: full.attributes.bare,
             reenters: Vec::new(),
-            reenters_by_pointer: false
+            reenters_by_pointer: false,
+            // both are known once the whole program is
+            bank: None,
+            interrupt: None
         });
         Ok(())
     }
@@ -1432,6 +1544,14 @@ impl<'a> Parser<'a> {
         };
         self.bind(name, entity(&ty))?;
         if !self.take("=") {
+            return Ok(());
+        }
+        if matches!(ty, Type::Struct(_)) && !self.is("{") {
+            let loc = self.loc();
+            let value = self.assignment()?;
+            let from = self.struct_value(value, &ty, loc)?;
+            self.emit(Stmt::Expr(copy(addr(sym), from, size)));
+            self.cur().temporaries = 0;
             return Ok(());
         }
         if ty.is_scalar() {
@@ -1476,7 +1596,9 @@ impl<'a> Parser<'a> {
             sym: from.clone(),
             cells: Some(cells),
             size,
-            constant: true
+            constant: true,
+            align: None,
+            bank: None
         });
         self.emit(Stmt::Copy {
             to: sym.clone(),
@@ -1495,7 +1617,10 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn static_local(&mut self, name: &Token, mut ty: Type) -> Result<()> {
+    fn static_local(&mut self, name: &Token, mut ty: Type, attributes: &Attributes) -> Result<()> {
+        if attributes.at.is_some() {
+            return self.error_at(name.loc, "`__at` is for global variables");
+        }
         let current = self.cur();
         current.nb_statics += 1;
         let sym = format!("{}__{}_{}", current.name, name.text, current.nb_statics);
@@ -1513,7 +1638,9 @@ impl<'a> Parser<'a> {
             sym: sym.clone(),
             cells,
             size,
-            constant: false
+            constant: false,
+            align: attributes.align,
+            bank: attributes.bank
         });
         self.bind(
             name,
@@ -2278,7 +2405,7 @@ impl Parser<'_> {
             Type::Struct(_) => {
                 self.error_at(
                     loc,
-                    "a struct cannot be used as a value yet: use its members or its address"
+                    "a struct can only be copied to another one: use its members or its address"
                 )
             },
             _ if value.lvalue => {
@@ -2386,7 +2513,9 @@ impl Parser<'_> {
             let value_loc = self.loc();
             let value = self.assignment()?;
             if matches!(left.ty, Type::Struct(_)) {
-                return self.error_at(loc, "a struct cannot be assigned yet: assign its members");
+                let from = self.struct_value(value, &left.ty, value_loc)?;
+                let size = self.size_of(&left.ty, loc)?;
+                return Ok(Value::lvalue(left.ty, copy(left.expr, from, size)));
             }
             let value = self.convert(value, &left.ty, value_loc)?;
             return Ok(Value::new(left.ty, assign(left.expr, value)));
@@ -2410,6 +2539,21 @@ impl Parser<'_> {
         let right = self.assignment()?;
         let right = self.rvalue(right, value_loc)?;
         self.update(left, loc, |parser, old| parser.binary(&op, old, right, loc))
+    }
+
+    /// The address of a struct to copy
+    fn struct_value(&self, value: Value, ty: &Type, loc: Loc) -> Result<Expr> {
+        if value.ty != *ty {
+            return self.error_at(
+                loc,
+                format!(
+                    "`{}` is expected, not `{}`",
+                    self.show(ty),
+                    self.show(&value.ty)
+                )
+            );
+        }
+        Ok(value.expr)
     }
 
     /// Replace what is in `target`. Its address is computed once.
@@ -2439,7 +2583,10 @@ impl Parser<'_> {
     }
 
     fn check_lvalue(&self, value: &Value, loc: Loc) -> Result<()> {
-        if !value.lvalue || matches!(value.ty, Type::Array(..) | Type::Func(_)) {
+        if !value.lvalue
+            || matches!(value.ty, Type::Array(..) | Type::Func(_))
+            || matches!(value.expr.kind, ExprKind::Copy { .. })
+        {
             return self.error_at(loc, "this cannot be modified");
         }
         Ok(())
@@ -2463,6 +2610,12 @@ impl Parser<'_> {
         let no = self.conditional()?;
         if yes.ty == Type::Void && no.ty == Type::Void {
             return Ok(Value::new(Type::Void, cond(condition, yes.expr, no.expr)));
+        }
+        if matches!(yes.ty, Type::Struct(_)) && yes.ty == no.ty {
+            // without `lvalue`, as it cannot be modified
+            let mut value = Value::new(yes.ty, cond(condition, yes.expr, no.expr));
+            value.lvalue = false;
+            return Ok(value);
         }
         let yes = self.rvalue(yes, yes_loc)?;
         let no = self.rvalue(no, no_loc)?;
@@ -2723,7 +2876,7 @@ impl Parser<'_> {
                 if matches!(value.ty, Type::Func(_)) {
                     return self.rvalue(value, loc);
                 }
-                if !value.lvalue {
+                if !value.lvalue || matches!(value.expr.kind, ExprKind::Copy { .. }) {
                     return self.error_at(loc, "this has no address");
                 }
                 Ok(Value::new(value.ty.ptr(), value.expr))
@@ -2901,7 +3054,9 @@ impl Parser<'_> {
                         sym: sym.clone(),
                         cells: Some(bytes.into_iter().map(Cell::Byte).collect()),
                         size,
-                        constant: true
+                        constant: true,
+                        align: None,
+                        bank: None
                     });
                 }
                 Ok(Value::lvalue(
@@ -2960,6 +3115,12 @@ impl Parser<'_> {
         };
         if self.current.is_none() {
             return self.error_at(loc, "a constant is expected");
+        }
+        if func.attributes.interrupt {
+            return self.error_at(
+                loc,
+                "an `__interrupt` function is only called by the interrupts: see `set_interrupt`"
+            );
         }
         let direct = matches!(callee.ty, Type::Func(_))
             .then(|| {
@@ -3098,11 +3259,14 @@ fn is_keyword(name: &str) -> bool {
             | "while"
             | "_Bool"
             | "__at"
+            | "__align"
+            | "__bank"
             | "__bare"
             | "__bare_metal"
             | "__clobbers"
             | "__compile_time"
             | "__firmware"
+            | "__interrupt"
             | "__nops"
             | "__reg"
             | "__returns"

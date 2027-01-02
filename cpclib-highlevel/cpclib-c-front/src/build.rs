@@ -34,6 +34,18 @@ pub fn assign(address: Expr, value: Expr) -> Expr {
     new(value.width, Assign(boxed(address), boxed(value)))
 }
 
+/// Copy `len` bytes, more than 0
+pub fn copy(to: Expr, from: Expr, len: u16) -> Expr {
+    new(
+        Width::W,
+        Copy {
+            to: boxed(to),
+            from: boxed(from),
+            len
+        }
+    )
+}
+
 pub fn comma(a: Expr, b: Expr) -> Expr {
     if a.is_pure() {
         return b;
@@ -61,7 +73,7 @@ impl Expr {
     pub fn is_pure(&self) -> bool {
         match &self.kind {
             Const(_) | Addr(..) => true,
-            Assign(..) | Call(_) => false,
+            Assign(..) | Copy { .. } | Call(_) => false,
             Load(a) | Neg(a) | Not(a) | SExt(a) | ZExt(a) | Trunc(a) | LNot(a) => a.is_pure(),
             Bin(_, a, b) | Cmp { a, b, .. } | And(a, b) | Or(a, b) | Comma(a, b) => {
                 a.is_pure() && b.is_pure()
@@ -70,13 +82,18 @@ impl Expr {
         }
     }
 
-    /// Calls `f` on it and on everything below
     /// The expressions it is made of
     pub fn children_mut(&mut self) -> Vec<&mut Expr> {
         match &mut self.kind {
             Const(_) | Addr(..) => vec![],
             Load(a) | Neg(a) | Not(a) | SExt(a) | ZExt(a) | Trunc(a) | LNot(a) => vec![&mut **a],
-            Bin(_, a, b) | Cmp { a, b, .. } | And(a, b) | Or(a, b) | Assign(a, b) | Comma(a, b) => {
+            Bin(_, a, b)
+            | Cmp { a, b, .. }
+            | And(a, b)
+            | Or(a, b)
+            | Assign(a, b)
+            | Copy { to: a, from: b, .. }
+            | Comma(a, b) => {
                 vec![&mut **a, &mut **b]
             },
             Cond(a, b, c) => vec![&mut **a, &mut **b, &mut **c],
@@ -90,12 +107,19 @@ impl Expr {
         }
     }
 
+    /// Calls `f` on it and on everything below
     pub fn visit(&self, f: &mut impl FnMut(&Expr)) {
         f(self);
         match &self.kind {
             Const(_) | Addr(..) => {},
             Load(a) | Neg(a) | Not(a) | SExt(a) | ZExt(a) | Trunc(a) | LNot(a) => a.visit(f),
-            Bin(_, a, b) | Cmp { a, b, .. } | And(a, b) | Or(a, b) | Comma(a, b) | Assign(a, b) => {
+            Bin(_, a, b)
+            | Cmp { a, b, .. }
+            | And(a, b)
+            | Or(a, b)
+            | Comma(a, b)
+            | Copy { to: a, from: b, .. }
+            | Assign(a, b) => {
                 a.visit(f);
                 b.visit(f);
             },
