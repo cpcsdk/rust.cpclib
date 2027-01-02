@@ -3233,10 +3233,19 @@ impl Parser<'_> {
                 match &callee.expr.kind {
                     ExprKind::Addr(sym, 0) => Some(sym.clone()),
                     ExprKind::Const(at) => {
-                        self.front
-                            .functions
+                        // the one that is named, or the most careful one of this address
+                        let same = |f: &&FuncInfo| f.ty.attributes.at == Some(*at);
+                        let functions = &self.front.functions;
+                        functions
                             .iter()
-                            .find(|f| f.ty.attributes.at == Some(*at))
+                            .filter(same)
+                            .find(|f| Rc::ptr_eq(&f.ty, &func))
+                            .or_else(|| {
+                                functions
+                                    .iter()
+                                    .filter(same)
+                                    .max_by_key(|f| f.ty.attributes.firmware)
+                            })
                             .map(|f| f.name.clone())
                     },
                     _ => None

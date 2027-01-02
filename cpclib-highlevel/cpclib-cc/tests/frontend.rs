@@ -176,6 +176,23 @@ fn attributes_are_not_ignored() {
 }
 
 #[test]
+fn several_routines_at_the_same_address() {
+    let message = error(
+        "extern void read_line(void) __at(0xBB06); extern u8 wait_key(void) __at(0xBB06) __firmware;
+         void main(void) { __bare_metal { wait_key(); } }"
+    );
+    assert!(
+        message.contains("`wait_key` needs the firmware"),
+        "{message}"
+    );
+    let message = error(
+        "extern void read_line(void) __at(0xBB06); extern u8 wait_key(void) __at(0xBB06) __firmware;
+         void main(void) { __bare_metal { (*(void (*)(void))0xBB06)(); } }"
+    );
+    assert!(message.contains("needs the firmware"), "{message}");
+}
+
+#[test]
 fn a_struct_is_partly_filled_while_compiling() {
     assert_eq!(
         values(
