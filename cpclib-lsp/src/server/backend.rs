@@ -380,6 +380,65 @@ impl CpcLspBackend {
         .unwrap_or(None)
     }
 
+    /// The definition of one of `names` (the first that has one) among the
+    /// names a symbol only has in the whole program: made by a macro, or in a
+    /// file included from a module. The files of the program of `from_uri`
+    /// first, then all those of the workspace.
+    async fn find_definition_in_program(
+        &self,
+        from_uri: &Url,
+        names: Vec<String>
+    ) -> Option<Location> {
+        let paths = self.candidate_asm_paths(from_uri).await;
+        let documents = Arc::clone(&self.documents);
+        let asm_analyzer = Arc::clone(&self.asm_analyzer);
+        let from_uri = from_uri.clone();
+
+        tokio::task::spawn_blocking(move || {
+            let (same_program, other) = asm_analyzer.same_program_split(&from_uri, paths);
+            let load = |paths: Vec<PathBuf>| -> Vec<Document> {
+                paths
+                    .par_iter()
+                    .filter_map(|path| {
+                        load_document_from(&documents, &Url::from_file_path(path).ok()?)
+                    })
+                    .collect()
+            };
+            let case_sensitive = asm_analyzer.config().case_sensitive;
+            let find = |files: &[Document]| {
+                let found = asm_analyzer.program_definitions(files);
+                names.iter().find_map(|name| {
+                    found
+                        .iter()
+                        .find(|(_, definition)| {
+                            definition.name == *name
+                                || !case_sensitive && definition.name.eq_ignore_ascii_case(name)
+                        })
+                        .map(|(uri, definition)| {
+                            Location {
+                                uri: uri.clone(),
+                                range: definition.range
+                            }
+                        })
+                })
+            };
+
+            let mut files: Vec<Document> = load_document_from(&documents, &from_uri)
+                .into_iter()
+                .collect();
+            files.extend(load(same_program));
+            find(&files).or_else(|| {
+                if other.is_empty() {
+                    return None;
+                }
+                files.extend(load(other));
+                find(&files)
+            })
+        })
+        .await
+        .unwrap_or(None)
+    }
+
     /// The configured workspace root(s), or an empty `Vec` if the client
     /// reported none. Uses `.unwrap_or_else(|e| e.into_inner())` rather than
     /// `.unwrap()` so a panic while any thread holds this lock can't poison
@@ -407,17 +466,28 @@ impl CpcLspBackend {
     /// `tower-lsp` shares across every concurrent request (hover,
     /// completion, ...), not just this one.
     async fn candidate_asm_paths(&self, from_uri: &Url) -> Vec<PathBuf> {
+        let from_path = from_uri.to_file_path().ok();
+        let mut paths = self.asm_paths(std::slice::from_ref(from_uri)).await;
+        paths.retain(|path| from_path.as_ref() != Some(path));
+        paths
+    }
+
+    /// Every `.asm` file under the workspace root(s) or, if the client reported
+    /// none, under the project roots of `uris`.
+    async fn asm_paths(&self, uris: &[Url]) -> Vec<PathBuf> {
         let configured = self.workspace_roots();
         let roots: Vec<PathBuf> = if configured.is_empty() {
-            crate::basm::definition::project_root_for(from_uri)
-                .into_iter()
-                .collect()
+            let mut roots: Vec<PathBuf> = uris
+                .iter()
+                .filter_map(crate::basm::definition::project_root_for)
+                .collect();
+            roots.sort();
+            roots.dedup();
+            roots
         }
         else {
             configured
         };
-
-        let from_path = from_uri.to_file_path().ok();
 
         tokio::task::spawn_blocking(move || {
             let mut paths = Vec::new();
@@ -430,7 +500,7 @@ impl CpcLspBackend {
                     .extension()
                     .and_then(|e| e.to_str())
                     .is_some_and(|e| e.eq_ignore_ascii_case("asm"));
-                if !is_asm || from_path.as_deref() == Some(path) {
+                if !is_asm {
                     continue;
                 }
                 paths.push(path.to_path_buf());
@@ -1926,7 +1996,7 @@ impl LanguageServer for CpcLspBackend {
         // stays outside, awaited afterward.
         enum Outcome {
             Found(Location),
-            SearchWorkspace(String),
+            SearchWorkspace(Vec<String>),
             NotFound
         }
         let outcome = match tokio::task::spawn_blocking(move || {
@@ -1958,41 +2028,45 @@ impl LanguageServer for CpcLspBackend {
             };
             let document_text = document.text();
 
-            for other in documents.iter() {
-                if *other.key() == uri_for_blocking {
-                    continue;
+            // In a module, `pen` can be its own `gfx.pen`: the nearest first.
+            let names = asm_analyzer.names_at(&document, position, &word);
+            for name in &names {
+                for other in documents.iter() {
+                    if *other.key() == uri_for_blocking {
+                        continue;
+                    }
+                    if other.value().doc_type != DocumentType::Assembly {
+                        continue;
+                    }
+                    if let Some(loc) = asm_analyzer.find_definition_in(
+                        other.value(),
+                        name,
+                        asm_analyzer.config().case_sensitive
+                    ) {
+                        return Outcome::Found(loc);
+                    }
                 }
-                if other.value().doc_type != DocumentType::Assembly {
-                    continue;
-                }
-                if let Some(loc) = asm_analyzer.find_definition_in(
-                    other.value(),
-                    &word,
-                    asm_analyzer.config().case_sensitive
-                ) {
-                    return Outcome::Found(loc);
+
+                // Not found among already-open documents either: the symbol is
+                // presumably defined in a file the editor was never told to
+                // open. Eagerly try this document's own `INCLUDE`s before
+                // falling back to the (more expensive, so kept outside this
+                // closure) full workspace scan.
+                for filename in crate::basm::definition::extract_include_filenames(&document_text) {
+                    let Some(path) =
+                        crate::basm::definition::resolve_include_path(&filename, &uri_for_blocking)
+                    else {
+                        continue;
+                    };
+                    if let Some(loc) =
+                        find_definition_at_path_with(&documents, &asm_analyzer, &path, name)
+                    {
+                        return Outcome::Found(loc);
+                    }
                 }
             }
 
-            // Not found among already-open documents either: the symbol is
-            // presumably defined in a file the editor was never told to
-            // open. Eagerly try this document's own `INCLUDE`s before
-            // falling back to the (more expensive, so kept outside this
-            // closure) full workspace scan.
-            for filename in crate::basm::definition::extract_include_filenames(&document_text) {
-                let Some(path) =
-                    crate::basm::definition::resolve_include_path(&filename, &uri_for_blocking)
-                else {
-                    continue;
-                };
-                if let Some(loc) =
-                    find_definition_at_path_with(&documents, &asm_analyzer, &path, &word)
-                {
-                    return Outcome::Found(loc);
-                }
-            }
-
-            Outcome::SearchWorkspace(word)
+            Outcome::SearchWorkspace(names)
         })
         .await
         {
@@ -2003,12 +2077,17 @@ impl LanguageServer for CpcLspBackend {
         match outcome {
             Outcome::Found(loc) => Ok(Some(GotoDefinitionResponse::Scalar(loc))),
             Outcome::NotFound => Ok(None),
-            Outcome::SearchWorkspace(word) => {
+            Outcome::SearchWorkspace(names) => {
                 // Real-world sources are made of many files, most of which
                 // are never individually opened - without this,
                 // goto-definition would only ever work by accident.
+                for name in &names {
+                    if let Some(loc) = self.find_definition_via_workspace_scan(&uri, name).await {
+                        return Ok(Some(GotoDefinitionResponse::Scalar(loc)));
+                    }
+                }
                 Ok(self
-                    .find_definition_via_workspace_scan(&uri, &word)
+                    .find_definition_in_program(&uri, names)
                     .await
                     .map(GotoDefinitionResponse::Scalar))
             }
@@ -2683,6 +2762,69 @@ impl LanguageServer for CpcLspBackend {
         };
 
         Ok(if calls.is_empty() { None } else { Some(calls) })
+    }
+
+    /// The symbols of all the `.asm` files of the workspace, opened or not,
+    /// under the full names basm gives them.
+    async fn symbol(
+        &self,
+        params: WorkspaceSymbolParams
+    ) -> Result<Option<Vec<SymbolInformation>>> {
+        let open: Vec<Url> = self
+            .documents
+            .iter()
+            .filter(|entry| entry.value().doc_type == DocumentType::Assembly)
+            .map(|entry| entry.key().clone())
+            .collect();
+        let paths = self.asm_paths(&open).await;
+        let documents = Arc::clone(&self.documents);
+        let asm_analyzer = Arc::clone(&self.asm_analyzer);
+
+        let symbols = tokio::task::spawn_blocking(move || {
+            let mut uris: Vec<Url> = paths
+                .iter()
+                .filter_map(|path| Url::from_file_path(path).ok())
+                .collect();
+            let known: std::collections::HashSet<Url> = uris.iter().cloned().collect();
+            uris.extend(open.into_iter().filter(|uri| !known.contains(uri)));
+            let files: Vec<Document> = uris
+                .par_iter()
+                .filter_map(|uri| load_document_from(&documents, uri))
+                .collect();
+
+            let mut found: Vec<_> = asm_analyzer
+                .program_definitions(&files)
+                .iter()
+                .filter_map(|(uri, definition)| {
+                    let rank = crate::basm::qualified::match_rank(&definition.name, &params.query)?;
+                    Some((rank, uri.clone(), definition.clone()))
+                })
+                .collect();
+            found.sort_by(|(a_rank, _, a), (b_rank, _, b)| {
+                (a_rank, &a.name).cmp(&(b_rank, &b.name))
+            });
+            found
+                .into_iter()
+                .map(|(_, uri, definition)| {
+                    #[allow(deprecated)]
+                    SymbolInformation {
+                        name: definition.name,
+                        kind: definition.kind,
+                        tags: None,
+                        deprecated: None,
+                        location: Location {
+                            uri,
+                            range: definition.range
+                        },
+                        container_name: None
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+
+        Ok(Some(symbols))
     }
 
     async fn document_symbol(

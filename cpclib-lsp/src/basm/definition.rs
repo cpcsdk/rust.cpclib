@@ -82,7 +82,9 @@ impl AssemblyAnalyzer {
         let word = self.extract_word_at_position(&line, document.char_column(position))?;
 
         // The backend will try other open documents if this returns None.
-        self.find_definition_in(document, &word, self.config().case_sensitive)
+        self.names_at(document, position, &word)
+            .iter()
+            .find_map(|name| self.find_definition_in(document, name, self.config().case_sensitive))
     }
 
     /// Extract the word (ASM identifier) under the cursor, or `None`.
@@ -269,6 +271,10 @@ impl AssemblyAnalyzer {
     /// its own data model) deliberately pass `false` to preserve their
     /// existing behavior - not something this function should force.
     ///
+    /// `word` can be a full name (`draw.loop`, `gfx.pen`), and a definition
+    /// with this full name comes before one only written the same way in
+    /// another module or below another label.
+    ///
     /// Returns the first matching `Location`, or `None`.
     pub fn find_definition_in(
         &self,
@@ -276,6 +282,17 @@ impl AssemblyAnalyzer {
         word: &str,
         case_sensitive: bool
     ) -> Option<Location> {
+        if let Some(found) = self
+            .named_definitions(document)
+            .into_iter()
+            .find(|found| names_match(&found.name, word, case_sensitive))
+        {
+            return Some(Location {
+                uri: document.uri.clone(),
+                range: found.range
+            });
+        }
+
         if let Ok(listing) = self.parse_document(document) {
             for token in super::token::flatten_listing(listing.iter()) {
                 let source_name: &str = if token.is_label() {

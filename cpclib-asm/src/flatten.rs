@@ -201,6 +201,17 @@ mod tests {
         );
     }
 
+    /// A print of `ASMCONTROL` is a control command without a listing: it made
+    /// every walk over its source panic.
+    #[test]
+    fn flattening_goes_past_the_prints_of_asmcontrol() {
+        let listing = parse_z80_str(
+            " ASMCONTROL PRINT_PARSE, \"parsed\"\n ASMCONTROL PRINT_ANY_PASS, \"assembled\"\n nop\n"
+        )
+        .unwrap();
+        assert_eq!(flatten_listing(listing.iter()).count(), 3);
+    }
+
     #[test]
     fn flattening_a_listing_with_no_nested_blocks_matches_the_top_level_count() {
         let listing = parse_z80_str(" nop\n nop\n ret\n").unwrap();
