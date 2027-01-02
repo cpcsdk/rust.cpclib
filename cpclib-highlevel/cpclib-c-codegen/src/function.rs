@@ -288,6 +288,33 @@ fn is_const(e: &Expr, value: u16) -> bool {
     e.as_const() == Some(value)
 }
 
+/// The word is between 0 and this, and no computation goes over it
+fn upper_bound(e: &Expr) -> Option<u16> {
+    if e.width == Width::B {
+        return None;
+    }
+    match &e.kind {
+        Const(v) => Some(*v),
+        ZExt(_) => Some(0xFF),
+        Bin(op, a, b) => {
+            let (x, y) = (upper_bound(a), upper_bound(b));
+            match op {
+                BinOp::Add => x?.checked_add(y?),
+                BinOp::Mul => x?.checked_mul(y?),
+                BinOp::Shl => x?.checked_mul(1u16.checked_shl(b.as_const()? as u32)?),
+                // one of the two is enough
+                BinOp::And => Some(x.unwrap_or(0xFFFF).min(y.unwrap_or(0xFFFF))),
+                BinOp::Shr { signed: false } => {
+                    x.unwrap_or(0xFFFF).checked_shr(b.as_const()? as u32)
+                },
+                _ => None
+            }
+        },
+        Cond(_, a, b) => Some(upper_bound(a)?.max(upper_bound(b)?)),
+        _ => None
+    }
+}
+
 /// Both bytes of a pair
 fn halves(reg: Reg) -> (&'static str, &'static str) {
     match reg {
@@ -1275,6 +1302,9 @@ impl Generator<'_> {
                 _ => {}
             }
         }
+        // neither can be negative
+        let is_positive = |e: &Expr| upper_bound(e).is_some_and(|max| max < 0x8000);
+        let signed = signed && !(is_positive(a) && is_positive(b));
         // without the sign, once the order of the two halves is exchanged
         if signed && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
             let flip = |e: &Expr| {
@@ -1325,10 +1355,16 @@ impl Generator<'_> {
                 if let (CmpOp::Lt | CmpOp::Ge, Some(v)) = (op, b.as_const()) {
                     // only the carry is needed
                     self.word(a);
-                    self.op("ld a,l");
-                    self.op(format!("sub {}", v & 0xFF));
-                    self.op("ld a,h");
-                    self.op(format!("sbc a,{}", v >> 8));
+                    if v & 0xFF == 0 {
+                        self.op("ld a,h");
+                        self.op(format!("cp {}", v >> 8));
+                    }
+                    else {
+                        self.op("ld a,l");
+                        self.op(format!("sub {}", v & 0xFF));
+                        self.op("ld a,h");
+                        self.op(format!("sbc a,{}", v >> 8));
+                    }
                 }
                 else {
                     self.two_words(a, b);

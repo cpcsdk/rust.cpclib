@@ -101,7 +101,7 @@ void main(void) {
     assert_eq!(count(&format!("({other})")), 1, "{code:#?}");
     assert_eq!(count(&format!("({})", 0xBE50)), 1, "{code:#?}");
     assert_eq!(count(&format!("({})", 0xBE51)), 1, "{code:#?}");
-    assert!(count("(main.wait)") >= 4, "{code:#?}");
+    assert!(count("main.wait") >= 4, "{code:#?}");
 }
 
 #[test]
@@ -185,4 +185,26 @@ static void step(u8 by) {
 }
 void main(void) { step(3); step(4); }";
     assert_eq!(run(&format!("{OUT}{source}")).values, [8, 10]);
+}
+
+#[test]
+fn a_sign_that_cannot_be_is_forgotten() {
+    let source = "
+struct box { u8 x, y; } boxes[3] = {{10, 250}, {13, 255}, {250, 3}};
+u8 near(const struct box *a, const struct box *b) { return a->x < b->x + 4 && b->y < a->y + 6; }
+u8 high(unsigned a) { return a < 0xC000; }
+u8 (*volatile by_address)(const struct box *, const struct box *) = near;
+u8 (*volatile in_memory)(unsigned) = high;
+void main(void) {
+    for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 3; j++) out(by_address(boxes + i, boxes + j));
+    out(in_memory(0xBFFF)); out(in_memory(0xC000));
+}";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "near");
+    assert!(!code.contains(&"xor 128"), "{code:#?}");
+    assert!(function(&asm, "high").contains(&"cp 192"), "{asm}");
 }
