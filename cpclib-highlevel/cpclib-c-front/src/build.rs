@@ -294,6 +294,12 @@ pub fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
     {
         return constant(width, value);
     }
+    // the distance between two elements of a table
+    if let (Sub, Addr(x, from), Addr(y, to)) = (op, &a.kind, &b.kind)
+        && x == y
+    {
+        return constant(width, *from as i64 - *to as i64);
+    }
     // the constant to the right
     if matches!(op, Add | Mul | And | Or | Xor)
         && (a.as_const().is_some() || (matches!(a.kind, Addr(..)) && b.as_const().is_none()))

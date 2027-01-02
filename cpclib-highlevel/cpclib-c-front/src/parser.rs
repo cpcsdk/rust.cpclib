@@ -816,7 +816,7 @@ impl<'a> Parser<'a> {
             }
             let after = self.pos;
             self.pos = inside;
-            let (name, ty, inner) = self.declarator(ty)?;
+            let (name, ty, inner) = self.nested(|parser| parser.declarator(ty))?;
             self.expect(")")?;
             self.pos = after;
             attributes.add(&inner);

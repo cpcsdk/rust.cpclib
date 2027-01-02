@@ -230,3 +230,22 @@ fn designators_in_designators() {
         assert!(message.contains(expected), "{value}: {message}");
     }
 }
+
+#[test]
+fn distances_are_constant() {
+    assert_eq!(
+        values(
+            "struct p { u8 x; u16 y; } t[4]; i16 n = &t[1] - &t[3]; u8 a[&t[2].y - &t[0].y];",
+            "out(n); out(sizeof a);"
+        ),
+        [0xFFFE, 3]
+    );
+}
+
+#[test]
+fn declarators_that_are_too_deep() {
+    let deep = |n: usize| format!("u8 {}x{}", "(".repeat(n), ")".repeat(n));
+    assert_eq!(values(&format!("{} = 4;", deep(50)), "out(x);"), [4]);
+    let message = error(&format!("{}; void main(void) {{ }}", deep(3000)));
+    assert!(message.contains("nested too deeply"), "{message}");
+}
