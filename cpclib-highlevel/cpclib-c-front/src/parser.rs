@@ -1419,7 +1419,8 @@ impl<'a> Parser<'a> {
             body: None,
             calls: Vec::new(),
             block: None,
-            address_used: false
+            address_used: false,
+            shared: false
         });
         self.front.function_index.insert(sym, i);
         Ok(i)

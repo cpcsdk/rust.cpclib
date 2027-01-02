@@ -10,8 +10,8 @@ use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
 use crate::inline::{Hints, inline_calls};
 use crate::ir::{
-    BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label, Local,
-    Program, Stmt, Sym, Width
+    ArgLoc, BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label,
+    Local, Program, Stmt, Sym, Width
 };
 use crate::types::FuncType;
 
@@ -44,7 +44,9 @@ pub(crate) struct FuncInfo {
     /// Where it takes the machine from the firmware
     pub block: Option<Loc>,
     /// It has a fixed address, and something else than a direct call uses it
-    pub address_used: bool
+    pub address_used: bool,
+    /// An interrupt and the rest of the program call it: it must not get variables
+    pub shared: bool
 }
 
 fn function_of(sym: &str) -> &str {
@@ -527,10 +529,11 @@ impl Whole {
             let in_assembly = named.contains(&*f.name);
             hints.push(Hints {
                 // its variables may be used there
-                fixed: in_assembly
-                    && assembly
-                        .iter()
-                        .any(|text| text.contains(&format!("{}.", f.name))),
+                fixed: f.shared
+                    || in_assembly
+                        && assembly
+                            .iter()
+                            .any(|text| text.contains(&format!("{}.", f.name))),
                 wanted: f.ty.attributes.inline,
                 only_called: !in_assembly && !by_address.contains(&*f.name)
             });
@@ -892,17 +895,25 @@ impl Whole {
         }
         let normal = reach(roots);
         let mut found = Vec::new();
+        let mut all_shared = Vec::new();
         for handler in handlers {
             let reached = reach(vec![handler]);
+            all_shared.extend(reached.keys().filter(|i| normal.contains_key(i)).copied());
             let mut shared: Vec<usize> = reached
                 .keys()
                 .copied()
                 .filter(|i| normal.contains_key(i))
                 .filter(|i| {
                     let f = &self.functions[*i];
-                    f.body
-                        .as_ref()
-                        .is_some_and(|b| !b.locals.is_empty() || b.bank.is_some())
+                    match &f.body {
+                        Some(body) => !body.locals.is_empty() || body.bank.is_some(),
+                        // an assembly routine also has the variables of its arguments
+                        None => {
+                            f.ty.arguments()
+                                .iter()
+                                .any(|a| matches!(a, ArgLoc::Slot(_)))
+                        },
+                    }
                 })
                 .collect();
             shared.sort_unstable();
@@ -934,6 +945,9 @@ impl Whole {
                 }
             });
             found.push((handler, Interrupt { saves_index }));
+        }
+        for i in all_shared {
+            self.functions[i].shared = true;
         }
         for (i, interrupt) in found {
             self.functions[i].body.as_mut().unwrap().interrupt = Some(interrupt);

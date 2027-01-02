@@ -2,7 +2,7 @@
 
 mod common;
 use camino_tempfile::tempdir;
-use common::{PRELUDE, values, with_stack};
+use common::{PRELUDE, error, values, with_stack};
 use cpclib_cc::{Options, build};
 
 #[test]
@@ -72,4 +72,32 @@ fn a_bank_does_not_remove_itself() {
     );
     // the other ones are still copied there
     assert!(!asm.contains("half:"), "{asm}");
+}
+
+#[test]
+fn what_an_interrupt_shares_gets_no_variable() {
+    let asm = assembly(
+        "#include <cpc/hardware.h>
+         extern u8 input(void);
+         u8 g, h, t[10];
+         static u8 choice(void) { if (g & 1) return h + 1; if (h & 2) return g; return 4; }
+         void work(void) { t[g] = choice() + input(); }
+         __interrupt void tick(void) { work(); }
+         void main(void) { __bare_metal { set_interrupt(tick); work(); } }"
+    );
+    assert!(!asm.contains("work.__"), "{asm}");
+}
+
+#[test]
+fn an_interrupt_does_not_change_the_arguments_of_a_routine() {
+    let message = error(
+        "#include <cpc/hardware.h>
+         extern void line(u16 a, u16 b, u16 c, u16 d);
+         __interrupt void tick(void) { line(1, 2, 3, 4); }
+         void main(void) { __bare_metal { set_interrupt(tick); line(5, 6, 7, 8); } }"
+    );
+    assert!(
+        message.contains("`line` is used by the interrupt"),
+        "{message}"
+    );
 }
