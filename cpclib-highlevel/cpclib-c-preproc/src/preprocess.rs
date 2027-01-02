@@ -498,6 +498,15 @@ impl Preprocessor<'_> {
             if token.is("##") {
                 let next = &body[i + 1];
                 let right = arg_of(next).cloned().unwrap_or_else(|| vec![next.clone()]);
+                if next.is("__VA_ARGS__") && definition.variadic && body[i - 1].is(",") {
+                    // `f(a, ##__VA_ARGS__)`: no comma when nothing follows
+                    if right.is_empty() {
+                        out.pop();
+                    }
+                    out.extend(self.expand(right)?);
+                    i += 2;
+                    continue;
+                }
                 let mut right = right.into_iter();
                 match right.next() {
                     Some(first) if !left_is_empty && !out.is_empty() => {
@@ -688,7 +697,7 @@ fn in_assembly(asm: &str, params: &[Rc<str>], values: &[Vec<Token>]) -> String {
         rest = next;
         in_string ^= c == '"';
         match params.iter().position(|p| **p == *word) {
-            Some(i) if !in_string && !out.ends_with(['#', '&', '$', '.']) => {
+            Some(i) if !in_string && !out.ends_with(['#', '&', '$', '.', '\'']) => {
                 for (i, token) in values[i].iter().enumerate() {
                     if i > 0 && token.space {
                         out.push(' ');
@@ -941,6 +950,16 @@ mod tests {
         assert_eq!(text("#define f() x\nf() f ()\nf"), "x x f");
         assert!(with("#define f(a, b) a\nf(1)", &Options::default()).is_err());
         assert!(with("#define f(a) a\nf(1", &Options::default()).is_err());
+    }
+
+    #[test]
+    fn comma_before_no_argument() {
+        assert_eq!(
+            text(
+                "#define TWO 2\n#define f(a, ...) g(a, ##__VA_ARGS__)\nf(1) f(1, TWO) f(1, 2, (3, 4))"
+            ),
+            "g(1) g(1, 2) g(1, 2, (3, 4))"
+        );
     }
 
     #[test]
