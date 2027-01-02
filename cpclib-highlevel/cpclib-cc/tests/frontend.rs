@@ -284,6 +284,12 @@ fn warnings(source: &str) -> String {
 fn what_is_surely_a_mistake() {
     for (source, expected) in [
         (
+            "void f(void) { for (u8 i = 0; i < 300; i++) ; }",
+            "always true: `unsigned char` goes from 0 to 255, and the other operand is 300"
+        ),
+        ("i8 k; _Bool f(void) { return 0xFF == k; }", "always false"),
+        ("u8 k; _Bool f(void) { return k > -1; }", "always true"),
+        (
             "u8 x = 300;",
             "300 does not fit in `unsigned char`: 44 is kept"
         ),
@@ -314,6 +320,7 @@ fn what_is_surely_a_mistake() {
          u8 loop(u8 x) { while (1) if (x--) return 1; }
          u8 cases(u8 x) { switch (x) { case 1: return 1; default: return 2; } }
          u8 both(u8 x) { if (x) return 1; else return 2; }
+         _Bool close(u8 x, i8 y) { return x >= 0 || x < 256u - 1 || y == -128 || y < 200u || x + 1 == 256; }
          int main(void) { a += 300; a = a + 1000; }"
     );
     assert_eq!(said, "");

@@ -2133,6 +2133,9 @@ impl Parser<'_> {
             return self.error("a statement is expected");
         }
         self.cur().temporaries = 0;
+        if token.kind == Kind::IncludeAsm {
+            return self.error("`#include_asm` is for a whole file, outside of the functions");
+        }
         if token.kind == Kind::Asm {
             self.pos += 1;
             self.take(";");
@@ -2986,6 +2989,10 @@ impl Parser<'_> {
                 }
             }
         }
+        if let Some(compare) = compare {
+            self.warn_useless_comparison(compare, &a, &b, loc);
+            self.warn_useless_comparison(compare.swapped(), &b, &a, loc);
+        }
         let ty = common(&a.ty, &b.ty);
         let signed = ty.is_signed();
         let x = extend(a.expr, a.ty.is_signed());
@@ -3007,6 +3014,40 @@ impl Parser<'_> {
             _ => BinOp::Xor
         };
         Ok(Value::new(ty, bin(op, x, y)))
+    }
+
+    /// `i < 300` never ends a loop when `i` is a byte
+    fn warn_useless_comparison(&mut self, op: CmpOp, byte: &Value, number: &Value, loc: Loc) {
+        let (Type::Int { bytes: 1, signed }, ExprKind::Load(_) | ExprKind::Volatile(_)) =
+            (&byte.ty, &byte.expr.kind)
+        else {
+            return;
+        };
+        let (Some(value), Width::W) = (number.expr.as_const(), number.expr.width)
+        else {
+            return;
+        };
+        let (min, max) = if *signed { (-128, 127) } else { (0, 255) };
+        let value = match number.ty.is_signed() {
+            true => value as i16 as i32,
+            // the byte would lose its sign first
+            false if *signed => return,
+            false => value as i32
+        };
+        if (min..=max).contains(&value) {
+            return;
+        }
+        let result = match op {
+            CmpOp::Eq => false,
+            CmpOp::Ne => true,
+            CmpOp::Lt | CmpOp::Le => value > max,
+            CmpOp::Gt | CmpOp::Ge => value < min
+        };
+        let message = format!(
+            "this is always {result}: `{}` goes from {min} to {max}, and the other operand is {value}",
+            self.show(&byte.ty)
+        );
+        self.front.warnings.push(Diagnostic::new(loc, message));
     }
 
     fn cast(&mut self) -> Result<Value> {

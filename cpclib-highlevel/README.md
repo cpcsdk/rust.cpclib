@@ -187,7 +187,8 @@ given to a function or returned by value (give their address). `int` has 16 bits
   that it has called, while it is already running: the compiler does not see that.
 - `const` is not enforced.
 - The compiler stops at the first error. It warns of a constant that is too big for the
-  byte that receives it, and of a function that may end without its `return`.
+  byte that receives it or is compared with it, and of a function that may end without its
+  `return`.
 
 ## Tests
 
