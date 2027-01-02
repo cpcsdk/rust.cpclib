@@ -493,6 +493,10 @@ impl Optimiser {
             else {
                 continue;
             };
+            // an interrupt gives back the flags with A, and only `pop af` can do it
+            if from == Pair::AF && live.regs[end] & FLAGS != 0 && used & (A | FLAGS) != 0 {
+                continue;
+            }
             let free = |regs: Regs| (used | live.regs[start]) & regs == 0;
             let moves = |to: R8, from: R8| (to != from).then(|| Item::Op(Insn::ld(to, from)));
             let (first, last): (Vec<_>, Vec<_>) = if from == Pair::AF {

@@ -63,3 +63,16 @@ eat:
         [7010, 170]
     );
 }
+
+/// `add hl,de` does not modify A, but it modifies the carry
+#[test]
+fn an_interrupt_gives_back_the_flags() {
+    let asm = assembly(
+        "#include <cpc/hardware.h>
+volatile u16 w; u8 b;
+__interrupt void sum(void) { w = w + 300; }
+__interrupt void nothing(void) { b = 1; }
+void main(void) { __bare_metal { set_interrupt(sum); set_interrupt(nothing); } }"
+    );
+    assert!(part(&asm, "\nsum:\n", "ret").contains("push af"), "{asm}");
+}
