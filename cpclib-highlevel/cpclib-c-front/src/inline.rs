@@ -128,9 +128,11 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
     let mut candidates: HashMap<Sym, Candidate> = HashMap::new();
     for i in order {
         if !hints[i].fixed && !is_recursive(&functions[i]) {
+            let escapes = Usage::of(&functions[i].body).escapes;
             Inliner {
                 function: &mut functions[i],
                 candidates: &candidates,
+                escapes,
                 count: 0
             }
             .run();
@@ -168,6 +170,9 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
 struct Inliner<'a> {
     function: &'a mut Function,
     candidates: &'a HashMap<Sym, Candidate>,
+    /// The variables of the function that something else may modify, the statement being
+    /// changed included
+    escapes: HashSet<Sym>,
     /// Copies made
     count: usize
 }
@@ -360,7 +365,8 @@ impl Inliner<'_> {
         }
 
         let usage = Usage::of(&callee.body);
-        let mine = Usage::of(&self.function.body);
+        let escaping = usage.escapes.iter().filter_map(|sym| names.get(sym));
+        self.escapes.extend(escaping.cloned());
         let all_pure = args.iter().all(|(e, _)| e.is_pure());
         let mut values: HashMap<Sym, Expr> = HashMap::new();
         let mut before = Vec::new();
@@ -378,7 +384,7 @@ impl Inliner<'_> {
                     matches!(&from.kind, ExprKind::Addr(sym, 0)
                         if all_pure
                             && self.function.locals.iter().any(|l| l.sym == *sym && !l.volatile)
-                            && !mine.escapes.contains(sym))
+                            && !self.escapes.contains(sym))
                 },
                 _ => false
             };
