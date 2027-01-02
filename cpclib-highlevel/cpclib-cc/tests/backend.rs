@@ -31,3 +31,35 @@ fn the_lives_of_a_variable_share_its_memory() {
         [1, 6, 2, 5, 5, 2, 5, 5, 1, 6, 2, 5, 5]
     );
 }
+
+#[test]
+fn words_in_ix_and_iy() {
+    let source = "
+extern void out(unsigned value __reg(hl)) __at(0xBE00);
+extern void eat(unsigned x __reg(ix)) __clobbers(af);
+volatile unsigned char one = 1; unsigned sum;
+unsigned f(unsigned x __reg(ix), unsigned h __reg(iy)) {
+    unsigned t = 0;
+    for (unsigned char i = 0; i < 3; i++) { t += x; x++; h += 2; }
+    return t + h;
+}
+unsigned (*volatile by_address)(unsigned x __reg(ix), unsigned h __reg(iy)) = f;
+#include_asm \"eat.asm\"
+void main(void) {
+    unsigned a = one + 1000;
+    eat(a); eat(a + 1); a++; eat(a);
+    out(sum); out(by_address(one + 50, one + 7));
+}";
+    let eat = "
+eat:
+    push hl : push de
+    push ix : pop de
+    ld hl,(sum) : add hl,hl : add hl,de : ld (sum),hl
+    pop de : pop hl
+    ret
+";
+    assert_eq!(
+        run_files(&[("test.c", source), ("eat.asm", eat)]).values,
+        [7010, 170]
+    );
+}

@@ -362,6 +362,14 @@ impl Optimiser {
                 && let Some((other, mask, written)) = op.variable()
                 && other == var
             {
+                // nothing is copied between them and the other registers
+                if op
+                    .args
+                    .iter()
+                    .any(|a| matches!(a, Arg::P(p) if !p.has_halves()))
+                {
+                    return None;
+                }
                 // where each byte goes, or comes from
                 let places = other_bytes(op, mask);
                 if written {
