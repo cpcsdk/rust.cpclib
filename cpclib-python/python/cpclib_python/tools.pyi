@@ -580,6 +580,13 @@ def basmopt(
 ) -> dict[str, str] | None:
     """Detect (and optionally fix) suboptimal Z80 instruction sequences."""
 
+def cpcc(
+    *args: str,
+    on_output: OutputCallback | None = None,
+    capture: bool = False,
+) -> dict[str, str] | None:
+    """Compile C files to a snapshot, a disc, a binary or a BASM source."""
+
 def extern(
     *args: str,
     on_output: OutputCallback | None = None,
