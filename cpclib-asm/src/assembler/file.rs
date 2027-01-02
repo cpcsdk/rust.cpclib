@@ -269,9 +269,7 @@ pub fn load_file<'a, 'b, F: Into<Fname<'a, 'b>>>(
             // by construction there is only one slice
             let header = AmsdosHeader::from_buffer(data.as_slices().0);
 
-            // XXX previously, I was checking the file name validity, but it is a
-            //     bad heursitic as orgams does not respect that
-            if (header.file_length() as usize + 128) == data.len() {
+            if header.is_header_of(data.len()) {
                 data.drain(..128);
                 Some(header)
             }
