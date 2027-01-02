@@ -15,6 +15,8 @@ use crate::optimise::{effects, labels};
 
 /// Instructions followed before we give up
 const MAX_STEPS: usize = 3_000_000;
+/// Nops counted before we give up: a minute. What is added to it remains far from an overflow.
+const MAX_TIME: u32 = 60_000_000;
 /// Waits that can be added to the sides of the conditions
 const MAX_CHANGES: usize = 500;
 /// The duration of `ret`
@@ -489,7 +491,7 @@ impl<'a> Meter<'a> {
                 return Ok(time);
             }
             self.steps += 1;
-            if self.steps > MAX_STEPS {
+            if self.steps > MAX_STEPS || time > MAX_TIME {
                 return Err(Failure::Unknown(i, "it is too long, or never ends".into()));
             }
             let op = match &self.items[i] {

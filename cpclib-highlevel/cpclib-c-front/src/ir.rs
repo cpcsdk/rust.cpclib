@@ -332,6 +332,8 @@ pub enum Cell {
 #[derive(Clone, Debug)]
 pub struct Data {
     pub sym: Sym,
+    /// Its name in C, when it has one
+    pub c_name: Option<Rc<str>>,
     /// `None`: only zeros
     pub cells: Option<Vec<Cell>>,
     pub size: u16,
@@ -400,15 +402,25 @@ pub struct Interrupt {
     pub saves_index: bool
 }
 
+/// How long a function written in assembly lasts, without its `ret`
+#[derive(Clone, Debug)]
+pub struct Duration {
+    pub name: Sym,
+    /// Its address, when it is already in memory
+    pub at: Option<u16>,
+    pub nops: u32,
+    /// BASM cannot verify it, and the user knows it
+    pub is_trusted: bool
+}
+
 /// A whole program, ready to be written
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub functions: Vec<Function>,
     pub data: Vec<Data>,
     pub asm_files: Vec<Rc<str>>,
-    /// The functions written in assembly whose duration is given, and their address when
-    /// they are already in memory
-    pub durations: Vec<(Sym, Option<u16>, u32)>,
+    /// The functions written in assembly whose duration is given
+    pub durations: Vec<Duration>,
     /// What is used but defined nowhere in the C files
     pub externals: Vec<External>
 }

@@ -209,7 +209,8 @@ in both cases.
 * **M3b, `long`** (done): 32-bit integers, computed on fewer bits when the result is the same.
 * **M4, timing** (done): `__exact(64) { }` blocks and loops, equal branches, `__wait`, and
   `__nops` for the C functions.
-* **M5, comfort**: C lines in the debugger (source map), LSP.
+* **M5, comfort** (done): the lines of C in the debugger and in the snapshots, the errors in the
+  editor.
 
 ## 10. Risks
 

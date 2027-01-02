@@ -743,6 +743,14 @@ fn entry_building(
         let mut words = rendered.split_whitespace();
         let program = words.next()?;
         let program = program.strip_prefix('-').unwrap_or(program);
+        // the assembly source of a C program is written beside what is built
+        if program == "cpcc" {
+            return rule
+                .targets()
+                .iter()
+                .find(|t| t.file_name() == Some(target))
+                .map(|t| t.with_extension("asm"));
+        }
         if program != "basm" {
             continue;
         }
@@ -961,6 +969,44 @@ mod progress_tests {
              build ran, got: {updates:?}"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The lines of a C program come from the map its compiler writes
+    #[test]
+    #[serial(cwd)]
+    fn a_c_program_is_debugged_with_its_own_lines() {
+        let _restore_cwd = RestoreCwd(std::env::current_dir().unwrap());
+        let dir = std::env::temp_dir().join(format!("cpclib-dap-c-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("build.bnd"),
+            "- tgt: main.sna\n  dep: main.c\n  cmd: cpcc main.c -o main.sna --sourcemap main.map\n\n\
+             - tgt: play\n  dep: main.sna\n  cmd: emu --snapshot main.sna run\n"
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.c"),
+            "volatile unsigned char v;\nvoid main(void) {\n    v = 1;\n}\n"
+        )
+        .unwrap();
+        let launched = build_rule_for_debug(&dir.join("build.bnd"), "play", None)
+            .unwrap_or_else(|e| panic!("build_rule_for_debug failed: {e}"));
+        let entry = launched.entry.expect("the assembly source");
+        assert_eq!(entry, dir.join("main.asm"));
+        let mut why = Vec::new();
+        let config = cpclib_project::config::AsmConfig::default();
+        assert!(
+            cached_for_debug(&entry, &config, &mut why).is_some(),
+            "{why:?}"
+        );
+        let map = std::fs::read_to_string(dir.join("main.map")).unwrap();
+        let map = SourceMapFile::from_json(&map).unwrap().map;
+        assert!(
+            map.rows
+                .iter()
+                .any(|row| row.line == 3 && map.files[row.file as usize].ends_with("main.c"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

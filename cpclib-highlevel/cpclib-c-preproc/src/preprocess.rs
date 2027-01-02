@@ -17,7 +17,9 @@ pub struct Options {
     /// `NAME` (1) or `NAME=VALUE`
     pub defines: Vec<String>,
     /// Headers that are not on disc: name and content
-    pub embedded: Vec<(&'static str, &'static str)>
+    pub embedded: Vec<(&'static str, &'static str)>,
+    /// A file whose text is this one, and not the one of the disc: an editor has not saved it
+    pub unsaved: Option<(Utf8PathBuf, String)>
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +51,12 @@ struct Preprocessor<'a> {
 
 /// Accents are only found in comments and strings: a file which is not in UTF-8 is
 /// one of the old times, in Latin-1
-fn read_source(path: &Utf8Path) -> std::io::Result<String> {
+fn read_source(path: &Utf8Path, options: &Options) -> std::io::Result<String> {
+    if let Some((unsaved, text)) = &options.unsaved
+        && real_name(unsaved.as_str()) == real_name(path.as_str())
+    {
+        return Ok(text.clone());
+    }
     let bytes = fs_err::read(path)?;
     let text = String::from_utf8(bytes)
         .unwrap_or_else(|e| e.as_bytes().iter().map(|b| *b as char).collect());
@@ -90,7 +97,7 @@ pub fn preprocess(
     let file = pp.sources.add("<command line>", predefined);
     pp.file(file)?;
 
-    let text = read_source(path).map_err(|e| {
+    let text = read_source(path, options).map_err(|e| {
         Diagnostic::new(
             Loc {
                 file,
@@ -377,7 +384,8 @@ impl Preprocessor<'_> {
                 if self.once.contains(&real_name(path.as_str())) {
                     return Ok(());
                 }
-                let text = read_source(&path).map_err(|e| Diagnostic::new(loc, e.to_string()))?;
+                let text = read_source(&path, self.options)
+                    .map_err(|e| Diagnostic::new(loc, e.to_string()))?;
                 (path.into_string(), Rc::from(text))
             },
             None => {

@@ -115,6 +115,12 @@ fn execute(code: &[u8], inputs: &[u8]) -> (Vec<u64>, Vec<u16>) {
 /// The time between the marks, with and without the optimiser, and for several inputs
 #[track_caller]
 fn check(source: &str, expected: &[u64]) {
+    check_with(source, &[("ink.asm", INK)], expected);
+}
+
+/// With these assembly files
+#[track_caller]
+fn check_with(source: &str, files: &[(&str, &str)], expected: &[u64]) {
     // the last call would be a jump
     let source = source
         .trim_end()
@@ -122,10 +128,11 @@ fn check(source: &str, expected: &[u64]) {
         .expect("the end of `main`");
     let source = format!("{PRELUDE}{TOOLS}{source} out(0); }}");
     for optimise in [false, true] {
-        let source = source.clone();
+        let mut all = vec![("test.c".to_owned(), source.clone())];
+        all.extend(files.iter().map(|(n, t)| (n.to_string(), t.to_string())));
         let (code, asm) = with_stack(move || {
-            compile(&[("test.c", &source), ("ink.asm", INK)], optimise, optimise)
-                .unwrap_or_else(|e| panic!("{e}"))
+            let all: Vec<_> = all.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+            compile(&all, optimise, optimise).unwrap_or_else(|e| panic!("{e}"))
         });
         for inputs in [
             &[0][..],
@@ -303,6 +310,34 @@ fn functions_and_assembly() {
 }
 
 #[test]
+fn routines_with_loops() {
+    let program = |nops: u32, end: &str| {
+        (
+            format!(
+                "extern void wait(void) __clobbers(bc) __nops({nops});\n#include_asm \"wait.asm\"
+                 void main(void) {{ mark(); __exact(100) {{ wait(); }} mark(); }}"
+            ),
+            format!("wait: ld b,10\n.again djnz .again\n{end}\n")
+        )
+    };
+    // BASM would only count one turn
+    for nops in [5, 6, 41] {
+        let (source, asm) = program(nops, ".end ret");
+        let source = format!("{PRELUDE}{TOOLS}{source}");
+        let result =
+            with_stack(move || compile(&[("test.c", &source), ("wait.asm", &asm)], true, true));
+        let message = result.expect_err("its loop is not counted").to_string();
+        assert!(
+            message.contains("cannot be verified up to its `.end`"),
+            "{message}"
+        );
+    }
+    // trusted, and right
+    let (source, asm) = program(41, " ret");
+    check_with(&source, &[("wait.asm", &asm)], &[100]);
+}
+
+#[test]
 fn what_cannot_be_exact() {
     for (body, expected) in [
         (
@@ -319,6 +354,10 @@ fn what_cannot_be_exact() {
         ),
         ("__exact(900) { __bare_metal { } }", "taking the machine"),
         ("__exact(900) { while (1) { } }", "not known"),
+        (
+            "__exact(900) { for (u16 i = 0; i < 20000; i++) __wait(262144); }",
+            "it is too long"
+        ),
         (
             "__exact(900) { __asm call g\n __endasm; }",
             "is not measured"

@@ -5,6 +5,7 @@
 
 pub mod cli;
 mod durations;
+mod lines;
 
 use std::sync::Arc;
 
@@ -14,14 +15,16 @@ use codespan_reporting::diagnostic::{Diagnostic as Shown, Label};
 use codespan_reporting::files::SimpleFiles;
 use codespan_reporting::term;
 use cpclib_amsdos::{AmsdosError, AmsdosFileName, AmsdosHeader, AmsdosManagerMut};
+use cpclib_asm::assembler::listing_output::SourceMapFile;
 use cpclib_asm::{EnvEventObserver, EnvOptions, assemble_with_options};
-use cpclib_basm::BasmArgs;
+use cpclib_basm::{BasmArgs, BasmError};
 use cpclib_c_codegen::{Options as CodeOptions, Start, bank_file, generate, path_in_basm};
 use cpclib_c_front::{Front, FrontOptions};
 use cpclib_c_preproc::{Diagnostic, Options as PreprocOptions, Sources, preprocess, to_text};
 use cpclib_disc::disc::Disc;
 use cpclib_disc::edsk::Head;
 use cpclib_disc::open_disc;
+use lines::Lines;
 
 /// The headers that come with the compiler
 pub const HEADERS: &[(&str, &str)] = &[
@@ -95,6 +98,10 @@ pub struct Options {
     pub optimise: bool,
     /// Evaluate what is possible while compiling
     pub evaluate: bool,
+    /// A file to write for the debugger: the addresses of the lines
+    pub source_map: Option<Utf8PathBuf>,
+    /// A file whose text is this one, and not the one of the disc
+    pub unsaved: Option<(Utf8PathBuf, String)>,
     pub colour: bool
 }
 
@@ -107,6 +114,8 @@ impl Default for Options {
             org: 0x4000,
             optimise: true,
             evaluate: true,
+            source_map: None,
+            unsaved: None,
             colour: false
         }
     }
@@ -117,7 +126,8 @@ impl Options {
         PreprocOptions {
             include_dirs: self.include_dirs.clone(),
             defines: self.defines.clone(),
-            embedded: HEADERS.to_vec()
+            embedded: HEADERS.to_vec(),
+            unsaved: self.unsaved.clone()
         }
     }
 }
@@ -130,7 +140,9 @@ pub struct Report {
     /// when it does not have them
     expected: Vec<(String, String)>,
     /// The files of its banks
-    banks: Vec<String>
+    banks: Vec<String>,
+    /// Where the lines of the assembly come from
+    lines: Lines
 }
 
 /// Show an error with the lines it is about
@@ -215,6 +227,71 @@ pub fn preprocess_only(options: &Options) -> Result<String, Error> {
     Ok(out)
 }
 
+/// An error or a warning, and where it is
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub is_error: bool,
+    pub message: String,
+    /// The file, as it has been found
+    pub file: String,
+    /// The bytes it is about, in the text of this file
+    pub range: std::ops::Range<usize>
+}
+
+/// Say what is wrong in the C files, without building anything
+pub fn check(options: &Options) -> Vec<Found> {
+    with_big_stack(|| check_here(options))
+}
+
+fn check_here(options: &Options) -> Vec<Found> {
+    let mut sources = Sources::default();
+    let mut warnings = Vec::new();
+    let output = Utf8Path::new("check.asm");
+    let result = translate(options, Target::Asm, output, &mut sources, &mut warnings);
+    let found = |diagnostic: &Diagnostic, is_error| {
+        let loc = diagnostic.loc;
+        Found {
+            is_error,
+            message: diagnostic.message.clone(),
+            file: sources
+                .0
+                .get(loc.file as usize)
+                .map(|s| s.name.clone())
+                .unwrap_or_default(),
+            range: loc.start as usize..loc.end as usize
+        }
+    };
+    let mut all: Vec<Found> = warnings.iter().map(|w| found(w, false)).collect();
+    match result {
+        Ok(_) => {},
+        Err(Problem::InC(error)) => all.push(found(&error, true)),
+        Err(Problem::Other(error)) => {
+            all.push(found(
+                &Diagnostic::new(Default::default(), error.to_string()),
+                true
+            ));
+        }
+    }
+    all
+}
+
+enum Problem {
+    InC(Diagnostic),
+    Other(Error)
+}
+
+impl From<Diagnostic> for Problem {
+    fn from(error: Diagnostic) -> Self {
+        Problem::InC(error)
+    }
+}
+
+impl From<Error> for Problem {
+    fn from(error: Error) -> Self {
+        Problem::Other(error)
+    }
+}
+
 /// The BASM source of the program, with what the optimiser has done. `output` is what it is
 /// going to build.
 pub fn compile(
@@ -222,37 +299,61 @@ pub fn compile(
     target: Target,
     output: &Utf8Path
 ) -> Result<(String, Report), Error> {
-    if options.inputs.is_empty() {
-        return Err(Error::Usage("no C file is given".into()));
-    }
     let mut sources = Sources::default();
-    let mut warnings = Vec::new();
+    translate(options, target, output, &mut sources, &mut Vec::new()).map_err(|problem| {
+        match problem {
+            Problem::InC(error) => Error::Source(show(&error, &sources, true, options.colour)),
+            Problem::Other(error) => error
+        }
+    })
+}
+
+fn translate(
+    options: &Options,
+    target: Target,
+    output: &Utf8Path,
+    sources: &mut Sources,
+    warnings: &mut Vec<Diagnostic>
+) -> Result<(String, Report), Problem> {
+    if options.inputs.is_empty() {
+        return Err(Error::Usage("no C file is given".into()).into());
+    }
     let mut front = Front::new(FrontOptions {
         is_reserved: Box::new(is_reserved),
         evaluate: options.evaluate
     });
     let mut units: Vec<String> = Vec::new();
-    let result = (|| {
-        for input in &options.inputs {
-            let (tokens, unit_warnings) = preprocess(input, &mut sources, &options.preprocessor())?;
-            warnings.extend(unit_warnings);
-            let mut unit = unit_name(input);
-            while units.contains(&unit) {
-                unit.push('_');
-            }
-            front.add_unit(&unit, &tokens)?;
-            units.push(unit);
+    for input in &options.inputs {
+        let (tokens, unit_warnings) = preprocess(input, sources, &options.preprocessor())?;
+        warnings.extend(unit_warnings);
+        let mut unit = unit_name(input);
+        while units.contains(&unit) {
+            unit.push('_');
         }
-        let (program, program_warnings) = front.finish()?;
-        warnings.extend(program_warnings);
-        Ok(program)
-    })();
-    let program = result.map_err(|e| Error::Source(show(&e, &sources, true, options.colour)))?;
+        front.add_unit(&unit, &tokens)?;
+        units.push(unit);
+    }
+    let (mut program, program_warnings) = front.finish()?;
+    warnings.extend(program_warnings);
+    let sources = &*sources;
+    if program.durations.iter().any(|d| d.at.is_none()) {
+        // BASM will complain of those it cannot read
+        let assembly: Vec<String> = program
+            .asm_files
+            .iter()
+            .filter_map(|file| fs_err::read_to_string(&**file).ok())
+            .collect();
+        for duration in program.durations.iter_mut().filter(|d| d.at.is_none()) {
+            duration.is_trusted =
+                durations::is_trusted(&duration.name, &assembly).map_err(Error::Source)?;
+        }
+    }
     let mut report = Report {
+        lines: Lines::default(),
         banks: Vec::new(),
         warnings: warnings
             .iter()
-            .map(|w| show(w, &sources, false, options.colour))
+            .map(|w| show(w, sources, false, options.colour))
             .collect(),
         expected: program
             .externals
@@ -267,7 +368,7 @@ pub fn compile(
                 );
                 (
                     f.name.to_string(),
-                    show(&error, &sources, true, options.colour)
+                    show(&error, sources, true, options.colour)
                 )
             })
             .collect()
@@ -279,7 +380,7 @@ pub fn compile(
         .any(|f| &*f.name == "main" && f.bare);
     let generated = generate(
         &program,
-        &sources,
+        sources,
         &CodeOptions {
             org: options.org,
             start: match target {
@@ -292,8 +393,7 @@ pub fn compile(
             optimise: options.optimise,
             duration_of: durations::duration_of
         }
-    )
-    .map_err(|e| Error::Source(show(&e, &sources, true, options.colour)))?;
+    )?;
 
     let inputs: Vec<&str> = options.inputs.iter().map(|i| i.as_str()).collect();
     let mut out = format!("{HEADER} from {}\n", inputs.join(", "));
@@ -307,7 +407,8 @@ pub fn compile(
     if target == Target::Binary && !generated.banks.is_empty() {
         return Err(Error::Usage(format!(
             "{output}: a .bin has no room for what is in a `__bank`; build a .sna or a .dsk"
-        )));
+        ))
+        .into());
     }
     let disc = path_in_basm(output.as_str());
     // the firmware has to be there to load the banks
@@ -355,6 +456,7 @@ pub fn compile(
         }
         out.push_str("    ; noopt:end\n");
     }
+    report.lines = Lines::new(&out, sources);
     Ok((out, report))
 }
 
@@ -375,21 +477,53 @@ fn amsdos_name(path: &Utf8Path) -> String {
     }
 }
 
-fn assemble(asm: &Utf8Path, target: Target, output: &Utf8Path) -> Result<(), Error> {
+fn assemble(
+    asm: &Utf8Path,
+    target: Target,
+    output: &Utf8Path,
+    lines: &Lines,
+    source_map: Option<&Utf8Path>
+) -> Result<(), Error> {
     let mut args = vec!["basm", asm.as_str()];
     match target {
         Target::Asm | Target::Disc => {},
         Target::Snapshot => args.extend(["--snapshot", "-o", output.as_str()]),
         Target::Binary => args.extend(["-o", output.as_str()])
     }
+    if let Some(source_map) = source_map {
+        args.extend(["--sourcemap", source_map.as_str()]);
+    }
     let args = BasmArgs::try_parse_from(args).map_err(|e| Error::Usage(e.to_string()))?;
     let observer: Arc<dyn EnvEventObserver> = Arc::new(());
-    cpclib_basm::process(&args, observer).map_err(|e| {
+    let on_error = |e: BasmError| {
         Error::Assembler {
             asm: asm.to_owned(),
             message: e.to_string()
         }
+    };
+    let (listing, parse_options) = cpclib_basm::parse(&args).map_err(on_error)?;
+    let mut env = cpclib_basm::assemble(&args, &listing, parse_options, observer).map_err(|e| {
+        on_error(BasmError::ErrorWithListing {
+            error: Box::new(e),
+            listing: Box::new(listing)
+        })
     })?;
+    if target == Target::Snapshot
+        && let Some(mut map) = env.source_map()
+    {
+        lines.apply(&mut map, asm);
+        env.replace_source_lines_in_snapshot(&map);
+    }
+    cpclib_basm::save(&args, &env).map_err(on_error)?;
+    if let Some(path) = source_map {
+        let mut file = SourceMapFile::from_json(&fs_err::read_to_string(path)?)
+            .expect("BASM has just written it");
+        lines.apply(&mut file.map, asm);
+        fs_err::write(
+            path,
+            serde_json::to_string(&file).map_err(std::io::Error::from)?
+        )?;
+    }
     Ok(())
 }
 
@@ -457,11 +591,16 @@ fn check_overwrite(asm: &Utf8Path) -> Result<(), Error> {
 /// Build `output`, whose extension says what it is. The assembly source is always
 /// written, beside it.
 pub fn build(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
-    // the parser of BASM needs a big stack
+    with_big_stack(|| build_here(options, output))
+}
+
+/// The parser of BASM needs it
+fn with_big_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(1024 * 1024 * 1024)
-            .spawn_scoped(scope, || build_here(options, output))?
+            .spawn_scoped(scope, run)
+            .expect("a thread can be started")
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
@@ -487,7 +626,8 @@ fn build_here(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
         if previous.is_some() {
             erase_from_disc(output, &report.banks)?;
         }
-        if let Err(error) = assemble(&asm, target, output) {
+        let source_map = options.source_map.as_deref();
+        if let Err(error) = assemble(&asm, target, output, &report.lines, source_map) {
             if let Some(previous) = previous {
                 fs_err::write(output, previous)?;
             }
@@ -514,6 +654,7 @@ mod tests {
     #[test]
     fn a_missing_function_is_explained_with_colours_too() {
         let report = Report {
+            lines: Lines::default(),
             banks: Vec::new(),
             warnings: Vec::new(),
             expected: vec![("load_file".into(), "in C".into())]

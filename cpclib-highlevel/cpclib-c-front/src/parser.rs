@@ -305,6 +305,7 @@ impl Front {
             })?;
             self.data.push(Data {
                 sym: sym.clone(),
+                c_name: Some(global.c_name.clone()),
                 cells: global.cells.clone(),
                 size,
                 constant: false,

@@ -888,6 +888,14 @@ impl Snapshot {
         self.chunks.push(c.into());
     }
 
+    /// Remove the chunks with this code, and say how many there were
+    pub fn remove_chunks<C: Into<RiffCode>>(&mut self, code: C) -> usize {
+        let code = code.into();
+        let before = self.chunks.len();
+        self.chunks.retain(|chunk| chunk.code() != &code);
+        before - self.chunks.len()
+    }
+
     pub fn get_chunk<C: Into<RiffCode>>(&self, code: C) -> Option<&SnapshotChunk> {
         let code = code.into();
         self.chunks().iter().find(|chunk| chunk.code() == &code)

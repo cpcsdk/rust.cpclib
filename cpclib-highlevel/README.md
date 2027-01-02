@@ -38,6 +38,8 @@ extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
   `__clobbers`, everything is supposed to be modified.
 - `__nops(n)` is verified by BASM, from the label to the local label `.end` the
   routine has to define on its `ret`: the `ret` is not counted.
+  This count ignores loops and calls. A routine that has some must have no `.end`: its `__nops` is
+  then trusted, so count all the turns.
 - Without `__reg`, the first word is in `hl`, the next ones in `de` and `bc`; the
   first byte is in `a`. What remains is in `function.__argN` variables. A result
   is in `a` or `hl`. A routine called from C can modify everything but `sp`.
@@ -71,6 +73,15 @@ Calling the firmware where it does not run, even through other functions, is a
 compilation error that shows the chain of calls. So is calling a `__bare`
 function while it runs. Assembly routines are trusted: declare them `__firmware`
 or `__bare` when they need one or the other.
+
+### Debugger and editor
+
+- A snapshot says which line of C each address comes from, so the emulators that read its `SRCL`
+  chunk show the C source.
+- `cpcc main.c -o main.sna --sourcemap main.map` writes the same for the debugger of cpclib.
+  With this name, debugging a `bndbuild` rule that runs `main.sna` shows the C lines without assembling again.
+- `cpclib-lsp` shows the errors and the warnings of the C files that a build file gives to
+  `cpcc`, with the options of this command. It ignores the other C files.
 
 ### Exact timing
 

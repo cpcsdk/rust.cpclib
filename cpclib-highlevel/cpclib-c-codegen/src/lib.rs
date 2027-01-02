@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use cpclib_c_front::inline::called;
-use cpclib_c_front::ir::{Cell, Data, Function, Program, Stmt, Sym};
+use cpclib_c_front::ir::{Cell, Data, Duration, Function, Program, Stmt, Sym};
 use cpclib_c_preproc::{Diagnostic, Sources};
 use emit::Emitter;
 
@@ -224,7 +224,7 @@ fn called_in_timers(program: &Program) -> HashSet<Sym> {
         for stmt in &f.body {
             match stmt {
                 Stmt::Timer(_) => open += 1,
-                Stmt::TimerEnd(_) => open -= 1,
+                Stmt::TimerEnd(_) => open = open.saturating_sub(1),
                 _ if open > 0 => queue.extend(called(std::slice::from_ref(stmt))),
                 _ => {}
             }
@@ -280,13 +280,13 @@ fn write_functions(
         nops: program
             .durations
             .iter()
-            .map(|(name, at, nops)| {
-                let target = match at {
+            .map(|duration| {
+                let target = match duration.at {
                     Some(at) => format!("#{at:04x}"),
-                    None => name.to_string()
+                    None => duration.name.to_string()
                 };
                 // with `ret`
-                (target, *nops + 3)
+                (target, duration.nops + 3)
             })
             .collect()
     };
@@ -464,7 +464,11 @@ pub fn generate(
         let _ = writeln!(rest, "    include \"{}\"", path_in_basm(file));
     }
     let has_timers = has_timers(program);
-    for (name, _, nops) in program.durations.iter().filter(|(_, at, _)| at.is_none()) {
+    for Duration { name, nops, .. } in program
+        .durations
+        .iter()
+        .filter(|d| d.at.is_none() && !d.is_trusted)
+    {
         let _ = writeln!(
             rest,
             "    assert countnops({name}, {name}.end) == {nops}, \"{name} does not last {nops} \

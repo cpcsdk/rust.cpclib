@@ -136,6 +136,8 @@ export function createLanguageClient(
             { scheme: 'file', language: 'locomotive-basic' },
             { scheme: 'file', language: 'catart-basic' },
             { scheme: 'file', language: 'csl' },
+            // only the files that a build file gives to `cpcc` are checked
+            { scheme: 'file', language: 'c' },
             // Unsaved buffers (language mode set manually, not yet written to
             // disk) get no `file:` URI - without these, the client silently
             // drops didOpen/didChange for them and the server never sees the
