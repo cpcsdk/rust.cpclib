@@ -87,9 +87,7 @@ fn the_old_value_of_a_counter_and_its_test() {
              void up(u8 n) { out(n); g = n++; if (!n) out(500); else out(600); out(n); out(g); }",
             "down(0); down(1); up(255); up(0);"
         ),
-        [
-            0, 500, 255, 0, 1, 600, 0, 1, 255, 500, 0, 255, 0, 600, 1, 0
-        ]
+        [0, 500, 255, 0, 1, 600, 0, 1, 255, 500, 0, 255, 0, 600, 1, 0]
     );
 }
 
@@ -104,4 +102,21 @@ fn a_volatile_second_operand_is_read() {
     for address in [0xBE40, 0xBE41, 0xBE42, 0xBE44] {
         assert!(main.contains(&address.to_string()), "{main}");
     }
+}
+
+/// The address of a call by pointer is written in the instruction
+#[test]
+fn a_call_by_pointer_shared_with_an_interrupt() {
+    let message = error(
+        "#include <cpc/hardware.h>
+volatile u8 a, state; void first(void) { a = 1; } void second(void) { a = 2; }
+void (*volatile steps[2])(void) = {first, second};
+void step(void) { a = a + 1; a = a + 2; a = a + 3; a = a + 4; a = a + 5; a = a + 6; steps[state](); }
+__interrupt void tick(void) { step(); }
+void main(void) { __bare_metal { set_interrupt(tick); step(); step(); } }"
+    );
+    assert!(
+        message.contains("`step` is used by the interrupt"),
+        "{message}"
+    );
 }

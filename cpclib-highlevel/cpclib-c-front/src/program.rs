@@ -900,9 +900,14 @@ impl Whole {
                 .filter(|i| normal.contains_key(i))
                 .filter(|i| {
                     let f = &self.functions[*i];
+                    // the address of a call by pointer is written in its instruction
+                    let by_pointer = f
+                        .calls
+                        .iter()
+                        .any(|c| matches!(c.target, Target::Pointer(_)));
                     f.body
                         .as_ref()
-                        .is_some_and(|b| !b.locals.is_empty() || b.bank.is_some())
+                        .is_some_and(|b| by_pointer || !b.locals.is_empty() || b.bank.is_some())
                 })
                 .collect();
             shared.sort_unstable();
