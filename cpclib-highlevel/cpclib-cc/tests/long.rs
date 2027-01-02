@@ -2,7 +2,7 @@
 //! Their operators are verified with random expressions in `differential.rs`.
 
 mod common;
-use common::{PRELUDE, compile, error, execute_with, run_files, values, with_stack};
+use common::{PRELUDE, compile, error, execute_with, run_files, values, warnings, with_stack};
 
 const BOTH: &str = "void both(u32 v) { out(v >> 16); out(v); }\n";
 
@@ -271,5 +271,50 @@ void main(void) {{
                 .0
         });
         assert_eq!(execute_with(&code, Some(701)).values, expected);
+    }
+}
+
+/// The end of an address that a `long` partly covers does not stay
+#[test]
+fn initialisers_given_twice() {
+    longs(
+        "u8 k;
+         struct cell { u8 first; union { u32 number; struct { u8 a[3]; u8 *p; } parts; } u; };
+         struct cell c = {.u.parts.p = &k, .u.number = 0x01020304, .first = 9};
+         u32 t[3] = {[1] = 70000, [0] = 5, [1] = 80000};",
+        "both(c.u.number); both(c.first); both((u16)c.u.parts.p); both(t[0]); both(t[1]); both(t[2]);",
+        &[0x0102_0304, 9, 1, 5, 80000, 0]
+    );
+}
+
+#[test]
+fn constants_that_are_too_big_are_reported() {
+    for (bad, expected) in [
+        (
+            "u16 w = 70000;",
+            "70000 does not fit in `unsigned int`: 4464 is kept"
+        ),
+        (
+            "u8 b = 70000;",
+            "70000 does not fit in `unsigned char`: 112 is kept"
+        ),
+        (
+            "u16 w; u8 f(void) { return w < 70000; }",
+            "this is always true"
+        ),
+        (
+            "i16 w; u8 f(void) { return w == 40000; }",
+            "this is always false"
+        )
+    ] {
+        let said = warnings(&format!("{bad} void main(void) {{ }}"));
+        assert!(said.contains(expected), "{said}");
+    }
+    for good in [
+        "u16 w = 40000; i16 s = 0x8000; u32 l = -1; u16 m = -1; u16 n = ~0x80;",
+        "u16 w; u8 f(void) { return w < 40000; }",
+        "u32 l; u8 f(void) { return l > 70000; }"
+    ] {
+        assert_eq!(warnings(&format!("{good} void main(void) {{ }}")), "");
     }
 }

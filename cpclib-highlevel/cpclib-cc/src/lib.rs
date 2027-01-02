@@ -234,7 +234,9 @@ pub fn compile(
             front.add_unit(&unit, &tokens)?;
             units.push(unit);
         }
-        front.finish()
+        let (program, program_warnings) = front.finish()?;
+        warnings.extend(program_warnings);
+        Ok(program)
     })();
     let program = result.map_err(|e| Error::Source(show(&e, &sources, true, options.colour)))?;
     let mut report = Report {

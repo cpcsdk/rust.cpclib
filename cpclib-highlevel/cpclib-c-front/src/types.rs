@@ -73,7 +73,7 @@ pub struct ParamType {
 }
 
 /// What can be said of a function besides its C type
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Attributes {
     pub firmware: bool,
     pub bare: bool,

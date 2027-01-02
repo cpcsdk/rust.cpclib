@@ -211,7 +211,8 @@ fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
             let high = (l.size == 4).then(|| format!("{}{HIGH}", l.sym));
             std::iter::once(l.sym.to_string()).chain(high)
         })
-        .map(|name| Variable { name })
+        .enumerate()
+        .map(|(home, name)| Variable { name, home })
         .collect();
     let index: HashMap<&str, usize> = variables
         .iter()
@@ -313,6 +314,31 @@ fn is_const(e: &Expr, value: u32) -> bool {
     e.as_const() == Some(value)
 }
 
+/// The word is between 0 and this, and no computation goes over it
+fn upper_bound(e: &Expr) -> Option<u16> {
+    if e.width != Width::W {
+        return None;
+    }
+    match &e.kind {
+        Const(v) => Some(*v as u16),
+        ZExt(_) => Some(0xFF),
+        Bin(op, a, b) => {
+            let (x, y) = (upper_bound(a), upper_bound(b));
+            match op {
+                BinOp::Add => x?.checked_add(y?),
+                BinOp::Mul => x?.checked_mul(y?),
+                BinOp::Shl => x?.checked_mul(1u16.checked_shl(b.as_const()?)?),
+                // one of the two is enough
+                BinOp::And => Some(x.unwrap_or(0xFFFF).min(y.unwrap_or(0xFFFF))),
+                BinOp::Shr { signed: false } => x.unwrap_or(0xFFFF).checked_shr(b.as_const()?),
+                _ => None
+            }
+        },
+        Cond(_, a, b) => Some(upper_bound(a)?.max(upper_bound(b)?)),
+        _ => None
+    }
+}
+
 /// Both bytes of a pair
 fn halves(reg: Reg) -> (&'static str, &'static str) {
     match reg {
@@ -374,6 +400,14 @@ impl Generator<'_> {
                     .iter()
                     .any(|a| matches!(a, Arg::Mem(_) | Arg::Ind(_)));
             }
+        }
+    }
+
+    /// The same when it is the operand `e` that is volatile, read by an instruction
+    /// that also does something else
+    fn keep_operand(&mut self, e: &Expr, start: usize) {
+        if matches!(e.kind, Volatile(_)) {
+            self.keep_from(start);
         }
     }
 
@@ -472,8 +506,8 @@ impl Generator<'_> {
         used
     }
 
-    /// The registers go to the variables. A is first, as it is needed for the
-    /// other bytes.
+    /// The registers go to the variables: the pairs, which may then receive something
+    /// else, and A before the other bytes, as they need it.
     fn prologue(&mut self) {
         let mut params: Vec<_> = self
             .function
@@ -486,7 +520,7 @@ impl Generator<'_> {
                 }
             })
             .collect();
-        params.sort_by_key(|(reg, _)| *reg != Reg::A);
+        params.sort_by_key(|(reg, _)| (reg.width() == Width::B, *reg != Reg::A));
         for (reg, var) in params {
             if reg == Reg::DEHL {
                 self.op(format!("ld ({var}),hl"));
@@ -660,7 +694,11 @@ impl Generator<'_> {
                 self.word(a);
                 self.op("ld a,(hl)");
             },
-            Bin(op, a, b) => self.byte_operation(*op, a, b),
+            Bin(op, a, b) => {
+                let start = self.items.len();
+                self.byte_operation(*op, a, b);
+                self.keep_operand(b, start);
+            },
             Neg(a) => {
                 self.byte(a);
                 self.op("neg");
@@ -1032,6 +1070,7 @@ impl Generator<'_> {
     fn word_in_de(&mut self, e: &Expr) -> bool {
         if let Some(direct) = direct_word(e) {
             self.op(format!("ld de,{direct}"));
+            self.keep_operand(e, self.items.len() - 1);
             return true;
         }
         match &e.kind {
@@ -1077,6 +1116,21 @@ impl Generator<'_> {
                 let op = if (v as i16) > 0 { "inc hl" } else { "dec hl" };
                 for _ in 0..(v as i16).unsigned_abs() {
                     self.op(op);
+                }
+            },
+            // the next line of the screen: only the high byte changes
+            (BinOp::Add, Some(v)) if v & 0xFF == 0 => {
+                self.word(a);
+                let high = (v >> 8) as i8;
+                if high.unsigned_abs() <= 3 {
+                    for _ in 0..high.unsigned_abs() {
+                        self.op(if high > 0 { "inc h" } else { "dec h" });
+                    }
+                }
+                else {
+                    self.op("ld a,h");
+                    self.op(format!("add a,{}", v >> 8));
+                    self.op("ld h,a");
                 }
             },
             (BinOp::Add, _) => {
@@ -1200,6 +1254,21 @@ impl Generator<'_> {
             count
         };
         match op {
+            // by 8, and back by 1
+            BinOp::Shl if count == 7 => {
+                for line in ["srl h", "rr l", "ld h,l", "ld l,0", "rr l"] {
+                    self.op(line);
+                }
+            },
+            BinOp::Shr { .. } if count == 7 => {
+                self.op("add hl,hl");
+                self.op("ld l,h");
+                self.op("sbc a,a");
+                if !signed {
+                    self.op("and 1");
+                }
+                self.op("ld h,a");
+            },
             BinOp::Shl => {
                 if count >= 8 {
                     self.op("ld h,l");
@@ -1601,6 +1670,9 @@ impl Generator<'_> {
                 _ => {}
             }
         }
+        // neither can be negative
+        let is_positive = |e: &Expr| upper_bound(e).is_some_and(|max| max < 0x8000);
+        let signed = signed && !(is_positive(a) && is_positive(b));
         // without the sign, once the order of the two halves is exchanged
         if signed && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
             let flip = |e: &Expr| {
@@ -1670,17 +1742,25 @@ impl Generator<'_> {
                 }
             },
             Width::B => {
+                let start = self.items.len();
                 let second = self.two_bytes(a, b);
                 self.op(format!("cp {second}"));
+                self.keep_operand(b, start);
             },
             Width::W => {
                 if let (CmpOp::Lt | CmpOp::Ge, Some(v)) = (op, b.as_const()) {
                     // only the carry is needed
                     self.word(a);
-                    self.op("ld a,l");
-                    self.op(format!("sub {}", v & 0xFF));
-                    self.op("ld a,h");
-                    self.op(format!("sbc a,{}", v >> 8));
+                    if v & 0xFF == 0 {
+                        self.op("ld a,h");
+                        self.op(format!("cp {}", v >> 8));
+                    }
+                    else {
+                        self.op("ld a,l");
+                        self.op(format!("sub {}", v & 0xFF));
+                        self.op("ld a,h");
+                        self.op(format!("sbc a,{}", v >> 8));
+                    }
                 }
                 else {
                     self.two_words(a, b);
@@ -1754,6 +1834,10 @@ impl Generator<'_> {
             Callee::At(at, name) => {
                 let note = Some(name.to_string());
                 self.call_to(format!("#{at:04x}"), reads, writes).note = note;
+            },
+            Callee::Ptr(_) if call.is_through_hl() => {
+                self.runtime.insert("__rt_call_hl");
+                self.call_to("__rt_call_hl", reads | machine::H | machine::L, ALL);
             },
             Callee::Ptr(_) => {
                 // the address has been written in the instruction
@@ -1837,7 +1921,16 @@ impl Generator<'_> {
 
         let mut pushed: Vec<(&Expr, Destination)> = Vec::new();
         let mut direct: Vec<(&Expr, Reg)> = Vec::new();
-        for (e, at) in &call.args {
+        let target = match &call.callee {
+            Callee::Ptr(target) => Some(&**target),
+            _ => None
+        };
+        let hl = (
+            ArgLoc::Reg(Reg::HL),
+            target.filter(|_| call.is_through_hl())
+        );
+        let args = call.args.iter().map(|(e, at)| (e, at));
+        for (e, at) in args.chain(hl.1.map(|target| (target, &hl.0))) {
             match at {
                 ArgLoc::Reg(reg) if e.as_const().is_some() || is_direct(e) => {
                     direct.push((e, *reg));
@@ -1845,7 +1938,7 @@ impl Generator<'_> {
                 _ => pushed.push((e, Destination::Arg(*at)))
             }
         }
-        if let Callee::Ptr(target) = &call.callee {
+        if let Some(target) = target.filter(|_| !call.is_through_hl()) {
             pushed.push((target, Destination::Target));
         }
         // the first one pushed is the last one popped: A has to be that one

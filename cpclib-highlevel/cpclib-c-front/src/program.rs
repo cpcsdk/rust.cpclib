@@ -10,8 +10,8 @@ use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
 use crate::inline::{Hints, inline_calls};
 use crate::ir::{
-    BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label, Local,
-    Program, Stmt, Sym, Width
+    ArgLoc, BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label,
+    Local, Program, Stmt, Sym, Width
 };
 use crate::types::FuncType;
 
@@ -32,6 +32,25 @@ pub(crate) struct CallSite {
     pub in_block: bool
 }
 
+/// Whether the address of a call by pointer is written in its instruction
+fn writes_an_address(function: &Function) -> bool {
+    let mut found = false;
+    for stmt in &function.body {
+        if let Stmt::Expr(e)
+        | Stmt::Branch { cond: e, .. }
+        | Stmt::Switch { value: e, .. }
+        | Stmt::Return(Some(e)) = stmt
+        {
+            e.visit(&mut |e| {
+                if let ExprKind::Call(call) = &e.kind {
+                    found |= matches!(call.callee, Callee::Ptr(_)) && !call.is_through_hl();
+                }
+            });
+        }
+    }
+    found
+}
+
 /// A function of the program, defined or not
 #[derive(Clone, Debug)]
 pub(crate) struct FuncInfo {
@@ -44,7 +63,9 @@ pub(crate) struct FuncInfo {
     /// Where it takes the machine from the firmware
     pub block: Option<Loc>,
     /// It has a fixed address, and something else than a direct call uses it
-    pub address_used: bool
+    pub address_used: bool,
+    /// An interrupt and the rest of the program call it: it must not get variables
+    pub shared: bool
 }
 
 fn function_of(sym: &str) -> &str {
@@ -316,11 +337,14 @@ fn remove_unreachable(body: &mut Vec<Stmt>) {
 pub(crate) struct Whole {
     pub functions: Vec<FuncInfo>,
     pub data: Vec<Data>,
+    /// The variables that are only declared
+    pub declared: Vec<External>,
     pub asm_files: Vec<Rc<str>>,
     /// The texts of these files, as far as they could be read
     pub asm_texts: Vec<String>,
     /// The types of the functions that a pointer of another type may call
-    pub converted: Vec<Rc<FuncType>>
+    pub converted: Vec<Rc<FuncType>>,
+    pub warnings: Vec<Diagnostic>
 }
 
 impl Whole {
@@ -424,7 +448,30 @@ impl Whole {
         }
     }
 
-    pub fn finish(mut self, evaluate: bool) -> Result<Program> {
+    /// The functions whose end is reached without a result. When there is some assembly,
+    /// it may have put it where it has to be.
+    fn warn_without_return(&mut self) {
+        for f in &self.functions {
+            let Some(body) = f.body.as_ref().filter(|b| b.ret.is_some())
+            else {
+                continue;
+            };
+            let has_assembly = body.body.iter().any(|s| matches!(s, Stmt::Asm(_)));
+            let last = body.body.iter().rfind(|s| !matches!(s, Stmt::Line(_)));
+            let returns = matches!(
+                last,
+                Some(Stmt::Return(_) | Stmt::Jump(_) | Stmt::Switch { .. })
+            );
+            if !returns && !has_assembly && &*f.name != "main" {
+                self.warnings.push(Diagnostic::new(
+                    f.loc,
+                    format!("`{}` may end without `return`", f.c_name)
+                ));
+            }
+        }
+    }
+
+    pub fn finish(mut self, evaluate: bool) -> Result<(Program, Vec<Diagnostic>)> {
         let index = self.index();
         let Some(main) = index
             .get("main")
@@ -447,6 +494,7 @@ impl Whole {
                 f.keep_live_calls();
             }
         }
+        self.warn_without_return();
         let targets = self.targets(&index);
         self.check_machine(&targets)?;
         self.check_recursion(&targets)?;
@@ -467,7 +515,8 @@ impl Whole {
             arguments_before_saving(body);
         }
         self.keep_named_variables();
-        Ok(self.keep_used(&index))
+        let warnings = std::mem::take(&mut self.warnings);
+        Ok((self.keep_used(&index), warnings))
     }
 
     /// The variables that some assembly names stay in memory
@@ -527,10 +576,11 @@ impl Whole {
             let in_assembly = named.contains(&*f.name);
             hints.push(Hints {
                 // its variables may be used there
-                fixed: in_assembly
-                    && assembly
-                        .iter()
-                        .any(|text| text.contains(&format!("{}.", f.name))),
+                fixed: f.shared
+                    || in_assembly
+                        && assembly
+                            .iter()
+                            .any(|text| text.contains(&format!("{}.", f.name))),
                 wanted: f.ty.attributes.inline,
                 only_called: !in_assembly && !by_address.contains(&*f.name)
             });
@@ -892,17 +942,25 @@ impl Whole {
         }
         let normal = reach(roots);
         let mut found = Vec::new();
+        let mut all_shared = Vec::new();
         for handler in handlers {
             let reached = reach(vec![handler]);
+            all_shared.extend(reached.keys().filter(|i| normal.contains_key(i)).copied());
             let mut shared: Vec<usize> = reached
                 .keys()
                 .copied()
                 .filter(|i| normal.contains_key(i))
                 .filter(|i| {
                     let f = &self.functions[*i];
-                    f.body
-                        .as_ref()
-                        .is_some_and(|b| !b.locals.is_empty() || b.bank.is_some())
+                    match &f.body {
+                        Some(b) => !b.locals.is_empty() || b.bank.is_some() || writes_an_address(b),
+                        // an assembly routine also has the variables of its arguments
+                        None => {
+                            f.ty.arguments()
+                                .iter()
+                                .any(|a| matches!(a, ArgLoc::Slot(_)))
+                        },
+                    }
                 })
                 .collect();
             shared.sort_unstable();
@@ -934,6 +992,9 @@ impl Whole {
                 }
             });
             found.push((handler, Interrupt { saves_index }));
+        }
+        for i in all_shared {
+            self.functions[i].shared = true;
         }
         for (i, interrupt) in found {
             self.functions[i].body.as_mut().unwrap().interrupt = Some(interrupt);
@@ -990,6 +1051,12 @@ impl Whole {
                 queue.push_back(name);
             }
         }
+
+        externals.extend(
+            self.declared
+                .into_iter()
+                .filter(|variable| used.contains(&*variable.name))
+        );
 
         let durations = self
             .functions

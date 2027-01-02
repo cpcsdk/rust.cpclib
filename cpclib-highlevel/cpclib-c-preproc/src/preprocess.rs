@@ -59,6 +59,13 @@ fn read_source(path: &Utf8Path) -> std::io::Result<String> {
     })
 }
 
+/// `a/../b.h` and `b.h` are the same file
+fn real_name(name: &str) -> String {
+    Utf8Path::new(name)
+        .canonicalize_utf8()
+        .map_or_else(|_| name.to_owned(), Utf8PathBuf::into_string)
+}
+
 /// Preprocess one C file. Gives its tokens, and the `#warning`s.
 pub fn preprocess(
     path: &Utf8Path,
@@ -233,7 +240,7 @@ impl Preprocessor<'_> {
             "pragma" => {
                 if rest.first().is_some_and(|t| t.is("once")) {
                     self.once
-                        .insert(self.sources.get(name.loc.file).name.clone());
+                        .insert(real_name(&self.sources.get(name.loc.file).name));
                 }
                 else {
                     self.warnings
@@ -367,7 +374,7 @@ impl Preprocessor<'_> {
         };
         let (name, text) = match self.search(&wanted, loc, quoted) {
             Some(path) => {
-                if self.once.contains(path.as_str()) {
+                if self.once.contains(&real_name(path.as_str())) {
                     return Ok(());
                 }
                 let text = read_source(&path).map_err(|e| Diagnostic::new(loc, e.to_string()))?;
@@ -491,6 +498,15 @@ impl Preprocessor<'_> {
             if token.is("##") {
                 let next = &body[i + 1];
                 let right = arg_of(next).cloned().unwrap_or_else(|| vec![next.clone()]);
+                if next.is("__VA_ARGS__") && definition.variadic && body[i - 1].is(",") {
+                    // `f(a, ##__VA_ARGS__)`: no comma when nothing follows
+                    if right.is_empty() {
+                        out.pop();
+                    }
+                    out.extend(self.expand(right)?);
+                    i += 2;
+                    continue;
+                }
                 let mut right = right.into_iter();
                 match right.next() {
                     Some(first) if !left_is_empty && !out.is_empty() => {
@@ -526,6 +542,19 @@ impl Preprocessor<'_> {
                 out.push(stringify(arg, token));
                 left_is_empty = false;
                 i += 2;
+                continue;
+            }
+            if let (Kind::Asm, Some(params)) = (&token.kind, &definition.params) {
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(self.expand(arg.clone())?);
+                }
+                left_is_empty = false;
+                out.push(Token {
+                    text: in_assembly(&token.text, params, &values).into(),
+                    ..token.clone()
+                });
+                i += 1;
                 continue;
             }
             match arg_of(token) {
@@ -653,6 +682,33 @@ fn arguments(
         ));
     }
     Ok((args, close))
+}
+
+/// The parameters of a macro in its `__asm`. What BASM would not read as a name is left
+/// as it is: a string, a hexadecimal number, a local label.
+fn in_assembly(asm: &str, params: &[Rc<str>], values: &[Vec<Token>]) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(asm.len());
+    let mut rest = asm;
+    let mut in_string = false;
+    while let Some(c) = rest.chars().next() {
+        let len = rest.find(|c| !is_word(c)).unwrap_or(rest.len());
+        let (word, next) = rest.split_at(len.max(c.len_utf8()));
+        rest = next;
+        in_string ^= c == '"';
+        match params.iter().position(|p| **p == *word) {
+            Some(i) if !in_string && !out.ends_with(['#', '&', '$', '.', '\'']) => {
+                for (i, token) in values[i].iter().enumerate() {
+                    if i > 0 && token.space {
+                        out.push(' ');
+                    }
+                    out.push_str(&token.text);
+                }
+            },
+            _ => out.push_str(word)
+        }
+    }
+    out
 }
 
 fn stringify(tokens: &[Token], model: &Token) -> Token {
@@ -894,6 +950,63 @@ mod tests {
         assert_eq!(text("#define f() x\nf() f ()\nf"), "x x f");
         assert!(with("#define f(a, b) a\nf(1)", &Options::default()).is_err());
         assert!(with("#define f(a) a\nf(1", &Options::default()).is_err());
+    }
+
+    #[test]
+    fn comma_before_no_argument() {
+        assert_eq!(
+            text(
+                "#define TWO 2\n#define f(a, ...) g(a, ##__VA_ARGS__)\nf(1) f(1, TWO) f(1, 2, (3, 4))"
+            ),
+            "g(1) g(1, 2) g(1, 2, (3, 4))"
+        );
+    }
+
+    #[test]
+    fn parameters_in_the_assembly() {
+        assert_eq!(
+            text(
+                "#define RED 3\n#define ink(n, e) __asm ld a,n : ld hl,e+#e : db \"n\" : jr .n : an: __endasm\n\
+                 ink(RED, (t + 1))"
+            ),
+            "__asm ld a,3 : ld hl,(t + 1)+#e : db \"n\" : jr .n : an: __endasm"
+        );
+        // without parameters, nothing is read
+        assert_eq!(
+            text("#define n 3\n#define nop __asm ld a,n __endasm\nnop"),
+            "__asm ld a,n __endasm"
+        );
+    }
+
+    #[test]
+    fn pragma_once_knows_the_file_and_not_its_path() {
+        let dir = Utf8PathBuf::from_path_buf(std::env::temp_dir())
+            .unwrap()
+            .join(format!("cpcc-once-{}", std::process::id()));
+        fs_err::create_dir_all(dir.join("sub")).unwrap();
+        for (name, content) in [
+            ("x.h", "#pragma once\nx"),
+            ("sub/y.h", "#include \"../x.h\"\ny"),
+            (
+                "main.c",
+                "#include \"x.h\"\n#include \"sub/y.h\"\n#include \"sub/../x.h\"\nmain"
+            )
+        ] {
+            fs_err::write(dir.join(name), content).unwrap();
+        }
+        let result = preprocess(
+            &dir.join("main.c"),
+            &mut Sources::default(),
+            &Options::default()
+        );
+        fs_err::remove_dir_all(&dir).unwrap();
+        let words: Vec<String> = result
+            .unwrap()
+            .0
+            .iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert_eq!(words, ["x", "y", "main"]);
     }
 
     #[test]

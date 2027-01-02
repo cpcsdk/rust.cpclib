@@ -250,14 +250,19 @@ impl Insn {
 
     /// Nothing runs after it
     pub fn is_final(&self) -> bool {
-        self.op == "ret" || (self.op == "jp" && self.args.len() == 1)
+        match self.op {
+            "ret" => self.args.is_empty(),
+            "jp" => self.args.len() == 1,
+            _ => false
+        }
     }
 
-    /// `ld` to a register other than A, or a computation, with a byte that is in
+    /// `ld` to a register other than A, `inc`, `dec`, or a computation, with a byte that is in
     /// memory: HL is needed to do it
     pub fn through_hl(&self) -> bool {
         match (self.op, self.args.as_slice()) {
             ("ld", [Arg::R(r), from]) => *r != R8::A && from.is_memory(),
+            ("inc" | "dec", [at]) => at.is_memory(),
             ("add" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
                 args.last().is_some_and(Arg::is_memory)
             },
@@ -310,7 +315,8 @@ impl Insn {
             "rrca" | "rlca" => (A, A | FC),
             "ex" => (D | E | H | L, D | E | H | L),
             "ldi" | "ldir" => (B | C | D | E | H | L, B | C | D | E | H | L),
-            "djnz" => (B, B),
+            // `dec b` and `jp nz` when it is too far
+            "djnz" => (B, B | FZ),
             "jp" => {
                 match self.args.first() {
                     Some(Arg::If("z" | "nz")) => (FZ, 0),
@@ -372,7 +378,7 @@ impl Insn {
             ("ld", _) => 2,
             ("push", _) => 4,
             ("inc" | "dec", [Arg::P(_)]) => 2,
-            ("inc" | "dec", [Arg::Ind(_)]) => 3,
+            ("inc" | "dec", [at]) if !at.is_reg() => 3,
             ("add", [Arg::P(_), _]) => 3,
             ("adc" | "sbc", [Arg::P(_), _]) => 4,
             ("add" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
@@ -439,6 +445,7 @@ fn short_jumps(items: &[Item]) -> Vec<bool> {
         for (i, item) in items.iter().enumerate() {
             at.push(position);
             position += match item {
+                Item::Op(op) if op.op == "djnz" => 4 - 2 * short[i] as i64,
                 Item::Op(op) => op.size() as i64 - short[i] as i64,
                 Item::Opaque(_) => 1000,
                 _ => 0
@@ -457,7 +464,7 @@ fn short_jumps(items: &[Item]) -> Vec<bool> {
         let mut changed = false;
         for (i, item) in items.iter().enumerate() {
             if let Item::Op(op) = item
-                && op.op == "jp"
+                && matches!(op.op, "jp" | "djnz")
                 && !short[i]
                 && let Some(to) = op.target().and_then(|l| places.get(&l))
                 && (-120..=120).contains(&(to - at[i]))
@@ -511,7 +518,15 @@ pub(crate) fn write(items: &[Item], names: &impl Names, optimised: bool) -> Stri
             let _ = writeln!(out, "    ld hl,{}", from.trim_matches(['(', ')']));
             *from = "(hl)".into();
         }
-        let op = if short { "jr" } else { insn.op };
+        let op = match insn.op {
+            "jp" if short => "jr",
+            "djnz" if optimised && !short => {
+                args.insert(0, "nz".into());
+                out.push_str("    dec b\n");
+                "jp"
+            },
+            op => op
+        };
         let _ = write!(out, "    {op}");
         if !args.is_empty() {
             let _ = write!(out, " {}", args.join(","));

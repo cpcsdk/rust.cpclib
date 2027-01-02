@@ -101,7 +101,7 @@ void main(void) {
     assert_eq!(count(&format!("({other})")), 1, "{code:#?}");
     assert_eq!(count(&format!("({})", 0xBE50)), 1, "{code:#?}");
     assert_eq!(count(&format!("({})", 0xBE51)), 1, "{code:#?}");
-    assert!(count("(main.wait)") >= 4, "{code:#?}");
+    assert!(count("main.wait") >= 4, "{code:#?}");
 }
 
 #[test]
@@ -185,4 +185,215 @@ static void step(u8 by) {
 }
 void main(void) { step(3); step(4); }";
     assert_eq!(run(&format!("{OUT}{source}")).values, [8, 10]);
+}
+
+#[test]
+fn a_sign_that_cannot_be_is_forgotten() {
+    let source = "
+struct box { u8 x, y; } boxes[3] = {{10, 250}, {13, 255}, {250, 3}};
+u8 near(const struct box *a, const struct box *b) { return a->x < b->x + 4 && b->y < a->y + 6; }
+u8 high(unsigned a) { return a < 0xC000; }
+u8 (*volatile by_address)(const struct box *, const struct box *) = near;
+u8 (*volatile in_memory)(unsigned) = high;
+void main(void) {
+    for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 3; j++) out(by_address(boxes + i, boxes + j));
+    out(in_memory(0xBFFF)); out(in_memory(0xC000));
+}";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "near");
+    assert!(!code.contains(&"xor 128"), "{code:#?}");
+    assert!(function(&asm, "high").contains(&"cp 192"), "{asm}");
+}
+
+#[test]
+fn the_sequences_of_a_loop() {
+    let source = "
+u8 all(const u8 *p, u8 n) { u8 s = 0; do s ^= *p++; while (--n); return s; }
+void fill(u8 *p, unsigned n, u8 v) { while (n--) *p++ = v; }
+u8 (*volatile by_address)(const u8 *, u8) = all;
+void (*volatile pfill)(u8 *, unsigned, u8) = fill;
+u8 t[300];
+void main(void) { pfill(t, 299, 5); t[7] = 9; out(t[298]); out(t[299]); out(by_address(t, 9)); out(by_address(t, 10)); }";
+    assert_eq!(run(&format!("{OUT}{source}")).values, [5, 0, 9, 12]);
+    let asm = assembly(source);
+    let code = function(&asm, "all");
+    assert!(code.len() <= 11, "{code:#?}");
+    let code = function(&asm, "fill");
+    assert!(!code.iter().any(|l| l.contains("inc hl")), "{code:#?}");
+}
+
+/// Each one is called once more when its counter cannot be replaced
+#[test]
+fn counters_go_down_when_nobody_sees_it() {
+    let source = "
+volatile u8 v;
+void plain(void) { for (u8 i = 0; i < 5; i++) v++; }
+void from_3(void) { for (u8 i = 3; i < 5; i++) v++; }
+void skips(void) { for (u8 i = 0; i < 9; i++) { if (v & 1) { v++; continue; } v += 3; } }
+void none(void) { for (u8 i = 5; i < 5; i++) v++; }
+void again(void) { u8 i = 0; for (u8 j = 0; j < 3; j++) do { v++; i++; } while (i < 4); }
+void stops(void) { u8 i; for (i = 0; i < 7; i++) if (v++ == 12) break; v = i; }
+void twice(void) { u8 i; for (i = 0; i < 7; i++) v++; for (i = 2; i < 7; i++) v++; }
+void nested(void) { for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 4; j++) v++; }
+void big(void) { for (u8 i = 0; i < 255; i++) v++; }
+void (*volatile tests[9])(void) = {plain, from_3, skips, none, again, stops, twice, nested, big};
+void main(void) { for (u8 i = 0; i < 9; i++) { v = 10; tests[i](); out(v); } }";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [15, 12, 29, 10, 16, 2, 22, 22, 9]
+    );
+    let asm = assembly(source);
+    for name in ["plain", "from_3", "twice", "nested", "big"] {
+        let code = function(&asm, name);
+        assert!(!code.iter().any(|l| l.starts_with("cp ")), "{code:#?}");
+        // the test at the beginning is known
+        assert!(
+            !code
+                .iter()
+                .any(|l| l.starts_with("jr ") && !l.contains(',')),
+            "{code:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_jump_that_is_too_far_for_djnz() {
+    let source = format!(
+        "volatile u8 v; void main(void) {{ u8 n = 3; do {{ {} }} while (--n); out(v); }}",
+        "v += 1; ".repeat(40)
+    );
+    assert_eq!(run(&format!("{OUT}{source}")).values, [120]);
+    assert!(assembly(&source).contains("    dec b\n    jp nz,"));
+}
+
+#[test]
+fn the_members_of_a_structure_are_near() {
+    let source = "
+struct thing { u8 x, y, dx, dy, life; unsigned frame; } things[2] = {{1, 2, 3, 4, 5, 6}, {250, 190, 9, 8, 7, 6}};
+void move(struct thing *t) {
+    if (t->x > 100) t->dx = -t->dx;
+    if (t->y > 100) t->dy = -t->dy;
+    t->x += t->dx; t->frame++; t->life--;
+}
+void (*volatile by_address)(struct thing *) = move;
+void main(void) {
+    by_address(things); by_address(things + 1);
+    for (u8 i = 0; i < 2; i++) { out(things[i].x); out(things[i].dx); out(things[i].dy); out(things[i].life); out(things[i].frame); }
+}";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [4, 3, 4, 4, 7, 241, 247, 248, 6, 7]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "user_move");
+    assert!(code.len() < 48, "{code:#?}");
+}
+
+#[test]
+fn words_are_shifted_by_7_through_8() {
+    let source = "
+unsigned left(unsigned x) { return x << 7; }
+unsigned right(unsigned x) { return x >> 7; }
+int signed_right(int x) { return x >> 7; }
+unsigned (*volatile tests[3])(unsigned) = {left, right, (unsigned (*)(unsigned))signed_right};
+unsigned t[5] = {0, 1, 0x1234, 0x89AB, 0xFFFF};
+void main(void) { for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 5; j++) out(tests[i](t[j])); }";
+    let t = [0u16, 1, 0x1234, 0x89AB, 0xFFFF];
+    let mut expected: Vec<u16> = t.iter().map(|x| x << 7).collect();
+    expected.extend(t.iter().map(|x| x >> 7));
+    expected.extend(t.iter().map(|x| (*x as i16 >> 7) as u16));
+    assert_eq!(run(&format!("{OUT}{source}")).values, expected);
+    assert!(function(&assembly(source), "left").len() < 7);
+}
+
+#[test]
+fn a_whole_unpacker_is_in_registers() {
+    let source = "
+void unpack(u8 *d, const u8 *s) {
+    for (;;) {
+        u8 n = *s++;
+        if (!n) return;
+        if (n & 0x80) { u8 v = *s++; n &= 0x7F; do *d++ = v; while (--n); }
+        else do *d++ = *s++; while (--n);
+    }
+}
+const u8 packed[] = {0x85, 7, 3, 1, 2, 3, 0x82, 9, 0};
+u8 t[12];
+void (*volatile by_address)(u8 *, const u8 *) = unpack;
+void main(void) { by_address(t, packed); for (u8 i = 0; i < 12; i++) out(t[i]); }";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [7, 7, 7, 7, 7, 1, 2, 3, 9, 9, 0, 0]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "unpack");
+    assert!(
+        !code
+            .iter()
+            .any(|l| l.contains("unpack.") && l.contains('(')),
+        "{code:#?}"
+    );
+    assert!(code.contains(&"ret z"), "{code:#?}");
+}
+
+#[test]
+fn the_next_line_of_the_screen() {
+    let source = "
+u8 *next_line(u8 *p) { p += 0x800; if ((unsigned)p < 0xC000) p += 0xC050; return p; }
+unsigned around(unsigned x) { return (x + 256) ^ (x - 512) ^ (x + 768); }
+u8 *(*volatile by_address)(u8 *) = next_line;
+unsigned (*volatile other)(unsigned) = around;
+void main(void) {
+    out((unsigned)by_address((u8 *)0xC123)); out((unsigned)by_address((u8 *)0xF905));
+    out(other(0x12F3)); out(other(0xFF01));
+}";
+    let around = |x: u16| x.wrapping_add(256) ^ x.wrapping_sub(512) ^ x.wrapping_add(768);
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [0xC923, 0xC155, around(0x12F3), around(0xFF01)]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "next_line");
+    assert!(code[..3] == ["ld a,h", "add a,8", "ld h,a"], "{code:#?}");
+}
+
+/// The source of a sprite is in a register while a line is copied
+#[test]
+fn a_variable_is_in_a_register_during_a_loop() {
+    let source = "
+u8 from[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, to[0x900];
+void copy(u8 *d, const u8 *s) {
+    for (u8 h = 3; h; h--) {
+        u8 *q = d;
+        for (u8 w = 0; w < 4; w++) *q++ = *s++;
+        d += 0x400; if (*s == 99) d += 0x123;
+    }
+}
+u8 until(const u8 *p, u8 a, u8 b) {
+    u8 n = 0;
+    while (*p) { if (*p == a) return n; if (*p == b) break; p++; n++; }
+    return n + *p;
+}
+void (*volatile by_address)(u8 *, const u8 *) = copy;
+u8 (*volatile search)(const u8 *, u8, u8) = until;
+void main(void) {
+    by_address(to, from); out(to[3]); out(to[0x400]); out(to[0x403]); out(to[0x803]); out(to[4]);
+    out(search(from, 5, 9)); out(search(from, 9, 5)); out(search(to, 9, 9));
+}";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [4, 5, 8, 12, 0, 4, 9, 4]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "copy");
+    let end = code.iter().position(|l| l.starts_with("jr nz")).unwrap();
+    let start = code[..end].iter().rposition(|l| l.ends_with(':')).unwrap();
+    assert!(
+        !code[start..end].iter().any(|l| l.contains("(copy.")),
+        "{code:#?}"
+    );
 }

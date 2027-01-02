@@ -161,3 +161,21 @@ pub fn error(source: &str) -> String {
         }
     })
 }
+
+/// What is said of a program that is accepted
+pub fn warnings(source: &str) -> String {
+    let source = format!("{PRELUDE}{source}");
+    with_stack(move || {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("test.c");
+        fs_err::write(&input, source).unwrap();
+        let options = Options {
+            inputs: vec![input],
+            ..Default::default()
+        };
+        build(&options, &dir.path().join("test.bin"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .warnings
+            .concat()
+    })
+}
