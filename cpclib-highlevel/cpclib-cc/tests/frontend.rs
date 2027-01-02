@@ -128,3 +128,17 @@ fn elements_that_are_given_twice() {
     let message = error("u8 t[] = {[65535] = 1}; void main(void) { }");
     assert!(message.contains("does not fit in the memory"), "{message}");
 }
+
+#[test]
+fn declarations_in_a_function() {
+    assert_eq!(
+        values(
+            "struct node { struct node *next; u8 v; };",
+            "extern u16 later; extern u16 later; extern u8 table[]; out(later); out(table[1]);
+             static struct node a = {&a, 3}; out(a.next->v);
+             static u8 t[] = {1, 2, sizeof(a)}; out(sizeof t); out(t[2]);
+             } u16 later = 8; u8 table[2] = {5, 6}; void other(void) {"
+        ),
+        [8, 6, 3, 3, 3]
+    );
+}

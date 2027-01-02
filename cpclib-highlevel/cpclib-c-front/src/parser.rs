@@ -415,7 +415,9 @@ impl<'a> Parser<'a> {
         if let Some(previous) = self.scope().names.get(&name.text) {
             let same = match (previous, &entity) {
                 (Entity::Typedef(a), Entity::Typedef(b)) => a == b,
-                (Entity::Variable { .. }, Entity::Variable { .. }) => is_global,
+                (Entity::Variable { address: a, .. }, Entity::Variable { address: b, .. }) => {
+                    is_global || a == b
+                },
                 (Entity::Function(a), Entity::Function(b)) => a == b,
                 _ => false
             };
@@ -1641,6 +1643,14 @@ impl<'a> Parser<'a> {
         current.nb_statics += 1;
         let sym = format!("{}__{}_{}", current.name, name.text, current.nb_statics);
         let sym = self.front.assembly_name(sym);
+        // it is known in its own initialiser
+        let entity = |ty: &Type| {
+            Entity::Variable {
+                address: addr(sym.clone()),
+                ty: ty.clone()
+            }
+        };
+        self.bind(name, entity(&ty))?;
         let cells = if self.take("=") {
             let (complete, cells) = self.constant_initialiser(ty)?;
             ty = complete;
@@ -1650,21 +1660,16 @@ impl<'a> Parser<'a> {
             None
         };
         let size = self.size_of(&ty, name.loc)?;
+        self.bind(name, entity(&ty))?;
         self.front.data.push(Data {
-            sym: sym.clone(),
+            sym,
             cells,
             size,
             constant: false,
             align: attributes.align,
             bank: attributes.bank
         });
-        self.bind(
-            name,
-            Entity::Variable {
-                address: addr(sym),
-                ty
-            }
-        )
+        Ok(())
     }
 
     // ------------------------------------------------------- initialisers
