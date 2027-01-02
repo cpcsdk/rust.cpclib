@@ -1,19 +1,43 @@
 /* "Lost in a castle", the first demo of Logon System (March 1988), written again in C.
 
-   The logo by Garfield, the eyes, the letters and the movements are those of the original.
-   The music and the text are new. There is no assembly, and everything lasts exactly one
-   frame: the compiler counts the time. */
+   The logo by Garfield, the eyes, the letters, the movements and the music are those of the
+   original. Only the text is new. There is no assembly in this file: the compiler counts
+   the time of what has to be exact. */
 
 #include <cpc/hardware.h>
 #include <string.h>
 
+/* ------------------------------------------------------------------ the frame */
+
+constexpr u16 LINE = 64; /* nops, that is microseconds */
+
+/* What is on the screen, in lines from its top. The bars move behind the logo and the text. */
+constexpr u8 LOGO_TOP = 0;
+constexpr u8 LOGO_HEIGHT = 64;
+constexpr u8 TEXT_TOP = 86;
+constexpr u8 LETTER_HEIGHT = 14;
+constexpr u8 BARS_HEIGHT = 101;
+constexpr u8 EYES_TOP = 115;
+constexpr u8 EYES_HEIGHT = 45;
+constexpr u8 SCREEN_ROWS = 20; /* of characters: the music is below */
+
+/* When things happen, in lines after the interrupt that follows the vertical synchronisation */
+constexpr u8 BEFORE_BARS = 46;
+constexpr u16 AFTER_BARS = BEFORE_BARS + BARS_HEIGHT;
+/* There is an interrupt every 52 lines. The ones that come while they are disabled leave a
+   single one that waits. It has to be accepted in the first 32 lines that follow it: after,
+   the next ones would be moved. */
+constexpr u8 INTERRUPT_LINES = 52;
+constexpr u16 INTERRUPTS_AGAIN = 3 * INTERRUPT_LINES + 2;
+
 /* ------------------------------------------------------------------ pictures */
 
-#define LOGO_WIDTH 58 /* in bytes */
-#define LOGO_HEIGHT 64
-#define EYES_WIDTH 65
-#define EYES_HEIGHT 45
-#define EYES_COLOURS 14
+/* in bytes */
+constexpr u8 LOGO_LEFT = 11;
+constexpr u8 LOGO_WIDTH = 58;
+constexpr u8 EYES_LEFT = 7;
+constexpr u8 EYES_WIDTH = 65;
+constexpr u8 EYES_COLOURS = 14;
 
 static const u8 logo[] = {
 #embed "logo.bin"
@@ -24,96 +48,94 @@ static const u8 eyes[] = {
 static const u8 eyes_palette[] = {
 #embed "eyes.pal"
 };
-_Static_assert(sizeof logo == LOGO_WIDTH * LOGO_HEIGHT, "the size of the logo");
-_Static_assert(sizeof eyes == EYES_WIDTH * EYES_HEIGHT, "the size of the eyes");
-
-/* The colours of the Gate Array */
-enum {
-    BLACK = 0x54, BLUE = 0x44, BRIGHT_BLUE = 0x55, RED = 0x5C, MAGENTA = 0x58, MAUVE = 0x5D,
-    BRIGHT_RED = 0x4C, PURPLE = 0x45, GREEN = 0x56, CYAN = 0x46, SKY = 0x57, YELLOW = 0x5E,
-    PASTEL_BLUE = 0x5F, ORANGE = 0x4E, PASTEL_MAGENTA = 0x4F, BRIGHT_GREEN = 0x52,
-    BRIGHT_CYAN = 0x53, PASTEL_GREEN = 0x59, BRIGHT_YELLOW = 0x4A, PASTEL_YELLOW = 0x43,
-    WHITE = 0x4B
-};
+static_assert(sizeof logo == LOGO_WIDTH * LOGO_HEIGHT, "the size of the logo");
+static_assert(sizeof eyes == EYES_WIDTH * EYES_HEIGHT, "the size of the eyes");
 
 /* The logo changes its colours every 256 frames */
-static const u8 logo_palettes[3][3] = {
-    {WHITE, BRIGHT_CYAN, SKY},
-    {ORANGE, BRIGHT_RED, RED},
-    {PASTEL_GREEN, BRIGHT_GREEN, GREEN},
+constexpr u8 LOGO_COLOURS = 3;
+constexpr u8 LOGO_PALETTES = 3;
+constexpr u8 logo_palettes[LOGO_PALETTES][LOGO_COLOURS] = {
+    {GA_BRIGHT_WHITE, GA_BRIGHT_CYAN, GA_SKY_BLUE},
+    {GA_ORANGE, GA_BRIGHT_RED, GA_RED},
+    {GA_PASTEL_GREEN, GA_BRIGHT_GREEN, GA_GREEN},
 };
+
+static void draw_picture(const u8 *from, u8 left, u8 top, u8 width, u8 height)
+{
+    for (u8 y = top; y < top + height; y++) {
+        memcpy(screen_address(left, y), from, width);
+        from += width;
+    }
+}
 
 /* -------------------------------------------------------------------- curves */
 
-#define PI 12868 /* 4096 is 1 */
+/* The numbers with a fraction are multiplied by this one */
+constexpr i32 ONE = 4096;
+constexpr i32 PI = 12868;
 
-/* The cosine of an angle from 0 to 2 PI, by its series. 4096 is 1. */
-static i32 cosine(i32 angle)
+/* The cosine of an angle from 0 to 2 PI, by its series: 1 - x2/2! + x4/4! - x6/6! + x8/8! */
+constexpr i32 cosine(i32 angle)
 {
-    if (angle > PI) angle = 2 * (i32)PI - angle;
-    _Bool negative = angle > PI / 2;
+    if (angle > PI) angle = 2 * PI - angle;
+    bool negative = angle > PI / 2;
     if (negative) angle = PI - angle;
-    i32 square = angle * angle / 4096;
-    i32 result = 4096;
-    for (i32 n = 8; n > 0; n -= 2) result = 4096 - square * result / 4096 / (n * (n - 1));
+    i32 square = angle * angle / ONE;
+    i32 result = ONE;
+    for (i32 n = 8; n > 0; n -= 2) result = ONE - square * result / ONE / (n * (n - 1));
     return negative ? -result : result;
 }
 
-#define PATH 128        /* frames, for a bar to come back */
-#define BAR_HEIGHT 11
-#define BAR_LINES 100   /* the lines where the bars move */
-
-#define WAVE 20         /* frames, for the letters to take their shape again */
-
-#define LINE_ADDRESS(y) (0xC000 + (y) / 8 * 80 + (y) % 8 * 2048)
-#define LETTER_HEIGHT 14
-#define TEXT_LINE 86
-
-static u8 path[PATH];
-static u8 wave[WAVE + LETTER_HEIGHT];
-static u16 text_lines[LETTER_HEIGHT];
-
-__compile_time void make_curves(void)
+/* The cosine at the step `i` of a curve that comes back after `steps` */
+constexpr i32 wave(u8 i, u8 steps)
 {
-    for (u8 i = 0; i < PATH; i++) {
-        path[i] = 89 * (4096 + cosine(2 * (i32)PI * i / PATH)) / 8192;
-    }
-    for (u8 i = 0; i < sizeof wave; i++) {
-        wave[i] = (8192 + 6 * cosine(2 * (i32)PI * (i % WAVE) / WAVE) / 5) / 4096;
-    }
-    for (u8 y = 0; y < LETTER_HEIGHT; y++) text_lines[y] = LINE_ADDRESS(TEXT_LINE + y) + 10;
+    return cosine(2 * PI * i / steps);
 }
 
 /* ---------------------------------------------------------------------- bars */
 
+constexpr u8 BARS = 5;
+constexpr u8 BAR_HEIGHT = 11;
+constexpr u8 BAR_DELAY = 15;  /* frames between two bars */
+constexpr u8 BAR_PERIOD = 128; /* frames for a bar to come back */
+constexpr u8 BAR_MOVE = BARS_HEIGHT - 1 - BAR_HEIGHT; /* the last line stays black */
+constexpr u8 BAR_START = 68;
+
+/* The line of a bar at each frame */
+static const u8 bar_lines[BAR_PERIOD];
+
+__compile_time void make_bar_lines(void)
+{
+    for (u8 i = 0; i < BAR_PERIOD; i++) {
+        bar_lines[i] = BAR_MOVE * (ONE + wave(i, BAR_PERIOD)) / (2 * ONE);
+    }
+}
+
+/* From the edge of a bar to its middle, and back */
 #define BAR(a, b, c, d, e, f) {a, b, c, d, e, f, e, d, c, b, a}
 
-#define BARS 5
 /* From the farthest to the nearest */
-static const u8 bars[BARS][BAR_HEIGHT] = {
-    BAR(CYAN, GREEN, BRIGHT_GREEN, BRIGHT_GREEN, PASTEL_GREEN, WHITE),
-    BAR(RED, YELLOW, ORANGE, ORANGE, BRIGHT_YELLOW, PASTEL_YELLOW),
-    BAR(BLUE, BRIGHT_BLUE, MAUVE, SKY, PASTEL_BLUE, BRIGHT_CYAN),
-    BAR(RED, BRIGHT_RED, PURPLE, ORANGE, PASTEL_MAGENTA, WHITE),
-    BAR(BLUE, MAGENTA, MAUVE, PASTEL_BLUE, PASTEL_MAGENTA, WHITE),
+constexpr u8 bars[BARS][BAR_HEIGHT] = {
+    BAR(GA_CYAN, GA_GREEN, GA_BRIGHT_GREEN, GA_BRIGHT_GREEN, GA_PASTEL_GREEN, GA_BRIGHT_WHITE),
+    BAR(GA_RED, GA_YELLOW, GA_ORANGE, GA_ORANGE, GA_BRIGHT_YELLOW, GA_PASTEL_YELLOW),
+    BAR(GA_BLUE, GA_BRIGHT_BLUE, GA_MAUVE, GA_SKY_BLUE, GA_PASTEL_BLUE, GA_BRIGHT_CYAN),
+    BAR(GA_RED, GA_BRIGHT_RED, GA_PURPLE, GA_ORANGE, GA_PASTEL_MAGENTA, GA_BRIGHT_WHITE),
+    BAR(GA_BLUE, GA_MAGENTA, GA_MAUVE, GA_PASTEL_BLUE, GA_PASTEL_MAGENTA, GA_BRIGHT_WHITE),
 };
 
-static u8 lines[BAR_LINES + 1];
-static u8 black[BAR_LINES + 1];
-
-__compile_time void make_black(void)
-{
-    for (u8 i = 0; i < sizeof black; i++) black[i] = BLACK;
-}
+/* The colour of the background on each line */
+static u8 background[BARS_HEIGHT];
 
 static void draw_bars(u8 time)
 {
-    memcpy(lines, black, sizeof lines);
+    /* black everywhere: each byte is copied in the next one */
+    background[0] = GA_BLACK;
+    memcpy(background + 1, background, sizeof background - 1);
     const u8 *bar = bars[0];
     for (u8 i = 0; i < BARS; i++) {
-        memcpy(lines + path[time % PATH], bar, BAR_HEIGHT);
+        memcpy(background + bar_lines[time % BAR_PERIOD], bar, BAR_HEIGHT);
         bar += BAR_HEIGHT;
-        time += 15;
+        time += BAR_DELAY;
     }
 }
 
@@ -122,24 +144,24 @@ static void draw_bars(u8 time)
 static const u8 font[] = {
 #embed "font.bin"
 };
-#define LETTER_WIDTH 4
-#define LETTER_SIZE (LETTER_WIDTH * LETTER_HEIGHT)
+constexpr u8 LETTER_WIDTH = 4; /* bytes */
+constexpr u8 LETTER_SIZE = LETTER_WIDTH * LETTER_HEIGHT;
 static const u8 letters[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ.?!,':()0123456789";
-_Static_assert(sizeof font == (sizeof letters - 1) * LETTER_SIZE, "one picture for each letter");
+static_assert(sizeof font == (sizeof letters - 1) * LETTER_SIZE, "one picture for each letter");
 
 static const u8 message[] =
     "                HELLO ! THIS DEMO IS TITLED : LOST IN A CASTLE ..... "
     "IT WAS THE FIRST DEMO OF LOGON SYSTEM, IN MARCH 1988. "
     "THE ONE YOU ARE WATCHING HAS BEEN WRITTEN AGAIN FROM SCRATCH ... IN C !      "
-    "WHAT ? A DEMO IN C ON AMSTRAD ?     YES, AND WITHOUT A LINE OF ASSEMBLY. "
+    "WHAT ? A DEMO IN C ON AMSTRAD ?     YES, AND WITHOUT A LINE OF ASSEMBLY, EXCEPT FOR THE MUSIC. "
     "THE CURVES ARE COMPUTED WHILE COMPILING, AND THE COMPILER COUNTS EACH MICROSECOND : "
-    "19968 FOR A FRAME, 64 FOR A LINE OF THE RASTERS.      "
+    "64 FOR A LINE OF THE RASTERS.      "
     "THE LOGO IS BY GARFIELD. THE EYES, THE LETTERS AND THE MOVEMENTS ARE THOSE OF THE "
-    "ORIGINAL (THANK YOU LONGSHOT). THE MUSIC IS NEW.      "
+    "ORIGINAL (THANK YOU LONGSHOT). THE MUSIC IS STILL THE ONE OF J. DAVE ROGERS, FOR ZYNAPS.      "
     "BUILT WITH BNDBUILD, CPCC, IMG2CPC AND BASM.          LET'S GO BACK TO THE CASTLE ...   ";
 
 /* Where the picture of each letter is */
-static const u8 *text[sizeof message];
+static const u8 *const text[sizeof message];
 
 __compile_time void make_text(void)
 {
@@ -151,218 +173,179 @@ __compile_time void make_text(void)
     text[sizeof message - 1] = NULL;
 }
 
-/* The last 64 columns of bytes, written twice to be read from anywhere. In the second
-   picture, everything is one pixel more to the left. */
-#define RING 64
-#define TEXT_WIDTH 62
-static u8 rings[2][LETTER_HEIGHT][2 * RING];
+/* The last 64 columns of bytes of the text. Each line of the letters has four times 64 bytes:
+   the columns, the same ones again, for any 64 of them that follow each other to be read at
+   once, and twice the same picture with everything one pixel more to the left. */
+constexpr u8 RING = 64;
+constexpr u16 RING_LINE = 4 * RING;
+constexpr u8 SHIFTED = 2 * RING;
+static u8 ring[LETTER_HEIGHT * RING_LINE];
 
-static const u8 **next_letter = text;
+/* What is displayed */
+constexpr u8 TEXT_LEFT = 10;
+constexpr u8 TEXT_WIDTH = 62;
+
+static const u8 *const *next_letter = text;
 static u8 letter_column;
-static u8 head;
-static u8 wave_time;
+static u8 head; /* the oldest column, that the next one replaces */
+
+/* In mode 0, a byte is two pixels whose bits are mixed. These give the byte where a pixel has
+   taken the other place, and where the place it leaves is 0. */
+#define LEFT_FROM_RIGHT(byte) (((byte) & MODE0_RIGHT) << 1)
+#define RIGHT_FROM_LEFT(byte) (((byte) & MODE0_LEFT) >> 1)
 
 /* The next column of bytes of the text */
 static void add_column(void)
 {
     const u8 *from = *next_letter + letter_column;
-    u8 *to = rings[0][0] + head;
+    u8 *to = ring + head;
     for (u8 y = 0; y < LETTER_HEIGHT; y++) {
-        u8 both = *from;
-        /* the last pixel of the previous one, and the first of this one */
-        u8 shifted = (to[RING - 1] << 1 & 0xAA) | (both >> 1 & 0x55);
-        to[0] = both;
-        to[RING] = both;
-        to[sizeof rings[0]] = shifted;
-        to[sizeof rings[0] + RING] = shifted;
-        to += 2 * RING;
+        u8 pixels = *from;
         from += LETTER_WIDTH;
+        *to = pixels;
+        to += RING - 1;
+        u8 previous = *to++;
+        *to = pixels;
+        to += RING;
+        /* one pixel to the left: the right one of the previous byte, then the left one of
+           this byte */
+        u8 shifted = LEFT_FROM_RIGHT(previous) | RIGHT_FROM_LEFT(pixels);
+        *to = shifted;
+        to += RING;
+        *to = shifted;
+        to += RING;
     }
     if (++letter_column == LETTER_WIDTH) {
         letter_column = 0;
         if (!*++next_letter) next_letter = text;
     }
+    head = (head + 1) % RING;
 }
+
+/* The lines of the text are moved to the left, by 1 to 3 pixels. Each one does what the line
+   above did one frame before, and it starts again after WAVE frames. */
+constexpr u8 WAVE = 20;
+static const u16 wave_offsets[WAVE + LETTER_HEIGHT]; /* from a line of `ring` */
+static u8 *const text_lines[LETTER_HEIGHT];          /* on the screen */
+
+__compile_time void make_wave(void)
+{
+    for (u8 i = 0; i < WAVE + LETTER_HEIGHT; i++) {
+        u8 pixels = (2 * ONE + 6 * wave(i % WAVE, WAVE) / 5) / ONE;
+        wave_offsets[i] = pixels % 2 ? SHIFTED + pixels / 2 + 1 : pixels / 2;
+    }
+    for (u8 y = 0; y < LETTER_HEIGHT; y++) {
+        text_lines[y] = screen_address(TEXT_LEFT, TEXT_TOP + y);
+    }
+}
+
+static u8 wave_time;
 
 static void draw_text(void)
 {
-    const u8 *ring = rings[0][0] + head + 1;
-    const u8 *shift = wave + LETTER_HEIGHT - 1 + wave_time;
+    const u8 *line = ring + head;
+    const u16 *offset = wave_offsets + LETTER_HEIGHT - 1 + wave_time;
+    u8 *const *to = text_lines;
     for (u8 y = 0; y < LETTER_HEIGHT; y++) {
-        const u8 *from = ring + (*shift >> 1);
-        if (*shift & 1) from += sizeof rings[0] + 1;
-        memcpy((u8 *)text_lines[y], from, TEXT_WIDTH);
-        ring += 2 * RING;
-        shift--;
+        fast_copy(*to++, line + *offset--, TEXT_WIDTH);
+        line += RING_LINE;
     }
-    head = (head + 1) % RING;
     if (++wave_time == WAVE) wave_time = 0;
 }
 
 /* --------------------------------------------------------------------- music */
 
-/* Each octave has 12 notes, from C. The A of the fourth one is at 440 Hz. */
-#define NOTE(octave, note) (((octave) - 1) * 12 + (note))
-enum { C, Cs, D, Ds, E, F, Fs, G, Gs, A, As, B };
-#define NOTES NOTE(7, C)
+/* The music of Zynaps, by J. Dave Rogers, as it is in the original demo. It only works at its
+   own place: the player in the central memory, and its data in the parts of the screen memory
+   that are not displayed, as there are only 20 rows. */
+static const u8 player[] = {
+#embed "assets/player.bin"
+};
+#define PLAYER ((u8 *)0x7968)
+extern void start_music(void) __at(0x7968) __bare;
+extern void play_music(void) __at(0x796E) __bare; /* up to 3600 nops, 1000 most of the time */
 
-static u16 periods[NOTES];
-
-__compile_time void make_periods(void)
-{
-    /* the lowest C, in 1/1024: 62500 / 1911 = 32.7 Hz */
-    u32 period = 1911ul * 1024;
-    for (u8 i = 0; i < NOTES; i++) {
-        periods[i] = (period + 512) / 1024;
-        /* the next half-tone: divided by the twelfth root of 2 */
-        period = period * 1933 / 2048;
-    }
-}
-
-#define SPEED 6  /* frames for a step */
-#define STEPS 128
-
-/* Each chord lasts 16 steps: its lowest note, and the two above */
-static const u8 chords[STEPS / 16][3] = {
-    {NOTE(4, A), NOTE(5, C), NOTE(5, E)}, {NOTE(4, F), NOTE(4, A), NOTE(5, C)},
-    {NOTE(4, G), NOTE(4, B), NOTE(5, D)}, {NOTE(4, E), NOTE(4, Gs), NOTE(4, B)},
-    {NOTE(4, A), NOTE(5, C), NOTE(5, E)}, {NOTE(4, D), NOTE(4, F), NOTE(4, A)},
-    {NOTE(4, E), NOTE(4, Gs), NOTE(4, B)}, {NOTE(4, A), NOTE(5, C), NOTE(5, E)},
+constexpr u8 MUSIC_PARTS = 4;
+constexpr u16 MUSIC_PART = NEXT_LINE - SCREEN_ROWS * SCREEN_WIDTH;
+static const u8 music[] = {
+#embed "assets/music.bin"
+};
+static_assert(sizeof music == MUSIC_PARTS * MUSIC_PART, "the size of the music");
+constexpr u8 *music_parts[MUSIC_PARTS] = {
+    (u8 *)0xDE40, (u8 *)0xE640, (u8 *)0xEE40, (u8 *)0xF640
 };
 
-/* The steps of a bar where the bass plays, and plays an octave higher */
-static const u8 bass[16] = {1, 0, 1, 2, 1, 0, 2, 0, 1, 0, 1, 2, 1, 0, 2, 2};
-static const u8 drums[16] = {2, 0, 0, 0, 1, 0, 0, 0, 2, 0, 2, 0, 1, 0, 0, 1};
-
-/* A note every two steps. 0: the previous one continues. */
-static const u8 melody[STEPS / 2] = {
-    NOTE(5, A), 0, NOTE(5, E), NOTE(5, A), NOTE(6, C), 0, NOTE(5, B), NOTE(5, A),
-    NOTE(5, F), 0, 0, NOTE(5, G), NOTE(5, A), 0, NOTE(5, F), 0,
-    NOTE(5, G), 0, NOTE(5, D), NOTE(5, G), NOTE(5, B), 0, NOTE(5, A), NOTE(5, G),
-    NOTE(5, Gs), 0, 0, NOTE(5, E), NOTE(5, Gs), 0, NOTE(5, B), 0,
-    NOTE(6, C), 0, NOTE(5, B), NOTE(5, A), NOTE(6, E), 0, NOTE(6, D), NOTE(6, C),
-    NOTE(6, D), 0, NOTE(6, C), NOTE(5, A), NOTE(5, F), 0, NOTE(5, A), 0,
-    NOTE(5, B), 0, NOTE(5, Gs), NOTE(5, B), NOTE(6, D), 0, NOTE(5, B), NOTE(5, Gs),
-    NOTE(5, A), 0, 0, 0, NOTE(5, E), 0, 0, 0,
-};
-
-static u8 step, step_frame;
-static u8 bass_volume, chord_note, melody_note, melody_volume, drum_volume;
-
-static void play_note(u8 channel, u8 note)
+static void install_music(void) __bare
 {
-    u16 period = periods[note];
-    write_psg(channel, period & 0xFF);
-    write_psg(channel + 1, period >> 8);
+    memcpy(PLAYER, player, sizeof player);
+    const u8 *from = music;
+    for (u8 i = 0; i < MUSIC_PARTS; i++) {
+        memcpy(music_parts[i], from, MUSIC_PART);
+        from += MUSIC_PART;
+    }
+    start_music();
 }
 
-static void play_music(void)
+/* ---------------------------------------------------------------------- main */
+
+/* The registers of the CRTC */
+enum { CRTC_ROWS = 6, CRTC_ADDRESS_HIGH = 12, CRTC_ADDRESS_LOW = 13 };
+
+static void prepare_screen(void)
 {
-    const u8 *chord = chords[step / 16];
-    if (!step_frame) {
-        u8 now = bass[step % 16];
-        if (now) {
-            play_note(0, chord[0] - (now == 1 ? 24 : 12));
-            bass_volume = 15;
-        }
-        u8 drum = drums[step % 16];
-        if (drum) {
-            write_psg(6, drum == 1 ? 8 : 1);
-            drum_volume = drum == 1 ? 13 : 9;
-        }
-        if (!(step & 1) && melody[step / 2]) {
-            melody_note = melody[step / 2];
-            melody_volume = 30;
-            play_note(4, melody_note);
-        }
-    }
-    /* the three notes of the chord, one after the other */
-    play_note(2, chord[chord_note]);
-    if (++chord_note == 3) chord_note = 0;
-
-    /* the noise is heard with the channel of the chord */
-    write_psg(7, drum_volume ? 0x28 : 0x38);
-    write_psg(8, bass_volume);
-    write_psg(9, drum_volume > 8 ? drum_volume : 8);
-    write_psg(10, melody_volume / 2);
-    if (bass_volume > 6) bass_volume--;
-    if (drum_volume) drum_volume -= drum_volume < 3 ? drum_volume : 3;
-    if (melody_volume > 14) melody_volume--;
-
-    if (++step_frame == SPEED) {
-        step_frame = 0;
-        step = (step + 1) % STEPS;
-    }
+    for (u8 pen = 0; pen < 16; pen++) set_ink(pen, GA_BLACK);
+    set_background(GA_BLACK);
+    memset(SCREEN, 0, SCREEN_SIZE);
+    /* the firmware may have scrolled the screen */
+    write_crtc(CRTC_ADDRESS_HIGH, 0x30);
+    write_crtc(CRTC_ADDRESS_LOW, 0);
+    write_crtc(CRTC_ROWS, SCREEN_ROWS);
+    draw_picture(logo, LOGO_LEFT, LOGO_TOP, LOGO_WIDTH, LOGO_HEIGHT);
+    draw_picture(eyes, EYES_LEFT, EYES_TOP, EYES_WIDTH, EYES_HEIGHT);
 }
 
-/* -------------------------------------------------------------------- screen */
-
-static u8 *line_address(u8 y)
-{
-    return (u8 *)LINE_ADDRESS(y);
-}
-
-static void draw_pictures(void)
-{
-    memset(SCREEN, 0, 0x4000);
-    const u8 *from = logo;
-    for (u8 y = 0; y < LOGO_HEIGHT; y++) {
-        memcpy(line_address(y) + 11, from, LOGO_WIDTH);
-        from += LOGO_WIDTH;
-    }
-    from = eyes;
-    for (u8 y = 0; y < EYES_HEIGHT; y++) {
-        memcpy(line_address(115 + y) + 7, from, EYES_WIDTH);
-        from += EYES_WIDTH;
-    }
-}
-
-#define LINE 64
-#define FRAME (312 * LINE)
+/* For the colours of the bars to change out of the screen, in nops */
+constexpr u8 RETRACE = 44;
 
 void main(void) __bare
 {
-    for (u8 i = 0; i < 16; i++) set_ink(i, BLACK);
-    set_background(BLACK);
-    /* the firmware may have scrolled the screen */
-    write_crtc(12, 0x30);
-    write_crtc(13, 0);
-    draw_pictures();
+    prepare_screen();
+    install_music();
 
-    u8 time = PATH - 60;
-    u16 frames = 0;
+    u8 time = BAR_START;
+    u8 logo_time = 0;
     const u8 *logo_palette = logo_palettes[0];
 
-    /* the first interrupt comes two lines after the vertical synchronisation */
-    wait_vsync();
-    wait_interrupt();
-    disable_interrupts();
-    __exact(FRAME) for (;;) {
-        /* what remains of the frame is waited here, before the bars */
-        __exact(45 * LINE) {
+    for (;;) {
+        /* A `halt`, for each frame to start at the same place: the interrupt that comes two
+           lines after the vertical synchronisation */
+        wait_vsync();
+        wait_interrupt();
+        disable_interrupts();
+
+        __exact(BEFORE_BARS * LINE + RETRACE) {
             set_mode(1);
-            for (u8 i = 0; i < 3; i++) set_ink(i + 1, logo_palette[i]);
-            play_music();
+            for (u8 i = 0; i < LOGO_COLOURS; i++) set_ink(i + 1, logo_palette[i]);
             draw_bars(time);
             time++;
-            if (!(u8)++frames) {
-                logo_palette += 3;
-                if (logo_palette == logo_palettes[3]) logo_palette = logo_palettes[0];
+            if (!++logo_time) {
+                logo_palette += LOGO_COLOURS;
+                if (logo_palette == logo_palettes[LOGO_PALETTES]) logo_palette = logo_palettes[0];
             }
+            add_column();
         }
-        const u8 *line = lines;
-        __exact(LINE) for (u8 y = 0; y < BAR_LINES + 1; y++) set_background(*line++);
+        const u8 *colour = background;
+        __exact(LINE) for (u8 y = 0; y < BARS_HEIGHT; y++) set_background(*colour++);
 
-        /* between the logo and the text */
-        __exact(22 * LINE) {
+        __exact((INTERRUPTS_AGAIN - AFTER_BARS) * LINE) {
             set_mode(0);
             for (u8 i = 1; i < EYES_COLOURS; i++) set_ink(i, eyes_palette[i]);
         }
-        /* the beam has displayed the text: 142 lines remain, and a little more for the
-           colours of the bars to change at the edge of the screen */
-        __exact(142 * LINE + 8) {
-            add_column();
-            draw_text();
-        }
+        enable_interrupts();
+
+        /* The beam is below the text: it can be drawn. This and the music can last what they
+           want, up to the end of the frame. */
+        draw_text();
+        play_music();
     }
 }

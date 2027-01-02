@@ -39,7 +39,8 @@ pub fn copy(to: Expr, from: Expr, len: u16) -> Expr {
         Copy {
             to: boxed(to),
             from: boxed(from),
-            len
+            len,
+            fast: false
         }
     )
 }

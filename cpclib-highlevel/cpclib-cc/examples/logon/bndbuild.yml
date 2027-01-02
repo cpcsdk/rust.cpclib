@@ -2,14 +2,15 @@
 {% set eyes = "0,1,2,3,6,10,11,13,14,15,16,20,25,26" %}
 
 - tgt: logon.dsk
-  dep: logon.c logo.bin logo.pal eyes.bin eyes.pal font.bin
+  dep: logon.c logo.bin logo.pal eyes.bin eyes.pal font.bin assets/player.bin assets/music.bin
   help: Build the disc, for RUN"LOGON
-  cmd: cpcc logon.c -o logon.dsk
+  # the music has its own place above #7968
+  cmd: cpcc logon.c --org 0x1000 -o logon.dsk
 
 - tgt: logon.sna
-  dep: logon.c logo.bin logo.pal eyes.bin eyes.pal font.bin
+  dep: logon.c logo.bin logo.pal eyes.bin eyes.pal font.bin assets/player.bin assets/music.bin
   help: Build the snapshot
-  cmd: cpcc logon.c -o logon.sna
+  cmd: cpcc logon.c --org 0x1000 -o logon.sna
 
 - tgt: logo.bin logo.pal
   dep: assets/logo.png

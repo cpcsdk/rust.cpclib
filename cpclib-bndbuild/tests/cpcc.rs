@@ -39,7 +39,9 @@ fn the_demo_is_built_from_its_images() {
         "logon.c",
         "assets/logo.png",
         "assets/eyes.png",
-        "assets/font.png"
+        "assets/font.png",
+        "assets/player.bin",
+        "assets/music.bin"
     ] {
         fs_err::copy(example.join(file), tmp.path().join(file)).unwrap();
     }

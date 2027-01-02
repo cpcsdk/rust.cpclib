@@ -19,15 +19,15 @@ overwritten, and a disc that exists keeps its other files.
 - [`cpclib-cc/examples/mixed`](cpclib-cc/examples/mixed): the firmware prints, a
   raster in assembly runs without it, and the firmware prints again.
 - [`cpclib-cc/examples/logon`](cpclib-cc/examples/logon): the first demo of Logon System (1988),
-  in one file of C without assembly. `bndbuild` converts the images and builds the disc.
+  in one file of C, with its original music. `bndbuild` converts the images and builds the disc.
 
 ## Assembly
 
 ```c
 #include_asm "raster.asm"                       // a plain BASM file
 
-extern void set_border(u8 ink __reg(a)) __clobbers(bc) __nops(11);
-extern _Bool load_part(u8 n __reg(a)) __returns(carry);
+extern void set_background(u8 ink __reg(a)) __clobbers(bc) __nops(11);
+extern bool load_part(u8 n __reg(a)) __returns(carry);
 extern const u8 sprites[];                      // a label
 extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
 ```
@@ -94,8 +94,24 @@ wait_vsync();
 __exact(19968) for (;;) {                       // each turn lasts one frame
     __exact(64 * 40) { move_sprites(); }        // this block lasts 40 lines
     __exact(64) for (u8 y = 0; y < 200; y++) {  // and each turn of this loop one line
-        set_border(y & flash ? 0x54 : 0x4B);
+        set_background(y & flash ? GA_BLACK : GA_BRIGHT_WHITE);
     }
+}
+```
+
+Counting the whole frame is not necessary: `wait_interrupt()` is a `halt`, and what follows it
+always starts at the same place. Only what is on the screen has to be exact, and the remainder can
+last what it wants:
+
+```c
+for (;;) {
+    wait_vsync();
+    wait_interrupt();                           // two lines after the vertical synchronisation
+    disable_interrupts();
+    __exact(64 * 70) { move_sprites(); }
+    __exact(64) for (u8 y = 0; y < 100; y++) set_background(colours[y]);
+    enable_interrupts();
+    play_music();                               // no need to be exact
 }
 ```
 
@@ -124,7 +140,12 @@ __exact(19968) for (;;) {                       // each turn lasts one frame
 
 `<cpc/hardware.h>` has what a demo needs without the firmware: `set_ink`, `set_background`,
 `set_mode`, `write_crtc` and `write_psg`. They always last the same, so they can be used in
-`__exact`.
+`__exact`. The colours are named as the Gate Array knows them, `GA_BLACK` to `GA_BRIGHT_WHITE`,
+which is also what `img2cpc` writes in its palettes.
+
+`screen_address(x, y)` is the place of a byte of the screen, and `SCREEN_WIDTH`, `ROW_HEIGHT` and
+`NEXT_LINE` are what it is computed from. `fast_copy` is a `memcpy` that takes 5 nops for each byte
+instead of 6, and 2 bytes of program.
 
 ### Interrupts
 
@@ -209,17 +230,28 @@ compiler does not analyse it: any C name it contains counts as used.
 
 ## What is computed while compiling
 
-`_Static_assert(sizeof map == 512, "two pages");` verifies a constant.
+```c
+constexpr u8 WIDTH = 80;                        // a number: it is not in memory, unlike a `const`
+constexpr u8 rows[] = {0, 8, 16};               // as `static const`
+constexpr u16 line(u8 y) { return 0xC000 + y / 8 * WIDTH + y % 8 * 0x800; }
+constexpr u16 TEXT = line(86);
+static_assert(line(8) == 0xC050, "one row below");
+```
 
-Constant expressions, conditions, and the calls of a C function whose arguments are
+`constexpr` numbers and arrays are those of C23, and `rows[1]` is a constant too. On a function, which C23 does not have, it is the
+same as `static`, and says that it is there to be computed: the value of a `constexpr`, of a global
+variable, the size of an array... can be the result of any C function that only depends on its
+arguments.
+
+Everywhere else, constant expressions, conditions, and the calls of a C function whose arguments are
 known, when it only uses its own variables: `line_address(10)` costs nothing. A call
 without result is never removed, as it may be there to wait.
 
-A `__compile_time` function runs while compiling. What it writes in global variables
-becomes their initial value, and it is not in the program:
+A `__compile_time` function runs while compiling. What it writes in global variables, even
+`const`, becomes their initial value, and it is not in the program:
 
 ```c
-u16 lines[200];
+static const u16 lines[200];
 __compile_time void make_lines(void)
 {
     for (u8 y = 0; y < 200; y++) {
@@ -278,7 +310,6 @@ given to a function or returned by value (give their address). `char` has no sig
   (they are saved around the calls), except when the address of a local variable
   is taken: this is refused. A C function must not be called by an assembly routine
   that it has called, while it is already running: the compiler does not see that.
-- `const` is not enforced.
 - The compiler stops at the first error. It warns of a constant that is too big for the
   byte that receives it or is compared with it, and of a function that may end without its
   `return`.

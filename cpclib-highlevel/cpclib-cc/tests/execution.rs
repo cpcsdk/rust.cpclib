@@ -342,6 +342,14 @@ fn copies_of_a_known_size() {
         ),
         [1, 0, 100, 0, 97, 98, 0, 0, 100]
     );
+    assert_eq!(
+        values(
+            "#include <cpc/hardware.h>
+             u8 a[6] = \"abcde\", b[6]; volatile u16 size = 3;",
+            "fast_copy(b, a, 5); out(b[4]); fast_copy(b + 1, a, size); out(b[3]); out(b[4]);"
+        ),
+        [101, 99, 101]
+    );
     // the one of the user is respected
     let run = run_files(&[
         (

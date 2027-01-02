@@ -988,6 +988,21 @@ memcpy:
 "
     },
     Routine {
+        name: "fast_copy",
+        firmware: false,
+        needs: &[],
+        source: "\
+; bc bytes from de to hl, when their number is not known
+fast_copy:
+    ld a,b
+    or c
+    ret z
+    ex de,hl
+    ldir
+    ret
+"
+    },
+    Routine {
         name: "memset",
         firmware: false,
         needs: &[],

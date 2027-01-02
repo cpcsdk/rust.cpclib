@@ -400,6 +400,9 @@ fn translate(
     if matches!(target, Target::Snapshot | Target::Asm) {
         // the firmware of a 6128 is there, and initialised
         out.push_str("    snainit \"inner://cpc6128.sna\"\n");
+        // without the ROMs, as when a disc starts it: the program may be under #4000.
+        // The firmware keeps in C' what it gives back to the Gate Array.
+        out.push_str("    snaset GA_ROMCFG, #8d\n    snaset Z80_BCX, #7f8d\n");
     }
     out.push_str(&generated.code);
     out.push_str("\n    ; noopt:begin\n");

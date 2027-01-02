@@ -7,11 +7,11 @@ use std::rc::Rc;
 use cpclib_c_preproc::{Diagnostic, Loc};
 
 use crate::build;
-use crate::eval::{Access, Evaluator, replace_calls};
+use crate::eval::{Access, Evaluator, replace_known};
 use crate::inline::{Hints, expressions_mut, inline_calls};
 use crate::ir::{
-    ArgLoc, BinOp, Call, Callee, Cell, Data, Duration, Expr, ExprKind, External, Function,
-    Interrupt, Label, Local, Program, Stmt, Sym, Width
+    ArgLoc, BinOp, Callee, Cell, Data, Duration, Expr, ExprKind, External, Function, Interrupt,
+    Label, Local, Program, Stmt, Sym, Width
 };
 use crate::types::FuncType;
 
@@ -124,6 +124,11 @@ fn defines(asm: &str, name: &str) -> bool {
 }
 
 impl FuncInfo {
+    /// Its body, when it can be run while compiling
+    pub fn runnable(&self) -> Option<&Function> {
+        self.body.as_ref().filter(|_| !self.ty.attributes.firmware)
+    }
+
     /// Forget the calls that are not in the body any more
     fn keep_live_calls(&mut self) {
         let Some(body) = &self.body
@@ -347,13 +352,18 @@ pub(crate) struct Whole {
     pub warnings: Vec<Diagnostic>
 }
 
-fn copies_in(e: &mut Expr) {
-    e.children_mut().into_iter().for_each(copies_in);
+/// The functions that copy bytes, and whether they are fast
+const COPIES: [(&str, bool); 2] = [("memcpy", false), ("fast_copy", true)];
+
+fn copies_in(e: &mut Expr, name: &str, fast: bool) {
+    for child in e.children_mut() {
+        copies_in(child, name, fast);
+    }
     let ExprKind::Call(call) = &mut e.kind
     else {
         return;
     };
-    if !matches!(&call.callee, Callee::Sym(name) if &**name == "memcpy") {
+    if !matches!(&call.callee, Callee::Sym(called) if &**called == name) {
         return;
     }
     if let [(to, _), (from, _), (size, _)] = call.args.as_mut_slice()
@@ -362,7 +372,8 @@ fn copies_in(e: &mut Expr) {
         e.kind = ExprKind::Copy {
             to: Box::new(to.clone()),
             from: Box::new(from.clone()),
-            len: len as u16
+            len: len as u16,
+            fast
         };
     }
 }
@@ -378,10 +389,7 @@ impl Whole {
 
     /// The functions that can be run while compiling
     fn runnable(&self) -> impl Iterator<Item = &Function> {
-        self.functions
-            .iter()
-            .filter(|f| !f.ty.attributes.firmware)
-            .filter_map(|f| f.body.as_ref())
+        self.functions.iter().filter_map(FuncInfo::runnable)
     }
 
     /// Run the `__compile_time` functions, in the order of the sources
@@ -424,7 +432,11 @@ impl Whole {
             else {
                 continue;
             };
-            let mut known = |call: &Call| {
+            let mut known = |e: &Expr| {
+                let ExprKind::Call(call) = &e.kind
+                else {
+                    return None;
+                };
                 let Callee::Sym(name) = &call.callee
                 else {
                     return None;
@@ -453,7 +465,7 @@ impl Whole {
                     Stmt::Expr(e)
                     | Stmt::Branch { cond: e, .. }
                     | Stmt::Switch { value: e, .. }
-                    | Stmt::Return(Some(e)) => changed |= replace_calls(e, &mut known),
+                    | Stmt::Return(Some(e)) => changed |= replace_known(e, &mut known),
                     _ => {}
                 }
             }
@@ -541,20 +553,22 @@ impl Whole {
         Ok((self.keep_used(&index), warnings))
     }
 
-    /// A `memcpy` whose size is known is an instruction of the processor, and has a known
+    /// A copy whose size is known is made of instructions of the processor, and has a known
     /// duration. Unless it is a function of the user.
     fn copy_in_place(&mut self) {
-        let is_theirs = self
-            .functions
-            .iter()
-            .any(|f| &*f.name == "memcpy" && f.body.is_some())
-            || self.asm_texts.iter().any(|text| defines(text, "memcpy"));
-        if is_theirs {
-            return;
-        }
-        for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
-            for e in body.body.iter_mut().filter_map(expressions_mut) {
-                copies_in(e);
+        for (name, fast) in COPIES {
+            let is_theirs = self
+                .functions
+                .iter()
+                .any(|f| &*f.name == name && f.body.is_some())
+                || self.asm_texts.iter().any(|text| defines(text, name));
+            if is_theirs {
+                continue;
+            }
+            for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+                for e in body.body.iter_mut().filter_map(expressions_mut) {
+                    copies_in(e, name, fast);
+                }
             }
         }
     }

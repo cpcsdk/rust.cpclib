@@ -326,8 +326,10 @@ fn the_library() {
             mark();
             __exact(90) { write_psg(8, colour); }
             mark();
+            __exact(330) { fast_copy(p, from, sizeof from); }
+            mark();
          }",
-        &[420, 64, 150, 90]
+        &[420, 64, 150, 90, 330]
     );
 }
 

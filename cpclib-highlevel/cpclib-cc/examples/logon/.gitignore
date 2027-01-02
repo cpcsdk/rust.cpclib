@@ -3,3 +3,4 @@
 *.asm
 *.dsk
 *.sna
+!assets/*.bin

@@ -6,7 +6,7 @@ use super::*;
 impl Parser<'_> {
     /// `_Static_assert(sizeof map == 512, "two pages");`
     pub(super) fn static_assert(&mut self) -> Result<bool> {
-        if !self.take("_Static_assert") {
+        if !self.take("_Static_assert") && !self.take("static_assert") {
             return Ok(false);
         }
         self.expect("(")?;
@@ -105,6 +105,12 @@ impl Parser<'_> {
             self.declare_function(name, func, specifiers)?;
             return Ok(());
         }
+        let ty = if specifiers.constexpr.is_some() {
+            ty.constant()
+        }
+        else {
+            ty
+        };
         let mut attributes = attributes;
         attributes.add(&specifiers.attributes);
         let for_functions = Attributes {
@@ -118,6 +124,21 @@ impl Parser<'_> {
         }
         if ty == Type::Void {
             return self.error_at(name.loc, "a variable cannot be `void`");
+        }
+        if specifiers.constexpr.is_some() {
+            if !self.is("=") {
+                return self.error_at(
+                    name.loc,
+                    "a `constexpr` needs its value. What a `__compile_time` function computes is \
+                     `static const`."
+                );
+            }
+            if ty.is_scalar() {
+                if attributes != Attributes::default() {
+                    return self.error_at(name.loc, "a `constexpr` number is not in the memory");
+                }
+                return self.constexpr_number(name, ty);
+            }
         }
         if self.current.is_some() && !specifiers.is_extern {
             return if specifiers.is_static {
@@ -143,6 +164,26 @@ impl Parser<'_> {
             );
         }
         self.global(name, ty, specifiers, &attributes)
+    }
+
+    /// `constexpr u8 width = 80;`
+    fn constexpr_number(&mut self, name: &Token, ty: Type) -> Result<()> {
+        self.expect("=")?;
+        let braces = self.take("{");
+        let loc = self.loc();
+        let value = self.constant_context(|parser| {
+            let value = parser.assignment()?;
+            parser.convert(value, &ty, loc)
+        })?;
+        if braces {
+            self.take(",");
+            self.expect("}")?;
+        }
+        let value = self.evaluated(value, loc)?;
+        if !matches!(value.kind, ExprKind::Const(_) | ExprKind::Addr(..)) {
+            return self.error_at(loc, "a constant is expected");
+        }
+        self.bind(name, Entity::Number { value, ty })
     }
 
     pub(super) fn global(
@@ -390,6 +431,7 @@ impl Parser<'_> {
         }
         self.current = Some(Current {
             name: sym.clone(),
+            compile_time: full.attributes.compile_time,
             ret: func.ret.clone(),
             body: Vec::new(),
             locals: Vec::new(),
@@ -606,7 +648,7 @@ impl Parser<'_> {
             c_name: Some(name.text.clone()),
             cells,
             size,
-            constant: false,
+            constant: ty.never_changes(),
             align: attributes.align,
             bank: attributes.bank
         });

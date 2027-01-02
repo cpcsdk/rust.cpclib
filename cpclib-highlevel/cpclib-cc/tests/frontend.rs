@@ -360,3 +360,107 @@ fn static_assertions() {
         assert!(message.contains(expected), "{source}: {message}");
     }
 }
+
+#[test]
+fn constexpr_and_bool() {
+    assert_eq!(
+        values(
+            "constexpr u8 width = 80, height = 200; constexpr i32 big = -70000; u8 table[width / 8];
+             constexpr u8 *screen = (u8 *)0xC000;
+             constexpr u8 squares[2][2] = {{0, 1}, {4, 9}};
+             constexpr u16 line(u8 y) { return 0xC000 + y / 8 * width + y % 8 * 2048; }
+             constexpr u16 fact(u16 n) { return n ? n * fact(n - 1) : 1; }
+             u16 lines[] = {line(0), line(9), squares[0][0] ? 1 : fact(5)};
+             static_assert(line(8) == 0xC050 && fact(3) == 6, \"known\");
+             bool ready = true; bool is_big(i32 x) { return x < -width; }
+             u8 f(u8 x) { switch (x) { case width: return 1; } constexpr u8 width = 3; return width; }",
+            "constexpr u8 two = fact(2); constexpr u8 local[] = {7, 8, 9}; bool no = false;
+             out(sizeof table); out(lines[1]); out(lines[2]); out((u16)(screen + two));
+             out(squares[1][1]); out(local[two]); out(ready + no); out(is_big(big)); out(f(80)); out(f(0));
+             out(sizeof height); out(sizeof true);"
+        ),
+        [10, 0xC850, 120, 0xC002, 9, 9, 1, 1, 1, 3, 1, 1]
+    );
+    // these names can still be the ones of the program
+    assert_eq!(
+        values(
+            "typedef u16 bool; enum { false, true = 5 }; u8 constexpr_ = 1;",
+            "bool x = 300; out(x + true); out(sizeof x);"
+        ),
+        [305, 2]
+    );
+    for (source, expected) in [
+        ("constexpr u8 x;", "a `constexpr` needs its value"),
+        ("u8 y; constexpr u8 x = y;", "a constant is expected"),
+        ("extern constexpr u8 x;", "does not go with"),
+        (
+            "void f(constexpr u8 x) { }",
+            "`constexpr` is for a variable"
+        ),
+        ("constexpr u8 x = 1; u8 *p = &x;", "this has no address"),
+        (
+            "constexpr u8 x = 1; void f(void) { x = 2; }",
+            "cannot be modified"
+        ),
+        ("__align(4) constexpr u8 x = 1;", "is not in the memory"),
+        (
+            "u8 v; u8 f(u8 a) { return v + a; } constexpr u8 x = f(1);",
+            "this has to be known while compiling"
+        ),
+        ("u8 f(u8 a); u8 x = f(1);", "this has to be known"),
+        ("u8 f(u8 a) { return a; } u8 y; u8 x = f(y);", "constant")
+    ] {
+        let message = error(&format!("{source} void main(void) {{ }}"));
+        assert!(message.contains(expected), "{source}: {message}");
+    }
+}
+
+#[test]
+fn const_is_enforced() {
+    for source in [
+        "const u8 x = 1; void f(void) { x = 2; }",
+        "const u8 x = 1; void f(void) { x++; }",
+        "const u8 t[2] = {1, 2}; void f(void) { t[1] += 2; }",
+        "void f(const u8 *p) { *p = 2; }",
+        "void f(u8 *const p) { p++; }",
+        "void f(const u8 x) { x = 1; }",
+        "struct s { u8 a[2]; }; void f(const struct s *p) { p->a[1] = 2; }",
+        "struct s { const u8 a; u8 b; }; void f(struct s *p) { p->b = 1; p->a = 2; }",
+        "typedef u8 row[3]; const row t = {1}; void f(void) { t[0] = 2; }",
+        "const volatile u8 x = 1; void f(void) { x = 2; }"
+    ] {
+        let message = error(&format!("{source} void main(void) {{ }}"));
+        assert!(message.contains("this is `const`"), "{source}: {message}");
+    }
+    for (source, expected) in [
+        (
+            "const u8 t[2]; u8 *p = t;",
+            "`const` is lost: `const unsigned char *` is given as a `unsigned char *`"
+        ),
+        (
+            "void g(u8 *p) { } const u8 x = 1; void f(void) { g(&x); }",
+            "`const` is lost"
+        )
+    ] {
+        let said = warnings(&format!("{source} void main(void) {{ }}"));
+        assert!(said.contains(expected), "{source}: {said}");
+    }
+    let said = warnings(
+        "#include <string.h>
+         const u8 t[2] = {1, 2}, *p = t; const u8 *const all[] = {t, t + 1}; u8 to[2];
+         const char *name = \"a\"; u8 *q = (u8 *)t; static const u8 *const *next = all;
+         const u8 *first(const u8 *a, u8 *b, u8 c) { p = b; next++; return c ? a : b; }
+         void f(void) { memcpy(to, t, 2); const u8 x = 3; u8 *const r = to; *r = x; p++; }
+         static const u8 made[4]; __compile_time void make(void) { u8 *m = made; *m = 1; made[1] = 2; }
+         void main(void) { }"
+    );
+    assert_eq!(said, "");
+    assert_eq!(
+        values(
+            "static const u8 made[3]; __compile_time void make(void) { for (u8 i = 0; i < 3; i++) made[i] = i * 5; }
+             u8 at(u8 i) { return made[i]; }",
+            "out(at(2)); const u8 k = at(1); out(k);"
+        ),
+        [10, 5]
+    );
+}
