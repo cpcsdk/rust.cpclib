@@ -893,6 +893,96 @@ wait_vsync:
 "
     },
     Routine {
+        name: "set_ink",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the pen c receives the colour a
+set_ink:
+    ld b,#7f
+    out (c),c
+    out (c),a
+    ret
+"
+    },
+    Routine {
+        name: "gate_array",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the Gate Array receives a
+gate_array:
+    ld b,#7f
+    out (c),a
+    ret
+"
+    },
+    Routine {
+        name: "set_background",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the border and the pen 0 receive the colour a
+set_background:
+    ld bc,#7f10
+    out (c),c
+    out (c),a
+    ld c,0
+    out (c),c
+    out (c),a
+    ret
+"
+    },
+    Routine {
+        name: "set_mode",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the mode a, without the ROMs
+set_mode:
+    or #8c
+    ld b,#7f
+    out (c),a
+    ret
+"
+    },
+    Routine {
+        name: "write_crtc",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the register c of the CRTC receives a
+write_crtc:
+    ld b,#bc
+    out (c),c
+    inc b
+    out (c),a
+    ret
+"
+    },
+    Routine {
+        name: "write_psg",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the register c of the sound chip receives a
+write_psg:
+    ld b,#f4
+    out (c),c
+    ld bc,#f6c0
+    out (c),c
+    ld bc,#f600
+    out (c),c
+    ld b,#f4
+    out (c),a
+    ld bc,#f680
+    out (c),c
+    ld bc,#f600
+    out (c),c
+    ret
+"
+    },
+    Routine {
         name: "memcpy",
         firmware: false,
         needs: &[],
@@ -906,6 +996,21 @@ memcpy:
     ex de,hl
     ldir
     pop hl
+    ret
+"
+    },
+    Routine {
+        name: "fast_copy",
+        firmware: false,
+        needs: &[],
+        source: "\
+; bc bytes from de to hl, when their number is not known
+fast_copy:
+    ld a,b
+    or c
+    ret z
+    ex de,hl
+    ldir
     ret
 "
     },

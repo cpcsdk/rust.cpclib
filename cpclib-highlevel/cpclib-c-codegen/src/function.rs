@@ -21,10 +21,23 @@ struct Generator<'a> {
     neighbours: &'a HashSet<Sym>,
     items: Vec<Item>,
     runtime: &'a mut BTreeSet<&'static str>,
-    /// The registers that the functions already written modify
-    clobbers: &'a HashMap<Sym, Regs>,
+    /// What the other functions and the variables are
+    known: Known<'a>,
     nb_labels: usize,
     calls_by_pointer: usize
+}
+
+pub(crate) const GATE_ARRAY: &str = "gate_array";
+
+/// What is known of the program
+#[derive(Clone, Copy)]
+pub(crate) struct Known<'a> {
+    /// The registers that the functions already written modify
+    pub clobbers: &'a HashMap<Sym, Regs>,
+    /// The variables whose address is a multiple of 256
+    pub pages: &'a HashSet<Sym>,
+    /// `gate_array` is the one of the header, done where it is called
+    pub gate_array: bool
 }
 
 /// What a program that has exact durations needs
@@ -67,7 +80,7 @@ pub(crate) fn generate(
     neighbours: &HashSet<Sym>,
     sources: &Sources,
     runtime: &mut BTreeSet<&'static str>,
-    clobbers: &HashMap<Sym, Regs>,
+    known: Known,
     optimised: bool,
     clock: Option<Clock>
 ) -> Result<Written, Problem> {
@@ -76,7 +89,7 @@ pub(crate) fn generate(
         neighbours,
         items: Vec::new(),
         runtime,
-        clobbers,
+        known,
         nb_labels: function.nb_labels,
         calls_by_pointer: 0
     };
@@ -94,7 +107,6 @@ pub(crate) fn generate(
     if optimised {
         let all = names.variables.len();
         let mut optimiser = Optimiser {
-            items,
             variables: names.variables,
             result: match (function.interrupt, function.ret) {
                 (Some(_), _) => ALL,
@@ -103,6 +115,10 @@ pub(crate) fn generate(
                 (None, Some(Width::W)) => machine::H | machine::L,
                 (None, Some(Width::L)) => registers(Reg::DEHL)
             },
+            // an interrupt does not expect it, and elsewhere the time does not matter as much
+            uses_index: function.interrupt.is_none()
+                && items.iter().any(|i| matches!(i, Item::Timer(_))),
+            items,
             pending: Vec::new()
         };
         optimiser.run();
@@ -297,6 +313,59 @@ fn fixed(e: &Expr) -> Option<String> {
         Addr(sym, offset) => Some(address(sym, *offset)),
         _ => None
     }
+}
+
+/// The address of the pointer `p` in `p++`, for a pointer to bytes. The front end writes
+/// `p = (old = p) + 1, old`, and nothing else uses `old`.
+fn post_increment(e: &Expr) -> Option<String> {
+    let Comma(next, result) = &e.kind
+    else {
+        return None;
+    };
+    let Assign(to, value) = &next.kind
+    else {
+        return None;
+    };
+    let Bin(BinOp::Add, keep, step) = &value.kind
+    else {
+        return None;
+    };
+    let Assign(old, now) = &keep.kind
+    else {
+        return None;
+    };
+    let is_load = |e: &Expr, of: &Expr| matches!(&e.kind, Load(at) if **at == *of);
+    (is_load(now, to) && is_load(result, old) && is_const(step, 1))
+        .then(|| fixed(to))
+        .flatten()
+}
+
+/// The address of the pointer `p` in `++p` or `--p`, for a pointer to bytes, and how it moves
+fn pre_step(e: &Expr) -> Option<(String, &'static str)> {
+    let Assign(to, value) = &e.kind
+    else {
+        return None;
+    };
+    let Bin(op @ (BinOp::Add | BinOp::Sub), old, by) = &value.kind
+    else {
+        return None;
+    };
+    let step = match (op, by.as_const()?) {
+        (BinOp::Add, 1) | (BinOp::Sub, 0xFFFF) => "inc",
+        (BinOp::Sub, 1) | (BinOp::Add, 0xFFFF) => "dec",
+        _ => return None
+    };
+    matches!(&old.kind, Load(at) if at == to).then_some(())?;
+    Some((fixed(to)?, step))
+}
+
+/// Evaluating it again gives the same thing, and does nothing
+fn is_pure(e: &Expr) -> bool {
+    let mut pure = true;
+    e.visit(&mut |e| {
+        pure &= !matches!(e.kind, Assign(..) | Call(_) | Copy { .. } | Volatile(_));
+    });
+    pure
 }
 
 /// A word that any pair can receive at once
@@ -511,6 +580,8 @@ impl Generator<'_> {
         let text = sources.line_text(loc);
         let name = &sources.get(loc.file).name;
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        // `<cpc/hardware.h>` is the name of a header of the compiler
+        let name = name.trim_end_matches('>');
         self.items
             .push(Item::Note(format!("{name}:{}: {text}", sources.line(loc))));
     }
@@ -662,7 +733,12 @@ impl Generator<'_> {
             _ if e.is_pure() => {},
             Volatile(_) => self.value(e),
             Assign(to, value) => self.assign(to, value, false),
-            Copy { to, from, len } => self.copy(to, from, *len, false),
+            Copy {
+                to,
+                from,
+                len,
+                fast
+            } => self.copy(to, from, (*len, *fast), false),
             Comma(a, b) => {
                 self.effects(a);
                 self.effects(b);
@@ -702,6 +778,31 @@ impl Generator<'_> {
         }
     }
 
+    /// The byte `e` of a page: its high byte, and the one that is added. It cannot go to the
+    /// next page.
+    fn in_page<'e>(&self, e: &'e Expr) -> Option<(String, &'e Expr)> {
+        let Bin(op @ (BinOp::Add | BinOp::Or), a, b) = &e.kind
+        else {
+            return None;
+        };
+        let page = |base: &Expr| {
+            match &base.kind {
+                Const(v) if v & 0xFF == 0 => Some((v >> 8).to_string()),
+                Addr(sym, offset)
+                    if *op == BinOp::Add && offset % 256 == 0 && self.known.pages.contains(sym) =>
+                {
+                    Some(format!("high({})", address(sym, *offset)))
+                },
+                _ => None
+            }
+        };
+        match (&a.kind, &b.kind) {
+            (_, ZExt(byte)) if byte.width == Width::B => Some((page(a)?, byte)),
+            (ZExt(byte), _) if byte.width == Width::B => Some((page(b)?, byte)),
+            _ => None
+        }
+    }
+
     /// Needs nothing but the destination
     fn byte(&mut self, e: &Expr) {
         if let Volatile(a) = &e.kind {
@@ -720,6 +821,14 @@ impl Generator<'_> {
         }
         match &e.kind {
             Load(a) => {
+                // `*--p` and `*++p`, without HL that may be the address of something else
+                if let Some((at, step)) = pre_step(a) {
+                    self.op(format!("ld de,({at})"));
+                    self.op(format!("{step} de"));
+                    self.op(format!("ld ({at}),de"));
+                    self.op("ld a,(de)");
+                    return;
+                }
                 self.word(a);
                 self.op("ld a,(hl)");
             },
@@ -773,6 +882,18 @@ impl Generator<'_> {
             self.op(format!("ld hl,{direct}"));
             return;
         }
+        if let Some((page, byte)) = self.in_page(e) {
+            match (&byte.kind, direct_byte(byte)) {
+                // without A
+                (Load(_), Some(at)) => self.op(format!("ld l,{at}")),
+                _ => {
+                    self.byte(byte);
+                    self.op("ld l,a");
+                }
+            }
+            self.op(format!("ld h,{page}"));
+            return;
+        }
         match &e.kind {
             Load(a) => {
                 self.word(a);
@@ -808,7 +929,12 @@ impl Generator<'_> {
             },
             Cond(c, a, b) => self.conditional(c, a, b),
             Assign(to, value) => self.assign(to, value, true),
-            Copy { to, from, len } => self.copy(to, from, *len, true),
+            Copy {
+                to,
+                from,
+                len,
+                fast
+            } => self.copy(to, from, (*len, *fast), true),
             Call(call) => self.call(call, true),
             Comma(a, b) => {
                 self.effects(a);
@@ -1353,6 +1479,16 @@ impl Generator<'_> {
             self.op(format!("ld hl,({pointer})"));
             return "(hl)".into();
         }
+        if let Load(from) = &b.kind
+            && let Some((_, byte)) = self.in_page(from)
+            && matches!(byte.kind, Load(_))
+            && direct_byte(byte).is_some()
+        {
+            self.byte(a);
+            // A is not needed for it
+            self.word(from);
+            return "(hl)".into();
+        }
         self.byte(b);
         if direct_byte(a).is_some() {
             self.op("ld c,a");
@@ -1484,15 +1620,15 @@ impl Generator<'_> {
     // ------------------------------------------------------- assignments
 
     /// The result is the address of the copy
-    fn copy(&mut self, to: &Expr, from: &Expr, len: u16, wanted: bool) {
-        /// Up to there, `ldi` is not longer than `ldir` and its counter
-        const MAX_UNROLLED: u16 = 3;
+    fn copy(&mut self, to: &Expr, from: &Expr, (len, fast): (u16, bool), wanted: bool) {
+        // up to 3, `ldi` is not longer than `ldir` and its counter
+        let max_unrolled = if fast { 256 } else { 3 };
         self.two_words(from, to);
         let known = fixed(to);
         if wanted && known.is_none() {
             self.op("push de");
         }
-        if len <= MAX_UNROLLED {
+        if len <= max_unrolled {
             for _ in 0..len {
                 self.op("ldi");
             }
@@ -1527,6 +1663,27 @@ impl Generator<'_> {
                 {
                     self.word(to);
                     self.op(format!("ld (hl),{v}"));
+                    return;
+                }
+                // `*p = table[*p]`, with a table that has its own page
+                if let Load(from) = &value.kind
+                    && let Some((page, byte)) = self.in_page(from)
+                    && matches!(&byte.kind, Load(at) if **at == *to && is_pure(at))
+                {
+                    self.word(to);
+                    self.op("ld e,(hl)");
+                    self.op(format!("ld d,{page}"));
+                    self.op("ld a,(de)");
+                    self.op("ld (hl),a");
+                    return;
+                }
+                // `*p++ = value`, without HL that may be the address of something else
+                if let Some(at) = post_increment(to) {
+                    self.byte(value);
+                    self.op(format!("ld de,({at})"));
+                    self.op("ld (de),a");
+                    self.op("inc de");
+                    self.op(format!("ld ({at}),de"));
                     return;
                 }
                 if let Some(pointer) = pointer {
@@ -1851,13 +2008,17 @@ impl Generator<'_> {
             }
         };
         match &call.callee {
+            Callee::Sym(name) if self.known.gate_array && &**name == GATE_ARRAY => {
+                self.op("ld b,127");
+                self.op("out (c),a");
+            },
             Callee::Sym(name) if self.neighbours.contains(name) => {
-                let writes = self.clobbers.get(name).copied().unwrap_or(ALL);
+                let writes = self.known.clobbers.get(name).copied().unwrap_or(ALL);
                 self.call_to(banked_name(name), reads, writes);
             },
             Callee::Sym(name) => {
                 // what is known is better than what is declared
-                let writes = self.clobbers.get(name).copied().unwrap_or(writes);
+                let writes = self.known.clobbers.get(name).copied().unwrap_or(writes);
                 self.call_to(&**name, reads, writes);
             },
             Callee::At(at, name) => {

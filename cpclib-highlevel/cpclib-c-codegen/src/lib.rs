@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 use cpclib_c_front::inline::called;
-use cpclib_c_front::ir::{Cell, Data, Duration, Function, Program, Stmt, Sym};
+use cpclib_c_front::ir::{Cell, Data, Duration, Function, Label, Program, Stmt, Sym, Timer};
 use cpclib_c_preproc::{Diagnostic, Sources};
 use emit::Emitter;
 
@@ -216,22 +216,44 @@ fn has_timers(program: &Program) -> bool {
         .any(|f| f.nops.is_some() || f.body.iter().any(|s| matches!(s, Stmt::Timer(_))))
 }
 
+/// Where the part that starts at this [`Stmt::Timer`] ends
+fn end_of_timer(body: &[Stmt], start: usize, timer: &Timer) -> usize {
+    let after = || (start + 1..body.len()).rev();
+    if let Some(end) = after().find(|i| matches!(&body[*i], Stmt::TimerEnd(id) if *id == timer.id))
+    {
+        return end;
+    }
+    // what follows a loop that never ends has been removed: it goes up to the last jump back
+    let tops: Vec<Label> = body[..start]
+        .iter()
+        .rev()
+        .map_while(|s| {
+            match s {
+                Stmt::Label(l) => Some(Some(*l)),
+                Stmt::Line(_) => Some(None),
+                _ => None
+            }
+        })
+        .flatten()
+        .collect();
+    after()
+        .find(|i| {
+            matches!(&body[*i], Stmt::Jump(l) | Stmt::Branch { target: l, .. } if tops.contains(l))
+        })
+        .map_or(body.len(), |i| i + 1)
+}
+
 /// The functions called where the duration is exact
 fn called_in_timers(program: &Program) -> HashSet<Sym> {
     let mut queue = Vec::new();
     for f in &program.functions {
-        let mut open = f.nops.is_some() as usize;
-        for stmt in &f.body {
-            match stmt {
-                Stmt::Timer(_) => open += 1,
-                Stmt::TimerEnd(_) => open = open.saturating_sub(1),
-                _ if open > 0 => queue.extend(called(std::slice::from_ref(stmt))),
-                _ => {}
-            }
-        }
-        // the test and the step of a loop are in its turns, and the end may not exist
-        if f.body.iter().any(|s| matches!(s, Stmt::Timer(t) if t.turn)) {
+        if f.nops.is_some() {
             queue.extend(f.calls());
+        }
+        for (i, stmt) in f.body.iter().enumerate() {
+            if let Stmt::Timer(timer) = stmt {
+                queue.extend(called(&f.body[i..end_of_timer(&f.body, i, timer)]));
+            }
         }
     }
     let mut all = HashSet::new();
@@ -296,6 +318,16 @@ fn write_functions(
         .enumerate()
         .map(|(i, f)| (&*f.name, i))
         .collect();
+    let gate_array = program
+        .externals
+        .iter()
+        .any(|e| &*e.name == function::GATE_ARRAY);
+    let pages: HashSet<Sym> = program
+        .data
+        .iter()
+        .filter(|data| data.align.is_some_and(|align| align >= 256))
+        .map(|data| data.sym.clone())
+        .collect();
     let mut written: Vec<Option<function::Written>> = functions.iter().map(|_| None).collect();
     let mut clobbers: HashMap<Sym, machine::Regs> = HashMap::new();
     let mut seen = vec![false; functions.len()];
@@ -333,7 +365,11 @@ fn write_functions(
             &neighbours,
             sources,
             runtime,
-            &known,
+            function::Known {
+                clobbers: &known,
+                pages: &pages,
+                gate_array
+            },
             options.optimise,
             has_timers.then(|| {
                 function::Clock {
@@ -358,6 +394,17 @@ fn write_functions(
         .into_iter()
         .map(|w| w.expect("they are all done"))
         .collect())
+}
+
+/// Its calls are done in place: only its address needs the function
+fn names_gate_array(code: &str, banks: &BTreeMap<u8, Bank>) -> bool {
+    banks
+        .values()
+        .map(|bank| &*bank.code)
+        .chain([code])
+        .flat_map(str::lines)
+        .filter_map(|line| line.split(';').next())
+        .any(|line| line.contains(function::GATE_ARRAY))
 }
 
 /// Write the whole program
@@ -447,6 +494,7 @@ pub fn generate(
     for external in &program.externals {
         if let Some(routine) = runtime::get(&external.name)
             && (external.firmware || !routine.firmware)
+            && (routine.name != function::GATE_ARRAY || names_gate_array(&code, &banks))
         {
             runtime.insert(routine.name);
         }

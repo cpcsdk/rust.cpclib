@@ -1,0 +1,6 @@
+*.bin
+*.pal
+*.asm
+*.dsk
+*.sna
+!assets/*.bin

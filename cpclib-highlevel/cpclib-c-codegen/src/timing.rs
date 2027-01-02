@@ -58,6 +58,8 @@ type Byte = Option<u8>;
 #[derive(Clone, Default, PartialEq)]
 struct State {
     regs: [Byte; 7],
+    /// The halves of IX and IY
+    halves: [Byte; 4],
     variables: HashMap<(usize, u8), u8>,
     zero: Option<bool>,
     carry: Option<bool>,
@@ -67,7 +69,8 @@ struct State {
 impl State {
     /// What is true on both sides
     fn merge(&mut self, other: &Self) {
-        for (a, b) in self.regs.iter_mut().zip(other.regs) {
+        let mine = self.regs.iter_mut().chain(&mut self.halves);
+        for (a, b) in mine.zip(other.regs.into_iter().chain(other.halves)) {
             *a = a.filter(|a| Some(*a) == b);
         }
         self.variables
@@ -90,6 +93,11 @@ impl State {
                 *reg = None;
             }
         }
+        for half in (0..Half::COUNT).map(Half) {
+            if regs & half.bits() != 0 {
+                self.halves[half.0 as usize] = None;
+            }
+        }
         if regs & FZ != 0 {
             self.zero = None;
         }
@@ -101,6 +109,7 @@ impl State {
     fn set(&mut self, to: &Arg, value: Byte) {
         match to {
             Arg::R(r) => self.regs[r.index()] = value,
+            Arg::X(half) => self.halves[half.0 as usize] = value,
             Arg::Var(var, byte) => self.set_variable(*var, *byte, value),
             _ => {}
         }
@@ -120,6 +129,7 @@ impl State {
     fn byte(&self, from: &Arg) -> Byte {
         match from {
             Arg::R(r) => self.regs[r.index()],
+            Arg::X(half) => self.halves[half.0 as usize],
             Arg::Var(var, byte) => self.variables.get(&(*var, *byte)).copied(),
             Arg::Imm(_) => word_of(from).map(|w| w as u8),
             _ => None
@@ -209,11 +219,21 @@ impl State {
         // whatever is not understood below
         self.forget(op.effects().1);
         let args = op.args.as_slice();
+        if args.iter().any(|a| matches!(a, Arg::X(_))) {
+            // the other half stays
+            self.halves = before.halves;
+        }
         match (op.op, args) {
-            ("ld", [to @ (Arg::R(_) | Arg::Var(..)), from @ Arg::R(_)]) => {
+            (
+                "ld",
+                [
+                    to @ (Arg::R(_) | Arg::X(_) | Arg::Var(..)),
+                    from @ Arg::R(_)
+                ]
+            ) => {
                 self.set(to, before.byte(from));
             },
-            ("ld", [to @ Arg::R(_), from]) => self.set(to, before.byte(from)),
+            ("ld", [to @ (Arg::R(_) | Arg::X(_)), from]) => self.set(to, before.byte(from)),
             ("ld", [to @ (Arg::P(_) | Arg::Var(..)), from]) => {
                 let is_word = args.iter().any(|a| matches!(a, Arg::P(_)));
                 if is_word {

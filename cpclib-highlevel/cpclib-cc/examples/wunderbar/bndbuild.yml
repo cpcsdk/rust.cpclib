@@ -1,0 +1,15 @@
+- tgt: wunder.dsk
+  dep: wunderbar.c assets/player.asm assets/music.bin
+  help: Build the disc, for RUN"WUNDER
+  # the music has its own place under #4480
+  cmd: cpcc wunderbar.c --org 0x4480 -o wunder.dsk
+
+- tgt: wunder.sna
+  dep: wunderbar.c assets/player.asm assets/music.bin
+  help: Build the snapshot
+  cmd: cpcc wunderbar.c --org 0x4480 -o wunder.sna
+
+- tgt: clean
+  phony: true
+  help: Remove what has been built
+  cmd: -rm wunder.dsk wunder.sna wunder.asm

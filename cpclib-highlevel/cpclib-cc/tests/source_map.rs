@@ -48,6 +48,8 @@ fn the_lines_of_c_are_known() {
         };
         let output = sna.clone();
         with_stack(move || build(&options, &output).unwrap_or_else(|e| panic!("{e}")));
+        // the ROMs are not connected, as the program may be under 0x4000
+        assert_eq!(fs_err::read(&sna).unwrap()[0x40], 0x8D);
         let file = SourceMapFile::from_json(&fs_err::read_to_string(&map).unwrap()).unwrap();
         let image = file.image_bytes();
         let code = |name: &str, line: u32| -> Vec<u8> {

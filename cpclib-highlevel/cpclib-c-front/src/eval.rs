@@ -123,6 +123,13 @@ impl<'a> Evaluator<'a> {
         }
     }
 
+    /// What is at a constant place, if it is a number that never changes
+    pub fn read(&mut self, load: &Expr) -> Option<u32> {
+        const MAX_STEPS: usize = 1000;
+        self.steps = MAX_STEPS;
+        self.int(load, &Frame::new()).ok()
+    }
+
     /// The variables as they are now
     pub fn into_data(self) -> Result<Vec<(Sym, Vec<Cell>)>> {
         let mut all = Vec::new();
@@ -182,7 +189,8 @@ impl<'a> Evaluator<'a> {
             return Ok(*i);
         }
         let data = self.data[sym];
-        if self.access == Access::Constants && !data.constant {
+        // what has no value may get it later, from a `__compile_time` function
+        if self.access == Access::Constants && !(data.constant && data.cells.is_some()) {
             return fail(format!("`{sym}` may change"));
         }
         // before its content, as it may have its own address
@@ -535,7 +543,7 @@ impl<'a> Evaluator<'a> {
                 value
             },
             ExprKind::Call(call) => self.call(call, frame)?,
-            ExprKind::Copy { to, from, len } => {
+            ExprKind::Copy { to, from, len, .. } => {
                 let (to, from) = (self.expr(to, frame)?, self.expr(from, frame)?);
                 self.copy(&to, &from, *len)?;
                 to
@@ -609,17 +617,15 @@ fn compare(op: CmpOp, signed: bool, width: Width, a: Value, b: Value) -> Result<
     })
 }
 
-/// Replace the calls `known` has the result of, and simplify what uses them. Says
+/// Replace what `known` has the value of, and simplify what uses them. Says
 /// whether something has changed.
-pub(crate) fn replace_calls(e: &mut Expr, known: &mut impl FnMut(&Call) -> Option<u32>) -> bool {
+pub(crate) fn replace_known(e: &mut Expr, known: &mut impl FnMut(&Expr) -> Option<u32>) -> bool {
     let width = e.width;
     let mut changed = false;
     for child in e.children_mut() {
-        changed |= replace_calls(child, known);
+        changed |= replace_known(child, known);
     }
-    if let ExprKind::Call(call) = &e.kind
-        && let Some(value) = known(call)
-    {
+    if let Some(value) = known(e) {
         *e = build::constant(width, value as i64);
         return true;
     }

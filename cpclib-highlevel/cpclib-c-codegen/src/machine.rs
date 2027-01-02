@@ -116,9 +116,27 @@ impl Pair {
     }
 }
 
+/// Half of IX or IY
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Half(pub u8);
+
+impl Half {
+    pub const COUNT: u8 = 4;
+
+    pub fn name(self) -> &'static str {
+        ["ixl", "ixh", "iyl", "iyh"][self.0 as usize]
+    }
+
+    /// The pair
+    pub fn bits(self) -> Regs {
+        if self.0 < 2 { IX } else { IY }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Arg {
     R(R8),
+    X(Half),
     P(Pair),
     /// What a pair points to
     Ind(Pair),
@@ -165,7 +183,7 @@ pub(crate) enum Item {
 const OPS: &[&str] = &[
     "ld", "push", "pop", "inc", "dec", "add", "adc", "sub", "sbc", "and", "or", "xor", "cp", "neg",
     "cpl", "bit", "sla", "sra", "srl", "rl", "rr", "rrca", "rlca", "ex", "ldi", "ldir", "call",
-    "jp", "djnz", "ret", "ei"
+    "jp", "djnz", "ret", "ei", "out"
 ];
 
 impl Arg {
@@ -189,6 +207,7 @@ impl Arg {
     pub fn bits(&self) -> Regs {
         match self {
             Self::R(r) => r.bit(),
+            Self::X(half) => half.bits(),
             Self::P(p) | Self::Ind(p) => p.bits(),
             _ => 0
         }
@@ -284,6 +303,8 @@ impl Insn {
             "ld" => {
                 match &self.args[0] {
                     Arg::R(_) | Arg::P(_) => (bits(1), bits(0)),
+                    // the other half stays
+                    Arg::X(_) => (bits(0) | bits(1), bits(0)),
                     to => (to.bits() | bits(1), 0)
                 }
             },
@@ -300,6 +321,7 @@ impl Insn {
             "inc" | "dec" => {
                 match &self.args[0] {
                     Arg::P(p) => (p.bits(), p.bits()),
+                    Arg::X(half) => (half.bits(), half.bits() | FZ),
                     arg => (arg.bits(), (if arg.is_reg() { arg.bits() } else { 0 }) | FZ)
                 }
             },
@@ -321,6 +343,8 @@ impl Insn {
             "rl" | "rr" => (bits(0) | FC, bits(0) | FLAGS),
             "rrca" | "rlca" => (A, A | FC),
             "ex" => (D | E | H | L, D | E | H | L),
+            // the low half of the port has no importance for the Gate Array
+            "out" => (B | bits(1), 0),
             "ldi" | "ldir" => (B | C | D | E | H | L, B | C | D | E | H | L),
             // `dec b` and `jp nz` when it is too far
             "djnz" => (B, B | FZ),
@@ -349,7 +373,7 @@ impl Insn {
         match self.op {
             "ld" => matches!(self.args[0], Arg::Mem(_) | Arg::Ind(_)),
             "inc" | "dec" => matches!(self.args[0], Arg::Ind(_)),
-            "push" | "pop" | "ldi" | "ldir" | "call" | "jp" | "djnz" | "ret" | "ei" => true,
+            "push" | "pop" | "ldi" | "ldir" | "call" | "jp" | "djnz" | "ret" | "ei" | "out" => true,
             _ => false
         }
     }
@@ -386,7 +410,7 @@ impl Insn {
             ("push", [Arg::P(Pair::IX | Pair::IY)]) => 5,
             ("pop", [Arg::P(Pair::IX | Pair::IY)]) => 4,
             ("push", _) => 4,
-            ("inc" | "dec", [Arg::P(_)]) => 2,
+            ("inc" | "dec", [Arg::P(_) | Arg::X(_)]) => 2,
             ("inc" | "dec", [at]) if !at.is_reg() => 3,
             ("add", [Arg::P(_), _]) => 3,
             ("adc" | "sbc", [Arg::P(_), _]) => 4,
@@ -395,7 +419,7 @@ impl Insn {
             },
             ("neg" | "bit" | "sla" | "sra" | "srl" | "rl" | "rr", _) => 2,
             ("ldi" | "call", _) => 5,
-            ("djnz", _) => 4,
+            ("djnz" | "out", _) => 4,
             ("jp" | "pop" | "ret", _) => 3,
             _ => 1
         }
@@ -403,24 +427,30 @@ impl Insn {
 
     /// The bytes it takes, once written
     fn size(&self) -> usize {
+        let prefix = self.args.iter().any(|a| matches!(a, Arg::X(_))) as usize;
         let hl = if self.through_hl() { 3 } else { 0 };
-        hl + match (self.op, self.args.as_slice()) {
-            ("ld", [Arg::R(R8::A), from]) if from.is_memory() => 3,
-            ("ld", [Arg::R(_), Arg::Imm(_)]) => 2,
-            ("ld", [Arg::R(_), _]) => 1,
-            ("ld", [Arg::Ind(_), Arg::Imm(_)]) => 2,
-            ("ld", [Arg::Ind(_), _]) => 1,
-            // the longest ones
-            ("ld", _) => 4,
-            ("push" | "pop", [Arg::P(Pair::IX | Pair::IY)]) => 2,
-            ("add" | "adc" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
-                1 + matches!(args.last(), Some(Arg::Imm(_))) as usize
-                    + (matches!(self.op, "adc" | "sbc") && args[0] == Arg::P(Pair::HL)) as usize
-            },
-            ("neg" | "bit" | "sla" | "sra" | "srl" | "rl" | "rr" | "ldi" | "ldir" | "djnz", _) => 2,
-            ("call" | "jp", _) => 3,
-            _ => 1
-        }
+        hl + prefix
+            + match (self.op, self.args.as_slice()) {
+                ("ld", [Arg::R(R8::A), from]) if from.is_memory() => 3,
+                ("ld", [Arg::R(_), Arg::Imm(_)]) => 2,
+                ("ld", [Arg::R(_), _]) => 1,
+                ("ld", [Arg::Ind(_), Arg::Imm(_)]) => 2,
+                ("ld", [Arg::Ind(_), _]) => 1,
+                // the longest ones
+                ("ld", _) => 4,
+                ("push" | "pop", [Arg::P(Pair::IX | Pair::IY)]) => 2,
+                ("add" | "adc" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
+                    1 + matches!(args.last(), Some(Arg::Imm(_))) as usize
+                        + (matches!(self.op, "adc" | "sbc") && args[0] == Arg::P(Pair::HL)) as usize
+                },
+                (
+                    "neg" | "bit" | "sla" | "sra" | "srl" | "rl" | "rr" | "ldi" | "ldir" | "djnz"
+                    | "out",
+                    _
+                ) => 2,
+                ("call" | "jp", _) => 3,
+                _ => 1
+            }
     }
 }
 
@@ -433,6 +463,7 @@ pub(crate) trait Names {
 fn show(arg: &Arg, names: &impl Names) -> String {
     match arg {
         Arg::R(r) => r.name().to_owned(),
+        Arg::X(half) => half.name().to_owned(),
         Arg::P(p) => p.name().to_owned(),
         Arg::Ind(p) => format!("({})", p.name()),
         Arg::Imm(text) => text.clone(),

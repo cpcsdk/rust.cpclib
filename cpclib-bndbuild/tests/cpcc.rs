@@ -27,6 +27,47 @@ fn the_mixed_example_is_built() {
     }
 }
 
+/// Images, tables made while compiling, exact frames, and no assembly
+#[test]
+fn the_demo_is_built_from_its_images() {
+    let tmp = camino_tempfile::tempdir().unwrap();
+    let example = Utf8Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cpclib-highlevel/cpclib-cc/examples/logon");
+    fs_err::create_dir(tmp.path().join("assets")).unwrap();
+    for file in [
+        "bndbuild.yml",
+        "logon.c",
+        "assets/logo.png",
+        "assets/eyes.png",
+        "assets/font.png",
+        "assets/player.bin",
+        "assets/music.bin"
+    ] {
+        fs_err::copy(example.join(file), tmp.path().join(file)).unwrap();
+    }
+    bndbuild(tmp.path(), "logon.dsk").success();
+    assert!(tmp.path().join("logon.dsk").exists());
+}
+
+/// One line of pixels, drawn in exact time, and a player in assembly
+#[test]
+fn the_demo_with_bars_is_built() {
+    let tmp = camino_tempfile::tempdir().unwrap();
+    let example = Utf8Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cpclib-highlevel/cpclib-cc/examples/wunderbar");
+    fs_err::create_dir(tmp.path().join("assets")).unwrap();
+    for file in [
+        "bndbuild.yml",
+        "wunderbar.c",
+        "assets/player.asm",
+        "assets/music.bin"
+    ] {
+        fs_err::copy(example.join(file), tmp.path().join(file)).unwrap();
+    }
+    bndbuild(tmp.path(), "wunder.dsk").success();
+    assert!(tmp.path().join("wunder.dsk").exists());
+}
+
 #[test]
 fn an_error_shows_the_line_of_c() {
     let tmp = camino_tempfile::tempdir().unwrap();

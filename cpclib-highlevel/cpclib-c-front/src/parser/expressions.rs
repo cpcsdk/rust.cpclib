@@ -5,11 +5,78 @@ use super::*;
 impl Parser<'_> {
     pub(super) fn constant_expression(&mut self) -> Result<i64> {
         let loc = self.loc();
-        let value = self.conditional()?;
-        match (value.lvalue, value.expr.as_const()) {
-            (false, Some(v)) if value.ty.is_signed() => Ok(value.expr.width.signed(v)),
-            (false, Some(v)) => Ok(v as i64),
-            _ => self.error_at(loc, "a constant is expected")
+        let value = self.constant_context(Self::conditional)?;
+        if value.lvalue {
+            return self.error_at(loc, "a constant is expected");
+        }
+        let expr = self.evaluated(value.expr, loc)?;
+        match expr.as_const() {
+            Some(v) if value.ty.is_signed() => Ok(expr.width.signed(v)),
+            Some(v) => Ok(v as i64),
+            None => self.error_at(loc, "a constant is expected")
+        }
+    }
+
+    /// Read what has to be known while compiling, as if it was out of the functions
+    pub(super) fn constant_context<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T>
+    ) -> Result<T> {
+        let current = self.current.take();
+        let result = read(self);
+        self.current = current;
+        result
+    }
+
+    /// Replace the calls by their results, and the elements of the constants by their values
+    pub(super) fn evaluated(&self, mut e: Expr, loc: Loc) -> Result<Expr> {
+        const MAX_STEPS: usize = 1_000_000;
+        let mut useful = false;
+        e.visit(&mut |e| useful |= matches!(e.kind, ExprKind::Call(_) | ExprKind::Load(_)));
+        if !useful {
+            return Ok(e);
+        }
+        let front = &self.front;
+        let constants: Vec<Data> = front
+            .globals
+            .iter()
+            .filter(|(_, global)| global.cells.is_some())
+            .filter_map(|(sym, global)| {
+                let size = front.structs.size_of(&global.ty)?;
+                Some(global.data(sym, size))
+            })
+            .collect();
+        let mut evaluator = Evaluator::new(
+            front.functions.iter().filter_map(|f| f.runnable()),
+            front.data.iter().chain(&constants),
+            Access::Constants
+        );
+        let mut failure = None;
+        replace_known(&mut e, &mut |e| {
+            let call = match &e.kind {
+                ExprKind::Call(call) => call,
+                ExprKind::Load(_) => return evaluator.read(e),
+                _ => return None
+            };
+            let Callee::Sym(name) = &call.callee
+            else {
+                return None;
+            };
+            let args: Option<Vec<u32>> = call.args.iter().map(|(e, _)| e.as_const()).collect();
+            match evaluator.run(name, &args?, MAX_STEPS) {
+                Ok(result) => result,
+                Err(why) => {
+                    failure.get_or_insert(why);
+                    None
+                }
+            }
+        });
+        match failure {
+            Some(why) => {
+                let diagnostic = Diagnostic::new(loc, "this has to be known while compiling");
+                Err(diagnostic.note(why.loc.unwrap_or(loc), why.message))
+            },
+            None => Ok(e)
         }
     }
 
@@ -17,13 +84,8 @@ impl Parser<'_> {
     pub(super) fn rvalue(&mut self, value: Value, loc: Loc) -> Result<Value> {
         match &value.ty {
             Type::Array(of, _) => {
-                let of = if value.volatile {
-                    Rc::new((**of).clone().volatile())
-                }
-                else {
-                    of.clone()
-                };
-                Ok(Value::new(Type::Ptr(of), value.expr))
+                let of = value.qualified((**of).clone());
+                Ok(Value::new(of.ptr(), value.expr))
             },
             Type::Func(ty) => {
                 // the address of a routine of the firmware is a number: remember who it is
@@ -102,6 +164,18 @@ impl Parser<'_> {
             );
         }
         self.note_conversion(&value.ty, to);
+        if let (Type::Ptr(new), Type::Ptr(old)) = (to, &value.ty)
+            && old.is_const()
+            && !new.is_const()
+            && !self.runs_while_compiling()
+        {
+            let message = format!(
+                "`const` is lost: `{}` is given as a `{}`",
+                self.show(&value.ty),
+                self.show(to)
+            );
+            self.front.warnings.push(Diagnostic::new(loc, message));
+        }
         if let (Type::Int { .. }, Some(number)) = (to, value.expr.as_const())
             && to.width() < value.expr.width
             // `~0x80` is a byte whose bits are inverted
@@ -248,7 +322,15 @@ impl Parser<'_> {
         {
             return self.error_at(loc, "this cannot be modified");
         }
+        if value.constant && !self.runs_while_compiling() {
+            return self.error_at(loc, "this is `const`: it cannot be modified");
+        }
         Ok(())
+    }
+
+    /// In a `__compile_time` function, that gives their values to the `const` variables
+    fn runs_while_compiling(&self) -> bool {
+        self.current.as_ref().is_some_and(|c| c.compile_time)
     }
 
     fn conditional(&mut self) -> Result<Value> {
@@ -284,6 +366,7 @@ impl Parser<'_> {
             (Type::Ptr(_), Type::Ptr(_)) if yes.zero => no.ty.clone(),
             (Type::Ptr(_), Type::Ptr(_)) if no.zero => yes.ty.clone(),
             (Type::Ptr(a), Type::Ptr(_)) if **a == Type::Void => yes.ty.clone(),
+            (Type::Ptr(a), Type::Ptr(b)) if a == b && a.is_const() => yes.ty.clone(),
             (Type::Ptr(_), Type::Ptr(_)) => no.ty.clone(),
             (Type::Ptr(_), _) => yes.ty.clone(),
             _ => no.ty.clone()
@@ -442,7 +525,38 @@ impl Parser<'_> {
             "|" => BinOp::Or,
             _ => BinOp::Xor
         };
+        if signed {
+            self.warn_overflow(op, &x, &y, loc);
+        }
         Ok(Value::new(ty, bin(op, x, y)))
+    }
+
+    /// `100 * 4096` has 16 bits, even when it goes in a `long`
+    fn warn_overflow(&mut self, op: BinOp, x: &Expr, y: &Expr, loc: Loc) {
+        let (Some(a), Some(b)) = (x.as_const(), y.as_const())
+        else {
+            return;
+        };
+        let (a, b) = (x.width.signed(a), x.width.signed(b));
+        let exact = match op {
+            BinOp::Add => a + b,
+            BinOp::Sub => a - b,
+            BinOp::Mul => a * b,
+            _ => return
+        };
+        let bits = x.width.bits();
+        if x.width.signed(exact as u32) != exact {
+            let advice = if bits == 16 {
+                ": write `L` after a number to have 32 bits"
+            }
+            else {
+                ""
+            };
+            self.front.warnings.push(Diagnostic::new(
+                loc,
+                format!("{exact} does not fit in {bits} bits{advice}")
+            ));
+        }
     }
 
     /// `i < 300` never ends a loop when `i` is a byte
@@ -519,7 +633,7 @@ impl Parser<'_> {
                 );
             }
             self.note_conversion(&value.ty, &ty);
-            let null = value.zero && matches!(&ty, Type::Ptr(to) if **to == Type::Void);
+            let null = value.zero && matches!(ty.plain(), Type::Ptr(to) if **to == Type::Void);
             let expr = self.cast_scalar(value.expr, &value.ty, &ty);
             let mut value = Value::new(ty, expr);
             value.zero |= null;
@@ -571,12 +685,7 @@ impl Parser<'_> {
                 if !value.lvalue || matches!(value.expr.kind, ExprKind::Copy { .. }) {
                     return self.error_at(loc, "this has no address");
                 }
-                let ty = if value.volatile {
-                    value.ty.volatile()
-                }
-                else {
-                    value.ty
-                };
+                let ty = value.qualified(value.ty.clone());
                 Ok(Value::new(ty.ptr(), value.expr))
             },
             "*" => {
@@ -662,10 +771,9 @@ impl Parser<'_> {
                         format!("`{}` has no member `{}`", self.show(&value.ty), name.text)
                     );
                 };
+                let ty = value.qualified(ty);
                 let address = bin(BinOp::Add, value.expr, constant(Width::W, offset as i64));
-                let volatile = value.volatile;
                 value = Value::lvalue(ty, address);
-                value.volatile |= volatile;
             }
             else if self.is("++") || self.is("--") {
                 let op = self.next().text[..1].to_owned();
@@ -774,6 +882,7 @@ impl Parser<'_> {
                         let ty = if value > 0x7FFF { UINT } else { INT };
                         Ok(Value::new(ty, constant(Width::W, value)))
                     },
+                    Some(Entity::Number { value, ty }) => Ok(Value::new(ty, value)),
                     Some(Entity::Variable { address, ty }) => Ok(Value::lvalue(ty, address)),
                     Some(Entity::Function(sym)) => {
                         let ty = self.front.functions[self.front.function_index[&sym]]
@@ -788,6 +897,10 @@ impl Parser<'_> {
                     },
                     Some(Entity::Typedef(_)) => {
                         self.error_at(token.loc, format!("`{}` is a type", token.text))
+                    },
+                    None if matches!(&*token.text, "true" | "false") => {
+                        let value = token.is("true") as i64;
+                        Ok(Value::new(Type::Bool, constant(Width::B, value)))
                     },
                     None => self.error_at(token.loc, format!("`{}` is not declared", token.text))
                 }

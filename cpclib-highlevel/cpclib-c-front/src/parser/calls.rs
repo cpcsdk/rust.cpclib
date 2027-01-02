@@ -17,9 +17,6 @@ impl Parser<'_> {
                 return self.error_at(loc, format!("`{}` cannot be called", self.show(other)));
             }
         };
-        if self.current.is_none() {
-            return self.error_at(loc, "a constant is expected");
-        }
         if func.attributes.interrupt {
             return self.error_at(
                 loc,
@@ -93,13 +90,16 @@ impl Parser<'_> {
                 Target::Pointer(func.clone())
             }
         };
-        let in_block = self.cur().bare;
-        let site = self.cur().calls.len();
-        self.cur().calls.push(CallSite {
-            target,
-            loc,
-            in_block
-        });
+        // out of the functions, it is replaced by its result
+        let mut site = 0;
+        if let Some(current) = &mut self.current {
+            site = current.calls.len();
+            current.calls.push(CallSite {
+                target,
+                loc,
+                in_block: current.bare
+            });
+        }
         let ret = func.return_location();
         let clobbers = &func.attributes.clobbers;
         let clobbers = (!clobbers.is_empty()).then(|| {

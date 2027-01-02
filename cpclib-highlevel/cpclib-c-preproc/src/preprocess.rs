@@ -207,6 +207,7 @@ impl Preprocessor<'_> {
                 self.macros.remove(&macro_name.text);
             },
             "include" => self.include(rest, name.loc)?,
+            "embed" => self.embed(rest, name)?,
             "include_asm" => {
                 let [token] = rest
                 else {
@@ -412,6 +413,51 @@ impl Preprocessor<'_> {
         self.depth += 1;
         self.file(file)?;
         self.depth -= 1;
+        Ok(())
+    }
+
+    /// `#embed "file"`: its bytes, separated by commas
+    fn embed(&mut self, rest: &[Token], name: &Token) -> Result<()> {
+        let [token] = rest
+        else {
+            return Err(Diagnostic::new(
+                name.loc,
+                "`#embed` expects the name of a file, between quotes"
+            ));
+        };
+        let error = |message| Diagnostic::new(token.loc, message);
+        if token.kind != Kind::Str {
+            return Err(error(
+                "`#embed` expects the name of a file, between quotes".into()
+            ));
+        }
+        let wanted = token.text.trim_matches('"');
+        let path = self
+            .search(wanted, token.loc, true)
+            .ok_or_else(|| error(format!("`{wanted}` cannot be found")))?;
+        let bytes = fs_err::read(&path).map_err(|e| error(e.to_string()))?;
+        if bytes.len() > 0x10000 {
+            return Err(error(format!("`{wanted}` has more than 65536 bytes")));
+        }
+        let comma: Rc<str> = ",".into();
+        let numbers: Vec<Rc<str>> = (0..=255u8).map(|b| b.to_string().into()).collect();
+        for (i, byte) in bytes.into_iter().enumerate() {
+            if i != 0 {
+                self.out.push(Token {
+                    kind: Kind::Punct,
+                    text: comma.clone(),
+                    bol: false,
+                    space: false,
+                    ..token.clone()
+                });
+            }
+            self.out.push(Token {
+                kind: Kind::Number,
+                text: numbers[byte as usize].clone(),
+                bol: i == 0,
+                ..token.clone()
+            });
+        }
         Ok(())
     }
 

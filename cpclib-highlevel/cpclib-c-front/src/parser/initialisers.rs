@@ -6,10 +6,11 @@ impl Parser<'_> {
     pub(super) fn constant_initialiser(&mut self, ty: Type) -> Result<(Type, Vec<Cell>)> {
         let loc = self.loc();
         let mut elements = Vec::new();
-        let ty = self.initialiser(ty, &mut elements)?;
+        let ty = self.constant_context(|parser| parser.initialiser(ty, &mut elements))?;
         let size = self.size_of(&ty, loc)?;
         let mut cells = vec![Cell::Byte(0); size as usize];
         for (offset, value) in elements {
+            let value = self.evaluated(value, loc)?;
             if !place(&mut cells, offset, &value) {
                 return self.error_at(loc, "the value of a global variable must be constant");
             }

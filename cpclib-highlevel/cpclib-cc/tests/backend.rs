@@ -77,6 +77,37 @@ void main(void) { __bare_metal { set_interrupt(sum); set_interrupt(nothing); } }
     assert!(part(&asm, "\nsum:\n", "ret").contains("push af"), "{asm}");
 }
 
+/// The exact parts may use IX and IY, also in a function that the interrupt calls
+#[test]
+fn an_interrupt_gives_back_the_index_registers() {
+    let program = |body: &str| {
+        assembly(&format!(
+            "#include <cpc/hardware.h>
+u8 b; void twice(void) {{ b++; {body} b++; }}
+__interrupt void tick(void) {{ twice(); twice(); }}
+void main(void) {{ __bare_metal {{ set_interrupt(tick); }} }}"
+        ))
+    };
+    let saves = |asm: &str| part(asm, "\ntick:\n", "ret").contains("push ix");
+    let (exact, other) = (program("__exact(40) { b += 2; }"), program("b += 2;"));
+    assert!(saves(&exact), "{exact}");
+    assert!(!saves(&other), "{other}");
+}
+
+/// Only what the exact part calls lasts always the same
+#[test]
+fn what_is_called_outside_of_an_exact_part_is_not_padded() {
+    let asm = assembly(
+        "volatile u8 a; u8 table[40];
+         void slow(void) { if (a) for (u8 i = 0; i < 40; i++) table[i] += a; }
+         void fast(void) { if (a) a++; }
+         void main(void) { for (;;) { slow(); __exact(100) { fast(); } slow(); } }"
+    );
+    // the side that does nothing waits in `fast`, and not in `slow`
+    let slow = part(&asm, "\nslow:\n", "ret");
+    assert!(!slow.contains("djnz $") && !slow.contains("nop"), "{asm}");
+}
+
 /// The flags of `dec a` are used, and not those of the `inc a` that gives the old value
 #[test]
 fn the_old_value_of_a_counter_and_its_test() {
