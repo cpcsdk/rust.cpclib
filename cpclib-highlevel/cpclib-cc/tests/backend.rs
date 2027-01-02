@@ -76,3 +76,19 @@ void main(void) { __bare_metal { set_interrupt(sum); set_interrupt(nothing); } }
     );
     assert!(part(&asm, "\nsum:\n", "ret").contains("push af"), "{asm}");
 }
+
+/// The flags of `dec a` are used, and not those of the `inc a` that gives the old value
+#[test]
+fn the_old_value_of_a_counter_and_its_test() {
+    assert_eq!(
+        values(
+            "u8 g;
+             void down(u8 n) { out(n); g = n--; if (n) out(500); else out(600); out(n); out(g); }
+             void up(u8 n) { out(n); g = n++; if (!n) out(500); else out(600); out(n); out(g); }",
+            "down(0); down(1); up(255); up(0);"
+        ),
+        [
+            0, 500, 255, 0, 1, 600, 0, 1, 255, 500, 0, 255, 0, 600, 1, 0
+        ]
+    );
+}

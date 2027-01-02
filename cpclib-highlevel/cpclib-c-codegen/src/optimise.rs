@@ -1340,7 +1340,7 @@ impl Window<'_> {
             && third.args[0].is_memory()
             && third.args[1] == Arg::R(R8::A)
             && copy(fourth) == Some((R8::A, kept))
-            && dead(kept.bit(), 4)
+            && dead(kept.bit() | FZ, 4)
         {
             let back = if second.op == "inc" { "dec" } else { "inc" };
             return Some((
