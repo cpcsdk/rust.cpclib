@@ -482,8 +482,8 @@ impl Generator<'_> {
         used
     }
 
-    /// The registers go to the variables. A is first, as it is needed for the
-    /// other bytes.
+    /// The registers go to the variables: the pairs, which may then receive something
+    /// else, and A before the other bytes, as they need it.
     fn prologue(&mut self) {
         let mut params: Vec<_> = self
             .function
@@ -496,7 +496,7 @@ impl Generator<'_> {
                 }
             })
             .collect();
-        params.sort_by_key(|(reg, _)| *reg != Reg::A);
+        params.sort_by_key(|(reg, _)| (reg.width() == Width::B, *reg != Reg::A));
         for (reg, var) in params {
             if reg.width() == Width::W {
                 self.op(format!("ld ({var}),{}", reg.name()));
@@ -931,6 +931,21 @@ impl Generator<'_> {
             count
         };
         match op {
+            // by 8, and back by 1
+            BinOp::Shl if count == 7 => {
+                for line in ["srl h", "rr l", "ld h,l", "ld l,0", "rr l"] {
+                    self.op(line);
+                }
+            },
+            BinOp::Shr { .. } if count == 7 => {
+                self.op("add hl,hl");
+                self.op("ld l,h");
+                self.op("sbc a,a");
+                if !signed {
+                    self.op("and 1");
+                }
+                self.op("ld h,a");
+            },
             BinOp::Shl => {
                 if count >= 8 {
                     self.op("ld h,l");

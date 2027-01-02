@@ -292,3 +292,20 @@ void main(void) {
     let code = function(&asm, "user_move");
     assert!(code.len() < 48, "{code:#?}");
 }
+
+#[test]
+fn words_are_shifted_by_7_through_8() {
+    let source = "
+unsigned left(unsigned x) { return x << 7; }
+unsigned right(unsigned x) { return x >> 7; }
+int signed_right(int x) { return x >> 7; }
+unsigned (*volatile tests[3])(unsigned) = {left, right, (unsigned (*)(unsigned))signed_right};
+unsigned t[5] = {0, 1, 0x1234, 0x89AB, 0xFFFF};
+void main(void) { for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 5; j++) out(tests[i](t[j])); }";
+    let t = [0u16, 1, 0x1234, 0x89AB, 0xFFFF];
+    let mut expected: Vec<u16> = t.iter().map(|x| x << 7).collect();
+    expected.extend(t.iter().map(|x| x >> 7));
+    expected.extend(t.iter().map(|x| (*x as i16 >> 7) as u16));
+    assert_eq!(run(&format!("{OUT}{source}")).values, expected);
+    assert!(function(&assembly(source), "left").len() < 7);
+}
