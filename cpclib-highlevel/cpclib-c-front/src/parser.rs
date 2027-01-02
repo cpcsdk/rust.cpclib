@@ -237,7 +237,8 @@ impl Front {
             },
             scopes: vec![Scope::default()],
             current: None,
-            depth: 0
+            depth: 0,
+            designators: false
         };
         parser.end.loc = end;
         while !parser.at_end() {
@@ -315,7 +316,9 @@ struct Parser<'a> {
     end: Token,
     scopes: Vec<Scope>,
     current: Option<Current>,
-    depth: usize
+    depth: usize,
+    /// The initialiser being read has designators
+    designators: bool
 }
 
 const UNSUPPORTED_TYPES: &[&str] = &["float", "double", "_Complex"];
@@ -1730,6 +1733,7 @@ impl<'a> Parser<'a> {
 
     /// Gives the complete type, and what goes at each offset
     fn initialiser(&mut self, ty: Type, out: &mut Vec<(u16, Expr)>) -> Result<Type> {
+        self.designators = false;
         match ty {
             Type::Array(of, None) => {
                 let len = self.array_initialiser(&of, None, 0, out)?;
@@ -1743,6 +1747,11 @@ impl<'a> Parser<'a> {
     }
 
     fn initialise(&mut self, ty: &Type, offset: u16, out: &mut Vec<(u16, Expr)>) -> Result<()> {
+        if self.designators && self.is("{") {
+            // nothing remains of what this place had before
+            let end = offset as usize + self.size_of(ty, self.loc())? as usize;
+            out.retain(|(at, _)| !(offset as usize..end).contains(&(*at as usize)));
+        }
         match ty.plain() {
             Type::Array(of, len) => {
                 self.array_initialiser(of, *len, offset, out)?;
@@ -1779,6 +1788,7 @@ impl<'a> Parser<'a> {
             let loc = self.loc();
             let mut bytes = self.string()?;
             if braces {
+                self.take(",");
                 self.expect("}")?;
             }
             // the final 0 is dropped when there is exactly no room for it
@@ -1801,6 +1811,7 @@ impl<'a> Parser<'a> {
         }
         let mut index: u16 = 0;
         let mut max: u16 = 0;
+        let mut inside = false;
         loop {
             if braces && self.take("}") {
                 break;
@@ -1808,6 +1819,8 @@ impl<'a> Parser<'a> {
             if !braces && (Some(index) == len || self.is("}")) {
                 break;
             }
+            self.check_designated(inside, "[")?;
+            let mut designated = false;
             if braces && self.take("[") {
                 let loc = self.loc();
                 let value = self.constant_expression()?;
@@ -1816,7 +1829,7 @@ impl<'a> Parser<'a> {
                     Err(_) => return self.error_at(loc, "this is not an index")
                 };
                 self.expect("]")?;
-                self.expect("=")?;
+                designated = true;
             }
             if len.is_some_and(|len| index >= len) {
                 return self.error("there are more values than the array can hold");
@@ -1825,7 +1838,14 @@ impl<'a> Parser<'a> {
             else {
                 return self.error("this array does not fit in the memory");
             };
-            self.initialise(of, at, out)?;
+            inside = designated && !self.is("=");
+            if designated {
+                let (of, at) = self.designators(of.clone(), at)?;
+                self.initialise(&of, at, out)?;
+            }
+            else {
+                self.initialise(of, at, out)?;
+            }
             let Some(next) = index.checked_add(1)
             else {
                 return self.error("this array does not fit in the memory");
@@ -1861,6 +1881,7 @@ impl<'a> Parser<'a> {
         let count = if is_union { 1 } else { members.len() };
         let braces = self.take("{");
         let mut index = 0;
+        let mut inside = false;
         loop {
             if braces && self.take("}") {
                 break;
@@ -1868,6 +1889,7 @@ impl<'a> Parser<'a> {
             if !braces && (index == count || self.is("}")) {
                 break;
             }
+            self.check_designated(inside, ".")?;
             let mut designated = None;
             if braces && self.take(".") {
                 let name = self.ident()?;
@@ -1875,12 +1897,11 @@ impl<'a> Parser<'a> {
                 else {
                     return self.error_at(name.loc, format!("no member is named `{}`", name.text));
                 };
-                index = members
-                    .iter()
-                    .position(|m| m.name == name.text)
-                    .unwrap_or(index);
-                self.expect("=")?;
-                designated = Some(found);
+                let direct = members.iter().position(|m| m.name == name.text);
+                // or it is the one of an anonymous member
+                inside = direct.is_none() || !self.is("=");
+                index = direct.unwrap_or(index);
+                designated = Some(self.designators(found.0, found.1)?);
             }
             let (ty, at) = match designated {
                 Some(found) => found,
@@ -1902,6 +1923,54 @@ impl<'a> Parser<'a> {
                 }
                 break;
             }
+        }
+        Ok(())
+    }
+
+    /// What follows the first designator: `.size.x = `, `[2].y = `
+    fn designators(&mut self, mut ty: Type, mut at: u16) -> Result<(Type, u16)> {
+        self.designators = true;
+        loop {
+            let loc = self.loc();
+            if self.take(".") {
+                let name = self.ident()?;
+                let found = match ty.plain() {
+                    Type::Struct(id) => self.front.structs.member(*id, &name.text),
+                    _ => None
+                };
+                let Some((member, offset)) = found
+                else {
+                    return self.error_at(name.loc, format!("no member is named `{}`", name.text));
+                };
+                (ty, at) = (member, at + offset);
+            }
+            else if self.take("[") {
+                let index = self.constant_expression()?;
+                self.expect("]")?;
+                let Type::Array(of, Some(len)) = ty.plain()
+                else {
+                    return self.error_at(loc, format!("`{}` is not an array", self.show(&ty)));
+                };
+                let index = u16::try_from(index).ok().filter(|i| i < len);
+                let Some(index) = index
+                else {
+                    return self.error_at(loc, "this is not an index of this array");
+                };
+                at += self.size_of(of, loc)? * index;
+                ty = (**of).clone();
+            }
+            else {
+                self.expect("=")?;
+                return Ok((ty, at));
+            }
+        }
+    }
+
+    /// C goes on from where `.size.x = 1` was, inside `size`: this has to be written
+    fn check_designated(&self, inside: bool, designator: &str) -> Result<()> {
+        if inside && !self.is(designator) && !self.is("}") {
+            return self
+                .error("a designator is expected, as the previous one went inside a member");
         }
         Ok(())
     }

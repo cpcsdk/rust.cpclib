@@ -202,3 +202,31 @@ fn a_struct_is_partly_filled_while_compiling() {
         [4]
     );
 }
+
+#[test]
+fn designators_in_designators() {
+    assert_eq!(
+        values(
+            "struct p { u8 x; u16 y; }; u8 text[] = {\"ab\",};
+             struct { u8 k; struct p size; u8 t[3]; union { u8 low; u16 all; }; u8 end; } s =
+                {.size.y = 500, .t[1] = 5, .size.x = 3, .all = 300, .end = 9};
+             struct p all[] = {[1].y = 7, [0] = {1, 2}, {3}, [2].x = 4};",
+            "out(sizeof text); out(s.k); out(s.size.x); out(s.size.y); out(s.t[0]); out(s.t[1]); out(s.all); out(s.end);
+             out(sizeof all / sizeof(struct p)); out(all[0].y); out(all[1].x); out(all[1].y); out(all[2].x);
+             u8 n = 6; struct { struct p size; u8 t[2]; } l = {.t[1] = n, .size.x = 1}; out(l.t[1]); out(l.size.x);"
+        ),
+        [3, 0, 3, 500, 0, 5, 300, 9, 3, 2, 3, 0, 4, 6, 1]
+    );
+    for (value, expected) in [
+        ("{.t[1] = 1, 2}", "a designator is expected"),
+        ("{.x = 1, 2}", "a designator is expected"),
+        ("{.t[3] = 1}", "not an index"),
+        ("{.t.x = 1}", "no member is named `x`"),
+        ("{.n[1] = 1}", "is not an array")
+    ] {
+        let message = error(&format!(
+            "struct {{ struct {{ u8 x, y; }}; u8 n; u8 t[3]; u8 m; }} s = {value}; void main(void) {{ }}"
+        ));
+        assert!(message.contains(expected), "{value}: {message}");
+    }
+}
