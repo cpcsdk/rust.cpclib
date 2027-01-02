@@ -200,7 +200,9 @@ pub struct Front {
     /// The names of the global things of C, by file when they are `static`
     global_names: HashMap<(Option<String>, Rc<str>), Sym>,
     /// The types of the functions whose address is converted to something else
-    converted: Vec<Rc<FuncType>>
+    converted: Vec<Rc<FuncType>>,
+    /// What is allowed, and surely a mistake
+    warnings: Vec<Diagnostic>
 }
 
 impl Front {
@@ -218,7 +220,8 @@ impl Front {
             asm_texts: Vec::new(),
             names: HashSet::new(),
             global_names: HashMap::new(),
-            converted: Vec::new()
+            converted: Vec::new(),
+            warnings: Vec::new()
         }
     }
 
@@ -263,8 +266,8 @@ impl Front {
         name
     }
 
-    /// Check the whole program
-    pub fn finish(mut self) -> Result<Program> {
+    /// Check the whole program. Also gives the warnings.
+    pub fn finish(mut self) -> Result<(Program, Vec<Diagnostic>)> {
         for sym in &self.global_order {
             let global = &self.globals[sym];
             if global.at.is_some() || !global.defined {
@@ -290,7 +293,8 @@ impl Front {
             data: self.data,
             asm_files: self.asm_files,
             asm_texts: self.asm_texts,
-            converted: self.converted
+            converted: self.converted,
+            warnings: self.warnings
         }
         .finish(self.options.evaluate)
     }
@@ -2631,6 +2635,25 @@ impl Parser<'_> {
             );
         }
         self.note_conversion(&value.ty, to);
+        if let (Type::Int { bytes: 1, .. }, Width::W, Some(number)) =
+            (to, value.expr.width, value.expr.as_const())
+            // `~0x80` is a byte whose bits are inverted
+            && !matches!(number >> 8, 0 | 0xFF)
+        {
+            let shown = match value.ty.is_signed() {
+                true => number as i16 as i32,
+                false => number as i32
+            };
+            let message = format!(
+                "{shown} does not fit in `{}`: {} is kept",
+                self.show(to),
+                match to.is_signed() {
+                    true => number as i8 as i32,
+                    false => number as u8 as i32
+                }
+            );
+            self.front.warnings.push(Diagnostic::new(loc, message));
+        }
         Ok(self.cast_scalar(value.expr, &value.ty, to))
     }
 

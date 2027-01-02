@@ -261,3 +261,60 @@ fn a_macro_gives_its_arguments_to_the_assembly() {
         [19, 1006, 7]
     );
 }
+
+/// What is said of a program that is accepted
+fn warnings(source: &str) -> String {
+    let source = format!("{PRELUDE}{source}");
+    with_stack(move || {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("test.c");
+        fs_err::write(&input, source).unwrap();
+        let options = Options {
+            inputs: vec![input],
+            ..Default::default()
+        };
+        build(&options, &dir.path().join("test.bin"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .warnings
+            .concat()
+    })
+}
+
+#[test]
+fn what_is_surely_a_mistake() {
+    for (source, expected) in [
+        (
+            "u8 x = 300;",
+            "300 does not fit in `unsigned char`: 44 is kept"
+        ),
+        (
+            "i8 x = -1000;",
+            "-1000 does not fit in `signed char`: 24 is kept"
+        ),
+        (
+            "void f(u8 x) { } void g(void) { f(0x1234); }",
+            "4660 does not fit"
+        ),
+        (
+            "u8 f(u8 x) { if (x) return 1; }",
+            "`f` may end without `return`"
+        ),
+        (
+            "u8 f(u8 x) { switch (x) { case 1: return 1; } }",
+            "`f` may end"
+        ),
+        ("u8 f(u8 x) { while (1) { if (x) break; } }", "`f` may end")
+    ] {
+        let said = warnings(&format!("{source} void main(void) {{ }}"));
+        assert!(said.contains(expected), "{source}: {said}");
+    }
+    let said = warnings(
+        "u8 a = -1, b = ~0xF0, c = 255; i8 d = 0xFF, e = -128; u8 f = (u8)300; _Bool g = 300;
+         u8 asm_result(void) { __asm ld a,5 __endasm; }
+         u8 loop(u8 x) { while (1) if (x--) return 1; }
+         u8 cases(u8 x) { switch (x) { case 1: return 1; default: return 2; } }
+         u8 both(u8 x) { if (x) return 1; else return 2; }
+         int main(void) { a += 300; a = a + 1000; }"
+    );
+    assert_eq!(said, "");
+}

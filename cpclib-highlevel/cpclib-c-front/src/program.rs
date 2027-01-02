@@ -322,7 +322,8 @@ pub(crate) struct Whole {
     /// The texts of these files, as far as they could be read
     pub asm_texts: Vec<String>,
     /// The types of the functions that a pointer of another type may call
-    pub converted: Vec<Rc<FuncType>>
+    pub converted: Vec<Rc<FuncType>>,
+    pub warnings: Vec<Diagnostic>
 }
 
 impl Whole {
@@ -426,7 +427,30 @@ impl Whole {
         }
     }
 
-    pub fn finish(mut self, evaluate: bool) -> Result<Program> {
+    /// The functions whose end is reached without a result. When there is some assembly,
+    /// it may have put it where it has to be.
+    fn warn_without_return(&mut self) {
+        for f in &self.functions {
+            let Some(body) = f.body.as_ref().filter(|b| b.ret.is_some())
+            else {
+                continue;
+            };
+            let has_assembly = body.body.iter().any(|s| matches!(s, Stmt::Asm(_)));
+            let last = body.body.iter().rfind(|s| !matches!(s, Stmt::Line(_)));
+            let returns = matches!(
+                last,
+                Some(Stmt::Return(_) | Stmt::Jump(_) | Stmt::Switch { .. })
+            );
+            if !returns && !has_assembly && &*f.name != "main" {
+                self.warnings.push(Diagnostic::new(
+                    f.loc,
+                    format!("`{}` may end without `return`", f.c_name)
+                ));
+            }
+        }
+    }
+
+    pub fn finish(mut self, evaluate: bool) -> Result<(Program, Vec<Diagnostic>)> {
         let index = self.index();
         let Some(main) = index
             .get("main")
@@ -449,6 +473,7 @@ impl Whole {
                 f.keep_live_calls();
             }
         }
+        self.warn_without_return();
         let targets = self.targets(&index);
         self.check_machine(&targets)?;
         self.check_recursion(&targets)?;
@@ -469,7 +494,8 @@ impl Whole {
             arguments_before_saving(body);
         }
         self.keep_named_variables();
-        Ok(self.keep_used(&index))
+        let warnings = std::mem::take(&mut self.warnings);
+        Ok((self.keep_used(&index), warnings))
     }
 
     /// The variables that some assembly names stay in memory
