@@ -17,6 +17,7 @@ include = ["/src", "/build.rs", "/Readme.md", "/schema.json"]
 [dependencies]
 
 cpclib-asmfmt = { workspace = true, features = ["cmdline"] }
+cpclib-cc.workspace = true
 cpclib-basmopt = { workspace = true, features = ["cmdline"] }
 cpclib-basic.workspace = true
 cpclib-bdasm.workspace = true

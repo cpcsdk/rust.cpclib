@@ -30,6 +30,7 @@ use crate::runners::basmdoc::BasmDocRunner;
 use crate::runners::basmopt::BasmOptRunner;
 use crate::runners::bndbuild::BndBuildRunner;
 use crate::runners::cpc2img::CpcToImgRunner;
+use crate::runners::cpcc::CpccRunner;
 use crate::runners::cprcli::CprCliRunner;
 use crate::runners::crocli::CroCliRunner;
 use crate::runners::crunch::CrunchRunner;
@@ -281,6 +282,9 @@ pub(crate) fn execute_redirected<E: BndBuilderObserver + 'static>(
         },
         InnerTask::AsmFmt(_) => {
             AsmFmtRunner::default().run_redirected(task.args(), observer, stdin, stdout)
+        },
+        InnerTask::Cpcc(_) => {
+            CpccRunner::default().run_redirected(task.args(), observer, stdin, stdout)
         },
         InnerTask::BasmOpt(_) => {
             BasmOptRunner::default().run_redirected(task.args(), observer, stdin, stdout)

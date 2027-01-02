@@ -20,8 +20,8 @@ use cpclib_runner::runner::emulator::caprice_forever::CAPRICEFOREVER_CMD;
 use cpclib_runner::runner::emulator::cpcemu::CPCEMU_CMD;
 use cpclib_runner::runner::emulator::cpcemupower::CPCEMUPOWER_CMD;
 use cpclib_runner::runner::emulator::cpcsyntaxerror::CPCSYNTAXERROR_CMD;
-use cpclib_runner::runner::emulator::emulator1984::EMULATOR_1984_CMD;
 use cpclib_runner::runner::emulator::drawncpc::DRAWNCPC_CMD;
+use cpclib_runner::runner::emulator::emulator1984::EMULATOR_1984_CMD;
 use cpclib_runner::runner::emulator::koncepcja::KONCEPCJA_CMD;
 use cpclib_runner::runner::emulator::retrovm::RETROVM_CMD;
 use cpclib_runner::runner::emulator::tuxape::TUXAPE_CMD;
@@ -107,6 +107,7 @@ pub enum InnerTask {
     YmCruncher(YmCruncher, StandardTaskArguments),
     AsmFmt(StandardTaskArguments),
     BasmOpt(StandardTaskArguments),
+    Cpcc(StandardTaskArguments),
     #[cfg(feature = "vlink")]
     Vlink(StandardTaskArguments),
     /// A shell-style `|` pipeline and/or `<`/`>`/`>>` redirection around one
@@ -242,6 +243,7 @@ pub const RETROVM_CMDS: &[&str] = &[RETROVM_CMD, "rvm"];
 
 pub const ASMFMT_CMDS: &[&str] = &["asmfmt", "basm-fmt"];
 pub const BASMOPT_CMDS: &[&str] = &["basmopt"];
+pub const CPCC_CMDS: &[&str] = &["cpcc"];
 pub const ASM_CMDS: &[&str] = &["asm", "assemble"];
 pub const BASM_CMDS: &[&str] = &["basm"];
 pub const FANTAMS_CMDS: &[&str] = &[FANTAMS_CMD];
@@ -372,6 +374,7 @@ impl Display for InnerTask {
             Self::Vlink(s) => (VLINK_CMDS[0], s),
             Self::AsmFmt(s) => (ASMFMT_CMDS[0], s),
             Self::BasmOpt(s) => (BASMOPT_CMDS[0], s),
+            Self::Cpcc(s) => (CPCC_CMDS[0], s),
             Self::Xfer(s) => (XFER_CMDS[0], s),
             Self::Pipe(_) => unreachable!("handled and returned above")
         };
@@ -405,7 +408,7 @@ is_some_cmd!(
     ace, amspirit, amspiritlite, asm, asmfmt, at, ayt, archive,
     basm, basmdoc, bdasm, bemu, bndbuild,
     basmopt,
-    catalog, capriceforever, chipnsfx, convgeneric, cpcemu, cpr, cro, csl, zik2cpc, crunch, cp, cpcec, cpcemupower, cpc2img,
+    catalog, capriceforever, chipnsfx, convgeneric, cpcc, cpcemu, cpr, cro, csl, zik2cpc, crunch, cp, cpcec, cpcemupower, cpc2img,
     cadence, cpcsyntaxerror, emulator_1984,
     disark, disc, drawncpc,
     echo, emuctrl, r#extern,
@@ -648,6 +651,10 @@ impl InnerTask {
 
     pub fn with_asmfmt(std: StandardTaskArguments) -> Self {
         Self::AsmFmt(std)
+    }
+
+    pub fn with_cpcc(std: StandardTaskArguments) -> Self {
+        Self::Cpcc(std)
     }
 
     pub fn with_basmopt(std: StandardTaskArguments) -> Self {
@@ -991,6 +998,9 @@ impl InnerTask {
         else if is_asmfmt_cmd(code) {
             Ok(Self::with_asmfmt(std))
         }
+        else if is_cpcc_cmd(code) {
+            Ok(Self::with_cpcc(std))
+        }
         else if is_basmopt_cmd(code) {
             Ok(Self::with_basmopt(std))
         }
@@ -1141,6 +1151,7 @@ impl InnerTask {
             | InnerTask::Emulator(_, t)
             | InnerTask::AsmFmt(t)
             | InnerTask::BasmOpt(t)
+            | InnerTask::Cpcc(t)
             | InnerTask::Snapshot(t)
             | InnerTask::SongConverter(_, t)
             | InnerTask::Tracker(_, t) => t,
@@ -1192,6 +1203,7 @@ impl InnerTask {
             | InnerTask::Tracker(_, t)
             | InnerTask::AsmFmt(t)
             | InnerTask::BasmOpt(t)
+            | InnerTask::Cpcc(t)
             | InnerTask::Xfer(t)
             | InnerTask::Cpr(t)
             | InnerTask::Cro(t)
@@ -1277,6 +1289,7 @@ impl InnerTask {
             InnerTask::Cro(_) => false,
             InnerTask::AsmFmt(_) => false,
             InnerTask::BasmOpt(_) => false,
+            InnerTask::Cpcc(_) => false,
             InnerTask::Csl(_) => false,
             InnerTask::Zik2Cpc(_) => false,
             InnerTask::Pipe(p) => p.stages.iter().all(|s| s.is_phony())
@@ -1342,6 +1355,7 @@ impl InnerTask {
             // Utilities
             InnerTask::AsmFmt(_) => TaskKind::Embedded,
             InnerTask::BasmOpt(_) => TaskKind::Embedded,
+            InnerTask::Cpcc(_) => TaskKind::Embedded,
             InnerTask::Echo(_) => TaskKind::Embedded,
             InnerTask::Extern(_) => TaskKind::Delegated,
 
@@ -1426,6 +1440,7 @@ impl InnerTask {
             Self::Rm(empty_args.clone()),
             Self::AsmFmt(empty_args.clone()),
             Self::BasmOpt(empty_args.clone()),
+            Self::Cpcc(empty_args.clone()),
             Self::Snapshot(empty_args.clone()),
             Self::Xfer(empty_args.clone()),
         ]);
