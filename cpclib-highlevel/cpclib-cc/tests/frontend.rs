@@ -174,3 +174,14 @@ fn attributes_are_not_ignored() {
     );
     assert!(message.contains("`f` is `__bare`"), "{message}");
 }
+
+#[test]
+fn a_struct_is_partly_filled_while_compiling() {
+    assert_eq!(
+        values(
+            "struct s { u8 a, b; } g, h; __compile_time void make(void) { struct s x; x.a = 4; g = x; }",
+            "out(g.a);"
+        ),
+        [4]
+    );
+}

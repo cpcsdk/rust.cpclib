@@ -147,6 +147,8 @@ impl<'a> Evaluator<'a> {
                             }
                         }
                     },
+                    // a copied struct may have members that were never set
+                    Byte::Unknown => Cell::Byte(0),
                     Byte::High if i > 0 && matches!(object.bytes[i - 1], Byte::Low(_)) => {
                         Cell::AddrHigh
                     },
