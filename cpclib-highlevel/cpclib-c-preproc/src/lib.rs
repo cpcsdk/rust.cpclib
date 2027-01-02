@@ -139,6 +139,15 @@ impl Token {
     }
 }
 
+/// Whether it can be a part of a longer operator
+fn combines(token: &Token) -> bool {
+    token.kind == Kind::Punct
+        && !matches!(
+            &*token.text,
+            "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" | "?" | "~"
+        )
+}
+
 /// The tokens as text, for `-E`
 pub fn to_text(tokens: &[Token]) -> String {
     let mut out = String::new();
@@ -147,7 +156,7 @@ pub fn to_text(tokens: &[Token]) -> String {
         // what a macro puts side by side is not one token
         let glued = previous.is_some_and(|p| {
             (p.loc.file, p.loc.end) != (token.loc.file, token.loc.start)
-                && ((p.kind == Kind::Punct && token.kind == Kind::Punct)
+                && ((combines(p) && combines(token))
                     || (p.kind != Kind::Punct && token.kind != Kind::Punct))
         });
         previous = Some(token);
