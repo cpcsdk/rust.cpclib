@@ -1,7 +1,8 @@
 //! The grammar of C. The types are computed while reading, and the intermediate
 //! representation is produced directly: there is no syntax tree.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cpclib_c_preproc::{Diagnostic, Kind, Loc, Token, decode_char, decode_string, number};
@@ -35,11 +36,7 @@ impl std::fmt::Debug for FrontOptions {
 enum Entity {
     Typedef(Type),
     Constant(i32),
-    Variable {
-        address: Expr,
-        ty: Type,
-        local: bool
-    },
+    Variable { address: Expr, ty: Type },
     Function(Sym)
 }
 
@@ -74,7 +71,9 @@ struct Value {
     expr: Expr,
     lvalue: bool,
     /// The constant 0 is also a null pointer
-    zero: bool
+    zero: bool,
+    /// A decimal number that only fits in the `long` of C
+    wide: bool
 }
 
 impl Value {
@@ -83,7 +82,8 @@ impl Value {
             zero: expr.as_const() == Some(0) && ty.is_integer(),
             ty,
             expr,
-            lvalue: false
+            lvalue: false,
+            wide: false
         }
     }
 
@@ -92,7 +92,8 @@ impl Value {
             ty,
             expr: address,
             lvalue: true,
-            zero: false
+            zero: false,
+            wide: false
         }
     }
 }
@@ -132,11 +133,48 @@ struct Current {
     block: usize,
     nb_blocks: usize,
     first_block: Option<Loc>,
-    address_taken: Option<(Loc, Rc<str>)>,
     /// Temporaries used by the current statement
     temporaries: usize,
     nb_temporaries: usize,
     nb_statics: usize
+}
+
+/// Read a BASM file and those it includes, to know the names it uses. What cannot
+/// be read is left to BASM.
+fn read_assembly(path: &Path, known: &mut Vec<PathBuf>, texts: &mut Vec<String>) {
+    if known.iter().any(|p| p == path) {
+        return;
+    }
+    known.push(path.to_owned());
+    let Ok(bytes) = fs_err::read(path)
+    else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    for line in text.lines() {
+        // also after another instruction, or in a condition
+        for (at, _) in line.to_ascii_lowercase().match_indices("include") {
+            let rest = line[at + "include".len()..].trim_start();
+            let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\''))
+            else {
+                continue;
+            };
+            let Some(wanted) = rest[1..].split(quote).next()
+            else {
+                continue;
+            };
+            let wanted = Path::new(wanted);
+            let beside = path.parent().map(|dir| dir.join(wanted));
+            if let Some(found) = beside
+                .into_iter()
+                .chain([wanted.to_owned()])
+                .find(|p| p.is_file())
+            {
+                read_assembly(&found, known, texts);
+            }
+        }
+    }
+    texts.push(text);
 }
 
 /// All the C files of a program
@@ -152,7 +190,12 @@ pub struct Front {
     strings: HashMap<Vec<u8>, Sym>,
     asm_files: Vec<Rc<str>>,
     asm_texts: Vec<String>,
-    units: usize
+    /// The names already given in the assembly source
+    names: HashSet<Sym>,
+    /// The names of the global things of C, by file when they are `static`
+    global_names: HashMap<(Option<String>, Rc<str>), Sym>,
+    /// The types of the functions whose address is converted to something else
+    converted: Vec<Rc<FuncType>>
 }
 
 impl Front {
@@ -168,13 +211,14 @@ impl Front {
             strings: HashMap::new(),
             asm_files: Vec::new(),
             asm_texts: Vec::new(),
-            units: 0
+            names: HashSet::new(),
+            global_names: HashMap::new(),
+            converted: Vec::new()
         }
     }
 
     /// Read one C file. `unit` is the prefix of its `static` names.
     pub fn add_unit(&mut self, unit: &str, tokens: &[Token]) -> Result<()> {
-        self.units += 1;
         let end = tokens.last().map(|t| t.loc).unwrap_or_default();
         let mut parser = Parser {
             front: self,
@@ -187,13 +231,30 @@ impl Front {
                 ..tokens.first().cloned().unwrap_or_else(|| empty_token(end))
             },
             scopes: vec![Scope::default()],
-            current: None
+            current: None,
+            depth: 0
         };
         parser.end.loc = end;
         while !parser.at_end() {
             parser.external_declaration()?;
         }
         Ok(())
+    }
+
+    /// A name that nothing else has, and that is only a name for BASM: `ch` is a
+    /// number. It is `wanted` when that is possible.
+    fn assembly_name(&mut self, wanted: String) -> Sym {
+        let reserved = |name: &str| name != "main" && (self.options.is_reserved)(name);
+        let mut name = wanted;
+        if reserved(&name) {
+            name = format!("user_{name}");
+        }
+        while self.names.contains(name.as_str()) || reserved(&name) {
+            name.push('_');
+        }
+        let name: Sym = name.into();
+        self.names.insert(name.clone());
+        name
     }
 
     /// Check the whole program
@@ -220,7 +281,8 @@ impl Front {
             functions: self.functions,
             data: self.data,
             asm_files: self.asm_files,
-            asm_texts: self.asm_texts
+            asm_texts: self.asm_texts,
+            converted: self.converted
         }
         .finish(self.options.evaluate)
     }
@@ -245,7 +307,8 @@ struct Parser<'a> {
     pos: usize,
     end: Token,
     scopes: Vec<Scope>,
-    current: Option<Current>
+    current: Option<Current>,
+    depth: usize
 }
 
 const UNSUPPORTED_TYPES: &[&str] = &["float", "double", "_Complex"];
@@ -358,16 +421,31 @@ impl<'a> Parser<'a> {
     }
 
     /// The name of a global thing in the assembly source
-    fn global_name(&self, name: &str, is_static: bool) -> Sym {
-        if is_static {
-            format!("{}__{name}", self.unit).into()
+    fn global_name(&mut self, name: &str, is_static: bool) -> Sym {
+        let key = (is_static.then(|| self.unit.clone()), name.into());
+        if let Some(sym) = self.front.global_names.get(&key) {
+            return sym.clone();
         }
-        else if name != "main" && (self.front.options.is_reserved)(name) {
-            format!("c_{name}").into()
+        let sym = self.front.assembly_name(if is_static {
+            format!("{}__{name}", self.unit)
         }
         else {
-            name.into()
+            name.to_owned()
+        });
+        self.front.global_names.insert(key, sym.clone());
+        sym
+    }
+
+    /// Refuse what has too many levels, before the stack does
+    fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        const MAX_DEPTH: usize = 1500;
+        if self.depth == MAX_DEPTH {
+            return self.error("this is nested too deeply");
         }
+        self.depth += 1;
+        let result = read(self);
+        self.depth -= 1;
+        result
     }
 
     fn cur(&mut self) -> &mut Current {
@@ -385,14 +463,16 @@ impl<'a> Parser<'a> {
     }
 
     fn new_local(&mut self, name: &str, size: u16) -> Sym {
-        let current = self.cur();
-        let mut sym: Sym = format!("{}.{name}", current.name).into();
+        let function = self.cur().name.clone();
+        let mut sym: Sym = format!("{function}.{name}").into();
         let mut n = 2;
-        while current.locals.iter().any(|l| l.sym == sym) {
-            sym = format!("{}.{name}_{n}", current.name).into();
+        while self.cur().locals.iter().any(|l| l.sym == sym)
+            || (self.front.options.is_reserved)(&sym)
+        {
+            sym = format!("{function}.{name}_{n}").into();
             n += 1;
         }
-        current.locals.push(Local {
+        self.cur().locals.push(Local {
             sym: sym.clone(),
             size
         });
@@ -661,6 +741,9 @@ impl<'a> Parser<'a> {
             let name = self.ident()?;
             if self.take("=") {
                 value = self.constant_expression()?;
+            }
+            if value > 0xFFFF {
+                return self.error_at(name.loc, "16 bits is the maximum: 65535");
             }
             self.bind(&name, Entity::Constant(value))?;
             value += 1;
@@ -970,10 +1053,11 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             if !self.front.asm_files.contains(&token.text) {
                 self.front.asm_files.push(token.text.clone());
-                // a file embedded in BASM cannot refer to us
-                if let Ok(text) = fs_err::read_to_string(&*token.text) {
-                    self.front.asm_texts.push(text);
-                }
+                read_assembly(
+                    Path::new(&*token.text),
+                    &mut Vec::new(),
+                    &mut self.front.asm_texts
+                );
             }
             return Ok(());
         }
@@ -1072,8 +1156,7 @@ impl<'a> Parser<'a> {
                 name,
                 Entity::Variable {
                     address: address.clone(),
-                    ty: ty.clone(),
-                    local: false
+                    ty: ty.clone()
                 }
             )
         };
@@ -1139,10 +1222,12 @@ impl<'a> Parser<'a> {
                         cells
                     }
                 );
-                self.front.global_order.push(sym);
+                self.front.global_order.push(sym.clone());
             }
         }
-        Ok(())
+        // another declaration may have said more
+        let ty = self.front.globals[&sym].ty.clone();
+        bind(self, &ty)
     }
 
     fn declare_function(
@@ -1213,7 +1298,7 @@ impl<'a> Parser<'a> {
             body: None,
             calls: Vec::new(),
             block: None,
-            address_taken: None
+            address_used: false
         });
         self.front.function_index.insert(sym, i);
         Ok(i)
@@ -1256,7 +1341,6 @@ impl<'a> Parser<'a> {
             block: 0,
             nb_blocks: 0,
             first_block: None,
-            address_taken: None,
             temporaries: 0,
             nb_temporaries: 0,
             nb_statics: 0
@@ -1289,8 +1373,7 @@ impl<'a> Parser<'a> {
                 &token,
                 Entity::Variable {
                     address: addr(var.clone()),
-                    ty: param.ty.clone(),
-                    local: true
+                    ty: param.ty.clone()
                 }
             )?;
             params.push(Param { arg, var, width });
@@ -1312,7 +1395,6 @@ impl<'a> Parser<'a> {
         info.loc = name.loc;
         info.calls = current.calls;
         info.block = current.first_block;
-        info.address_taken = current.address_taken;
         info.body = Some(Function {
             name: sym,
             c_name: name.text,
@@ -1345,8 +1427,7 @@ impl<'a> Parser<'a> {
         let entity = |ty: &Type| {
             Entity::Variable {
                 address: addr(sym.clone()),
-                ty: ty.clone(),
-                local: true
+                ty: ty.clone()
             }
         };
         self.bind(name, entity(&ty))?;
@@ -1389,7 +1470,8 @@ impl<'a> Parser<'a> {
         }
         let current = self.cur();
         current.nb_statics += 1;
-        let from: Sym = format!("{}__init{}", current.name, current.nb_statics).into();
+        let from = format!("{}__init{}", current.name, current.nb_statics);
+        let from = self.front.assembly_name(from);
         self.front.data.push(Data {
             sym: from.clone(),
             cells: Some(cells),
@@ -1416,7 +1498,8 @@ impl<'a> Parser<'a> {
     fn static_local(&mut self, name: &Token, mut ty: Type) -> Result<()> {
         let current = self.cur();
         current.nb_statics += 1;
-        let sym: Sym = format!("{}__{}_{}", current.name, name.text, current.nb_statics).into();
+        let sym = format!("{}__{}_{}", current.name, name.text, current.nb_statics);
+        let sym = self.front.assembly_name(sym);
         let cells = if self.take("=") {
             let (complete, cells) = self.constant_initialiser(ty)?;
             ty = complete;
@@ -1436,8 +1519,7 @@ impl<'a> Parser<'a> {
             name,
             Entity::Variable {
                 address: addr(sym),
-                ty,
-                local: false
+                ty
             }
         )
     }
@@ -1747,6 +1829,10 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<()> {
+        self.nested(Self::statement_inside)
+    }
+
+    fn statement_inside(&mut self) -> Result<()> {
         let token = self.peek().clone();
         let loc = token.loc;
         if self.at_end() {
@@ -2179,7 +2265,13 @@ impl Parser<'_> {
     fn rvalue(&mut self, value: Value, loc: Loc) -> Result<Value> {
         match &value.ty {
             Type::Array(of, _) => Ok(Value::new(Type::Ptr(of.clone()), value.expr)),
-            Type::Func(_) => {
+            Type::Func(ty) => {
+                // the address of a routine of the firmware is a number: remember who it is
+                if ty.attributes.at.is_some() {
+                    for f in &mut self.front.functions {
+                        f.address_used |= f.ty.attributes.at == ty.attributes.at;
+                    }
+                }
                 let expr = value.expr;
                 Ok(Value::new(value.ty.ptr(), expr))
             },
@@ -2196,6 +2288,18 @@ impl Parser<'_> {
                 ))
             },
             _ => Ok(value)
+        }
+    }
+
+    /// A function can then be called by a pointer of another type
+    fn note_conversion(&mut self, from: &Type, to: &Type) {
+        if let Type::Ptr(function) = from
+            && let Type::Func(ty) = &**function
+            && from != to
+            && *to != Type::Bool
+            && !self.front.converted.contains(ty)
+        {
+            self.front.converted.push(ty.clone());
         }
     }
 
@@ -2234,6 +2338,7 @@ impl Parser<'_> {
                 )
             );
         }
+        self.note_conversion(&value.ty, to);
         Ok(self.cast_scalar(value.expr, &value.ty, to))
     }
 
@@ -2265,6 +2370,10 @@ impl Parser<'_> {
     }
 
     fn assignment(&mut self) -> Result<Value> {
+        self.nested(Self::assignment_inside)
+    }
+
+    fn assignment_inside(&mut self) -> Result<Value> {
         let loc = self.loc();
         let left = self.conditional()?;
         let token = self.peek().clone();
@@ -2337,6 +2446,10 @@ impl Parser<'_> {
     }
 
     fn conditional(&mut self) -> Result<Value> {
+        self.nested(Self::conditional_inside)
+    }
+
+    fn conditional_inside(&mut self) -> Result<Value> {
         let loc = self.loc();
         let cond_value = self.binary_expression(0)?;
         if !self.take("?") {
@@ -2355,6 +2468,9 @@ impl Parser<'_> {
         let no = self.rvalue(no, no_loc)?;
         let ty = match (&yes.ty, &no.ty) {
             (a, b) if a.is_integer() && b.is_integer() => common(a, b),
+            // a null pointer has no type of its own
+            (Type::Ptr(_), Type::Ptr(_)) if yes.zero => no.ty.clone(),
+            (Type::Ptr(_), Type::Ptr(_)) if no.zero => yes.ty.clone(),
             (Type::Ptr(a), Type::Ptr(_)) if **a == Type::Void => yes.ty.clone(),
             (Type::Ptr(_), Type::Ptr(_)) => no.ty.clone(),
             (Type::Ptr(_), _) => yes.ty.clone(),
@@ -2489,6 +2605,23 @@ impl Parser<'_> {
             };
             return Ok(Value::new(a.ty, bin(op, a.expr, count)));
         }
+        if compare.is_some() || matches!(op, "/" | "%") {
+            for (number, other) in [(&a, &b), (&b, &a)] {
+                let other = self.promote(other.clone());
+                let positive =
+                    fits_u8(&other.expr) || other.expr.as_const().is_some_and(|v| v < 0x8000);
+                if number.wide && other.ty.is_signed() && !positive {
+                    let number = number.expr.as_const().unwrap_or_default();
+                    return self.error_at(
+                        loc,
+                        format!(
+                            "{number} does not fit in an `int`, the type of the other operand: \
+                             write `{number}u` to compute without sign"
+                        )
+                    );
+                }
+            }
+        }
         let ty = common(&a.ty, &b.ty);
         let signed = ty.is_signed();
         let x = extend(a.expr, a.ty.is_signed());
@@ -2513,6 +2646,10 @@ impl Parser<'_> {
     }
 
     fn cast(&mut self) -> Result<Value> {
+        self.nested(Self::cast_inside)
+    }
+
+    fn cast_inside(&mut self) -> Result<Value> {
         if self.is("(") && self.starts_type(&self.peek_at(1).clone()) {
             let loc = self.loc();
             self.pos += 1;
@@ -2536,8 +2673,12 @@ impl Parser<'_> {
                     )
                 );
             }
+            self.note_conversion(&value.ty, &ty);
+            let null = value.zero && matches!(&ty, Type::Ptr(to) if **to == Type::Void);
             let expr = self.cast_scalar(value.expr, &value.ty, &ty);
-            return Ok(Value::new(ty, expr));
+            let mut value = Value::new(ty, expr);
+            value.zero |= null;
+            return Ok(value);
         }
         self.unary()
     }
@@ -2558,12 +2699,7 @@ impl Parser<'_> {
             }
             else {
                 // it is not evaluated
-                let calls = self.current.as_ref().map(|c| c.calls.len());
-                let value = self.unary()?;
-                if let Some(calls) = calls {
-                    self.cur().calls.truncate(calls);
-                }
-                value.ty
+                self.unary()?.ty
             };
             let size = self.size_of(&ty, loc)?;
             return Ok(Value::new(UINT, constant(Width::W, size as i64)));
@@ -2583,7 +2719,6 @@ impl Parser<'_> {
             },
             "&" => {
                 self.pos += 1;
-                let name = self.peek().clone();
                 let value = self.cast()?;
                 if matches!(value.ty, Type::Func(_)) {
                     return self.rvalue(value, loc);
@@ -2591,7 +2726,6 @@ impl Parser<'_> {
                 if !value.lvalue {
                     return self.error_at(loc, "this has no address");
                 }
-                self.note_address(&value.expr, &name);
                 Ok(Value::new(value.ty.ptr(), value.expr))
             },
             "*" => {
@@ -2608,6 +2742,16 @@ impl Parser<'_> {
                     return self.error_at(loc, "an integer is expected");
                 }
                 let value = self.promote(value);
+                if value.wide && token.is("-") {
+                    let number = value.expr.as_const().unwrap_or_default();
+                    if number != 0x8000 {
+                        return self.error_at(
+                            loc,
+                            format!("-{number} does not fit in 16 bits: -32768 is the minimum")
+                        );
+                    }
+                    return Ok(Value::new(INT, value.expr));
+                }
                 Ok(Value::new(
                     value.ty,
                     match &*token.text {
@@ -2624,17 +2768,6 @@ impl Parser<'_> {
                 Ok(Value::new(INT, extend(lnot(value), false)))
             },
             _ => self.postfix()
-        }
-    }
-
-    /// Remember that the address of a local variable is used
-    fn note_address(&mut self, address: &Expr, name: &Token) {
-        if let (ExprKind::Addr(sym, _), Some(current)) = (&address.kind, &mut self.current)
-            && current.locals.iter().any(|l| l.sym == *sym)
-        {
-            current
-                .address_taken
-                .get_or_insert((name.loc, name.text.clone()));
         }
     }
 
@@ -2742,7 +2875,10 @@ impl Parser<'_> {
                 else {
                     INT
                 };
-                Ok(Value::new(ty, constant(Width::W, value as i64)))
+                let decimal = !token.text.starts_with('0');
+                let mut number = Value::new(ty, constant(Width::W, value as i64));
+                number.wide = decimal && value > 0x7FFF && !suffix.contains('u');
+                Ok(number)
             },
             Kind::Char => {
                 self.pos += 1;
@@ -2783,15 +2919,10 @@ impl Parser<'_> {
                 self.pos += 1;
                 match self.lookup(&token.text).cloned() {
                     Some(Entity::Constant(value)) => {
-                        Ok(Value::new(INT, constant(Width::W, value as i64)))
+                        let ty = if value > 0x7FFF { UINT } else { INT };
+                        Ok(Value::new(ty, constant(Width::W, value as i64)))
                     },
-                    Some(Entity::Variable { address, ty, local }) => {
-                        // an array given to someone else
-                        if local && matches!(ty, Type::Array(..)) && !self.is("[") {
-                            self.note_address(&address, &token);
-                        }
-                        Ok(Value::lvalue(ty, address))
-                    },
+                    Some(Entity::Variable { address, ty }) => Ok(Value::lvalue(ty, address)),
                     Some(Entity::Function(sym)) => {
                         let ty = self.front.functions[self.front.function_index[&sym]]
                             .ty
@@ -2889,6 +3020,7 @@ impl Parser<'_> {
             }
         };
         let in_block = self.cur().block != 0;
+        let site = self.cur().calls.len();
         self.cur().calls.push(CallSite {
             target,
             loc,
@@ -2916,7 +3048,8 @@ impl Parser<'_> {
                 kind: ExprKind::Call(Box::new(Call {
                     callee,
                     args: values.into_iter().zip(places).collect(),
-                    ret
+                    ret,
+                    site
                 }))
             }
         ))

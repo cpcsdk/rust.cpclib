@@ -364,7 +364,9 @@ void main(void) {
     let (code, asm) = common::with_stack(move || {
         common::compile(&[("test.c", source)], true, true).unwrap_or_else(|e| panic!("{e}"))
     });
-    for gone in ["log_it:", "unused:", "table:", "puts:", "__str0:", "__rt_"] {
+    for gone in [
+        "log_it:", "unused:", "table:", "puts:", "__str0:", "__rt_div"
+    ] {
         assert!(!asm.contains(gone), "{gone} is in:\n{asm}");
     }
     assert!(asm.contains("from_asm:"), "the assembly uses it:\n{asm}");

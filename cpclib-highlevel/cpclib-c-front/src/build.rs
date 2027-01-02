@@ -71,6 +71,25 @@ impl Expr {
     }
 
     /// Calls `f` on it and on everything below
+    /// The expressions it is made of
+    pub fn children_mut(&mut self) -> Vec<&mut Expr> {
+        match &mut self.kind {
+            Const(_) | Addr(..) => vec![],
+            Load(a) | Neg(a) | Not(a) | SExt(a) | ZExt(a) | Trunc(a) | LNot(a) => vec![&mut **a],
+            Bin(_, a, b) | Cmp { a, b, .. } | And(a, b) | Or(a, b) | Assign(a, b) | Comma(a, b) => {
+                vec![&mut **a, &mut **b]
+            },
+            Cond(a, b, c) => vec![&mut **a, &mut **b, &mut **c],
+            Call(call) => {
+                let mut all: Vec<&mut Expr> = call.args.iter_mut().map(|(e, _)| e).collect();
+                if let crate::ir::Callee::Ptr(target) = &mut call.callee {
+                    all.push(&mut **target);
+                }
+                all
+            }
+        }
+    }
+
     pub fn visit(&self, f: &mut impl FnMut(&Expr)) {
         f(self);
         match &self.kind {
@@ -97,37 +116,45 @@ impl Expr {
     }
 }
 
+/// Whether a word is certainly less than 256
+pub(crate) fn fits_u8(e: &Expr) -> bool {
+    if e.width == Width::B {
+        return false;
+    }
+    match &e.kind {
+        Const(v) => *v < 256,
+        ZExt(_) => true,
+        // one of the two is enough
+        Bin(BinOp::And, a, b) => fits_u8(a) || fits_u8(b),
+        Bin(BinOp::Or | BinOp::Xor | BinOp::Div { .. } | BinOp::Mod { .. }, a, b) => {
+            fits_u8(a) && fits_u8(b)
+        },
+        Bin(BinOp::Shr { .. }, a, _) => fits_u8(a),
+        Cond(_, a, b) => fits_u8(a) && fits_u8(b),
+        _ => false
+    }
+}
+
 /// A byte that gives the same word once extended with zeros, when it is certain
 /// that there is one
 fn as_u8(e: &Expr) -> Option<Expr> {
-    if e.width == Width::B {
-        return None;
-    }
-    match &e.kind {
-        Const(v) if *v < 256 => Some(constant(Width::B, *v as i64)),
-        ZExt(inner) => Some((**inner).clone()),
-        Bin(BinOp::And, a, b) => {
-            // one of the two is enough
-            match (as_u8(a), as_u8(b)) {
-                (Some(a), Some(b)) => Some(bin(BinOp::And, a, b)),
-                (Some(a), None) => Some(bin(BinOp::And, a, trunc((**b).clone()))),
-                (None, Some(b)) => Some(bin(BinOp::And, trunc((**a).clone()), b)),
-                _ => None
-            }
-        },
-        Bin(op @ (BinOp::Or | BinOp::Xor), a, b) => Some(bin(*op, as_u8(a)?, as_u8(b)?)),
-        Bin(BinOp::Div { .. }, a, b) => {
-            Some(bin(BinOp::Div { signed: false }, as_u8(a)?, as_u8(b)?))
-        },
-        Bin(BinOp::Mod { .. }, a, b) => {
-            Some(bin(BinOp::Mod { signed: false }, as_u8(a)?, as_u8(b)?))
-        },
-        Bin(BinOp::Shr { .. }, a, b) => {
-            Some(bin(BinOp::Shr { signed: false }, as_u8(a)?, (**b).clone()))
-        },
-        Cond(c, a, b) => Some(cond((**c).clone(), as_u8(a)?, as_u8(b)?)),
-        _ => None
-    }
+    // it is known before anything is built: to try, and fail, at each level would
+    // take an exponential time
+    fits_u8(e).then(|| {
+        let byte = |e: &Expr| trunc(e.clone());
+        match &e.kind {
+            Const(v) => constant(Width::B, *v as i64),
+            ZExt(inner) => (**inner).clone(),
+            Bin(BinOp::Div { .. }, a, b) => bin(BinOp::Div { signed: false }, byte(a), byte(b)),
+            Bin(BinOp::Mod { .. }, a, b) => bin(BinOp::Mod { signed: false }, byte(a), byte(b)),
+            Bin(BinOp::Shr { .. }, a, b) => {
+                bin(BinOp::Shr { signed: false }, byte(a), (**b).clone())
+            },
+            Bin(op, a, b) => bin(*op, byte(a), byte(b)),
+            Cond(c, a, b) => cond((**c).clone(), byte(a), byte(b)),
+            _ => unreachable!("see `fits_u8`")
+        }
+    })
 }
 
 /// A byte that gives the same word once its sign extended

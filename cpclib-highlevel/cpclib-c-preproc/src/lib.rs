@@ -142,11 +142,19 @@ impl Token {
 /// The tokens as text, for `-E`
 pub fn to_text(tokens: &[Token]) -> String {
     let mut out = String::new();
+    let mut previous: Option<&Token> = None;
     for token in tokens {
+        // what a macro puts side by side is not one token
+        let glued = previous.is_some_and(|p| {
+            (p.loc.file, p.loc.end) != (token.loc.file, token.loc.start)
+                && ((p.kind == Kind::Punct && token.kind == Kind::Punct)
+                    || (p.kind != Kind::Punct && token.kind != Kind::Punct))
+        });
+        previous = Some(token);
         if token.bol && !out.is_empty() {
             out.push('\n');
         }
-        else if token.space {
+        else if token.space || glued {
             out.push(' ');
         }
         match token.kind {

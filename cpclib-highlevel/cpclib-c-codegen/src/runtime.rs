@@ -1,4 +1,6 @@
 //! The routines the generated code may need. Only those used are written.
+//!
+//! Those with a C name may be replaced by the user's: none needs another one of them.
 
 use std::collections::BTreeSet;
 
@@ -266,11 +268,11 @@ __rt_shrs16:
 "
     },
     Routine {
-        name: "putchar",
+        name: "__rt_putchar",
         needs: &[],
         source: "\
 ; a = the character, also returned in hl
-putchar:
+__rt_putchar:
     ld l,a
     ld h,0
     cp 10
@@ -282,8 +284,13 @@ putchar:
 "
     },
     Routine {
+        name: "putchar",
+        needs: &["__rt_putchar"],
+        source: "putchar equ __rt_putchar\n"
+    },
+    Routine {
         name: "puts",
-        needs: &["putchar"],
+        needs: &["__rt_putchar"],
         source: "\
 ; hl = a string that ends by 0
 puts:
@@ -292,12 +299,12 @@ puts:
     jr z,.end_of_line
     inc hl
     push hl
-    call putchar
+    call __rt_putchar
     pop hl
     jr puts
 .end_of_line:
     ld a,10
-    jp putchar
+    jp __rt_putchar
 "
     },
     Routine {

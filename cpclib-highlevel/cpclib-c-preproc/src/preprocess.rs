@@ -47,6 +47,18 @@ struct Preprocessor<'a> {
     depth: usize
 }
 
+/// Accents are only found in comments and strings: a file which is not in UTF-8 is
+/// one of the old times, in Latin-1
+fn read_source(path: &Utf8Path) -> std::io::Result<String> {
+    let bytes = fs_err::read(path)?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.as_bytes().iter().map(|b| *b as char).collect());
+    Ok(match text.strip_prefix('\u{feff}') {
+        Some(text) => text.to_owned(),
+        None => text
+    })
+}
+
 /// Preprocess one C file. Gives its tokens, and the `#warning`s.
 pub fn preprocess(
     path: &Utf8Path,
@@ -71,7 +83,7 @@ pub fn preprocess(
     let file = pp.sources.add("<command line>", predefined);
     pp.file(file)?;
 
-    let text = fs_err::read_to_string(path).map_err(|e| {
+    let text = read_source(path).map_err(|e| {
         Diagnostic::new(
             Loc {
                 file,
@@ -358,8 +370,7 @@ impl Preprocessor<'_> {
                 if self.once.contains(path.as_str()) {
                     return Ok(());
                 }
-                let text = fs_err::read_to_string(&path)
-                    .map_err(|e| Diagnostic::new(loc, e.to_string()))?;
+                let text = read_source(&path).map_err(|e| Diagnostic::new(loc, e.to_string()))?;
                 (path.into_string(), Rc::from(text))
             },
             None => {

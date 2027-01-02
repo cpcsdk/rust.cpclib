@@ -173,7 +173,9 @@ pub struct Call {
     pub callee: Callee,
     pub args: Vec<(Expr, ArgLoc)>,
     /// `None` for `void`
-    pub ret: Option<RetLoc>
+    pub ret: Option<RetLoc>,
+    /// Its number in the function, to know where it comes from
+    pub site: usize
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -308,6 +310,15 @@ pub struct Program {
     pub asm_files: Vec<Rc<str>>,
     /// Functions whose duration has to be checked
     pub durations: Vec<(Sym, u32)>,
-    /// Symbols used but defined nowhere in the C files
-    pub externals: Vec<Sym>
+    /// Functions used but defined nowhere in the C files
+    pub externals: Vec<External>
+}
+
+#[derive(Clone, Debug)]
+pub struct External {
+    pub name: Sym,
+    /// As the user wrote it
+    pub c_name: Rc<str>,
+    /// Where it is declared
+    pub loc: Loc
 }

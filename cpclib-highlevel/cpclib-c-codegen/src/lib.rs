@@ -115,7 +115,7 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
 
     let mut rest = String::new();
     for external in &program.externals {
-        if let Some(routine) = runtime::get(external) {
+        if let Some(routine) = runtime::get(&external.name) {
             runtime.insert(routine.name);
         }
     }

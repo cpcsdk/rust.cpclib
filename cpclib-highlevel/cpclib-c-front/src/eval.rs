@@ -46,7 +46,9 @@ enum Value {
     Int(u16),
     /// An object, and an offset
     Pointer(usize, i32),
-    Function(Sym)
+    Function(Sym),
+    /// Something that only the assembler knows
+    Symbol(Sym, i32)
 }
 
 #[derive(Clone, Debug)]
@@ -132,6 +134,7 @@ impl<'a> Evaluator<'a> {
                     Byte::Low(value) if matches!(object.bytes.get(i + 1), Some(Byte::High)) => {
                         match value {
                             Value::Function(sym) => Cell::Addr(sym.clone(), 0),
+                            Value::Symbol(sym, offset) => Cell::Addr(sym.clone(), *offset),
                             Value::Pointer(to, offset) if self.objects[*to].global => {
                                 Cell::Addr(self.objects[*to].name.clone(), *offset)
                             },
@@ -176,10 +179,7 @@ impl<'a> Evaluator<'a> {
         if let Some(i) = self.globals.get(sym) {
             return Ok(*i);
         }
-        let Some(data) = self.data.get(sym).copied()
-        else {
-            return fail(format!("`{sym}` is not known while compiling"));
-        };
+        let data = self.data[sym];
         if self.access == Access::Constants && !data.constant {
             return fail(format!("`{sym}` may change"));
         }
@@ -195,13 +195,11 @@ impl<'a> Evaluator<'a> {
                         Ok(match cell {
                             Cell::Byte(b) => Byte::Known(*b),
                             Cell::Addr(to, offset) => {
-                                let value = if self.functions.contains_key(to) {
-                                    Value::Function(to.clone())
-                                }
-                                else {
-                                    Value::Pointer(self.global(to)?, *offset)
-                                };
-                                Byte::Low(value)
+                                Byte::Low(match self.symbol(to, &Frame::new())? {
+                                    Value::Pointer(object, _) => Value::Pointer(object, *offset),
+                                    Value::Symbol(sym, _) => Value::Symbol(sym, *offset),
+                                    other => other
+                                })
                             },
                             Cell::AddrHigh => Byte::High
                         })
@@ -344,6 +342,9 @@ impl<'a> Evaluator<'a> {
         if self.functions.contains_key(sym) {
             return Ok(Value::Function(sym.clone()));
         }
+        if !self.data.contains_key(sym) {
+            return Ok(Value::Symbol(sym.clone(), 0));
+        }
         Ok(Value::Pointer(self.global(sym)?, 0))
     }
 
@@ -352,8 +353,7 @@ impl<'a> Evaluator<'a> {
             Value::Pointer(object, offset) => {
                 let object = &mut self.objects[*object];
                 let size = object.bytes.len();
-                // a big index is added as a negative number
-                let offset = (offset + more).rem_euclid(0x10000);
+                let offset = offset + more;
                 let found = usize::try_from(offset)
                     .ok()
                     .and_then(|i| object.bytes.get_mut(i));
@@ -372,7 +372,8 @@ impl<'a> Evaluator<'a> {
                     "the memory of the CPC is not known while compiling (address 0x{at:04X})"
                 ))
             },
-            Value::Function(name) => fail(format!("the code of `{name}` cannot be read"))
+            Value::Function(name) => fail(format!("the code of `{name}` cannot be read")),
+            Value::Symbol(name, _) => fail(format!("`{name}` is not known while compiling"))
         }
     }
 
@@ -420,6 +421,27 @@ impl<'a> Evaluator<'a> {
         Ok(())
     }
 
+    /// Addresses have 16 bits: the one past 32767 bytes is not a negative offset,
+    /// unless the object is smaller
+    fn normalise(&self, value: Value) -> Value {
+        match value {
+            Value::Pointer(object, offset) => {
+                let offset = offset.rem_euclid(0x10000);
+                let size = self.objects[object].bytes.len() as i32;
+                Value::Pointer(
+                    object,
+                    if offset <= size {
+                        offset
+                    }
+                    else {
+                        offset as u16 as i16 as i32
+                    }
+                )
+            },
+            other => other
+        }
+    }
+
     // ------------------------------------------------------- expressions
 
     fn int(&mut self, e: &Expr, frame: &Frame) -> Result<u16> {
@@ -446,7 +468,8 @@ impl<'a> Evaluator<'a> {
             ExprKind::Const(v) => Value::Int(*v),
             ExprKind::Addr(sym, offset) => {
                 match self.symbol(sym, frame)? {
-                    Value::Pointer(object, _) => Value::Pointer(object, *offset),
+                    Value::Pointer(object, _) => self.normalise(Value::Pointer(object, *offset)),
+                    Value::Symbol(sym, _) => Value::Symbol(sym, *offset),
                     other => other
                 }
             },
@@ -462,7 +485,8 @@ impl<'a> Evaluator<'a> {
             ExprKind::Bin(op, a, b) => {
                 let b = self.expr(b, frame)?;
                 let a = self.expr(a, frame)?;
-                binary(*op, e.width, a, b)?
+                let result = binary(*op, e.width, a, b)?;
+                self.normalise(result)
             },
             ExprKind::Cmp { op, signed, a, b } => {
                 let width = a.width;
@@ -511,6 +535,13 @@ fn binary(op: BinOp, width: Width, a: Value, b: Value) -> Result<Value> {
         },
         (BinOp::Sub, Value::Pointer(o, offset), Value::Int(v)) => {
             Value::Pointer(o, offset - v as i16 as i32)
+        },
+        (BinOp::Add, Value::Symbol(sym, offset), Value::Int(v))
+        | (BinOp::Add, Value::Int(v), Value::Symbol(sym, offset)) => {
+            Value::Symbol(sym, offset + v as i16 as i32)
+        },
+        (BinOp::Sub, Value::Symbol(sym, offset), Value::Int(v)) => {
+            Value::Symbol(sym, offset - v as i16 as i32)
         },
         (BinOp::Sub, Value::Pointer(a, x), Value::Pointer(b, y)) if a == b => {
             Value::Int((x - y) as u16)
@@ -562,41 +593,14 @@ fn compare(op: CmpOp, signed: bool, width: Width, a: Value, b: Value) -> Result<
 pub(crate) fn replace_calls(e: &mut Expr, known: &mut impl FnMut(&Call) -> Option<u16>) -> bool {
     let width = e.width;
     let mut changed = false;
-    match &mut e.kind {
-        ExprKind::Const(_) | ExprKind::Addr(..) => {},
-        ExprKind::Load(a)
-        | ExprKind::Neg(a)
-        | ExprKind::Not(a)
-        | ExprKind::SExt(a)
-        | ExprKind::ZExt(a)
-        | ExprKind::Trunc(a)
-        | ExprKind::LNot(a) => changed |= replace_calls(a, known),
-        ExprKind::Bin(_, a, b)
-        | ExprKind::Cmp { a, b, .. }
-        | ExprKind::And(a, b)
-        | ExprKind::Or(a, b)
-        | ExprKind::Assign(a, b)
-        | ExprKind::Comma(a, b) => {
-            changed |= replace_calls(a, known);
-            changed |= replace_calls(b, known);
-        },
-        ExprKind::Cond(a, b, c) => {
-            changed |= replace_calls(a, known);
-            changed |= replace_calls(b, known);
-            changed |= replace_calls(c, known);
-        },
-        ExprKind::Call(call) => {
-            if let Callee::Ptr(target) = &mut call.callee {
-                changed |= replace_calls(target, known);
-            }
-            for (arg, _) in &mut call.args {
-                changed |= replace_calls(arg, known);
-            }
-            if let Some(value) = known(call) {
-                *e = build::constant(width, value as i64);
-                return true;
-            }
-        }
+    for child in e.children_mut() {
+        changed |= replace_calls(child, known);
+    }
+    if let ExprKind::Call(call) = &e.kind
+        && let Some(value) = known(call)
+    {
+        *e = build::constant(width, value as i64);
+        return true;
     }
     if changed {
         let old = std::mem::replace(e, build::constant(width, 0));

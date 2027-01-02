@@ -6,8 +6,12 @@ use std::rc::Rc;
 
 use cpclib_c_preproc::{Diagnostic, Loc};
 
+use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
-use crate::ir::{Call, Callee, Cell, Data, Expr, ExprKind, Function, Label, Program, Stmt, Sym};
+use crate::ir::{
+    BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Label, Local, Program,
+    Stmt, Sym, Width
+};
 use crate::types::FuncType;
 
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -38,8 +42,8 @@ pub(crate) struct FuncInfo {
     pub calls: Vec<CallSite>,
     /// Where it takes the machine from the firmware
     pub block: Option<Loc>,
-    /// Variables whose address is taken
-    pub address_taken: Option<(Loc, Rc<str>)>
+    /// It has a fixed address, and something else than a direct call uses it
+    pub address_used: bool
 }
 
 fn function_of(sym: &str) -> &str {
@@ -82,6 +86,171 @@ fn references(body: &[Stmt], out: &mut Vec<String>) {
             Stmt::Copy { to, from, .. } => out.extend([to.to_string(), from.to_string()]),
             Stmt::Asm(text) => out.extend(words(text).map(str::to_owned)),
             _ => {}
+        }
+    }
+}
+
+/// Whether an assembly source has this label
+fn defines(asm: &str, name: &str) -> bool {
+    asm.lines().any(|line| {
+        line.trim_start().strip_prefix(name).is_some_and(|rest| {
+            rest.starts_with(':')
+                || (!line.starts_with([' ', '\t'])
+                    && !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || "_.(".contains(c)))
+        })
+    })
+}
+
+impl FuncInfo {
+    /// Forget the calls that are not in the body any more
+    fn keep_live_calls(&mut self) {
+        let Some(body) = &self.body
+        else {
+            return;
+        };
+        let mut live = HashSet::new();
+        visit_expressions(&body.body, &mut |e| {
+            if let ExprKind::Call(call) = &e.kind {
+                live.insert(call.site);
+            }
+        });
+        let mut site = 0;
+        self.calls.retain(|_| {
+            site += 1;
+            live.contains(&(site - 1))
+        });
+        if !body.body.iter().any(|s| matches!(s, Stmt::Takeover)) {
+            self.block = None;
+        }
+    }
+}
+
+/// A local variable whose address goes somewhere, and where: reading or writing it
+/// is not enough
+fn escaping_local(function: &Function) -> Option<(Loc, String)> {
+    fn place(e: &Expr, prefix: &str) -> Option<String> {
+        match &e.kind {
+            ExprKind::Addr(..) => None,
+            // an index
+            ExprKind::Bin(BinOp::Add | BinOp::Sub, a, b) => {
+                place(a, prefix).or_else(|| place(b, prefix))
+            },
+            _ => value(e, prefix)
+        }
+    }
+    fn value(e: &Expr, prefix: &str) -> Option<String> {
+        match &e.kind {
+            ExprKind::Const(_) => None,
+            ExprKind::Addr(sym, _) => sym.strip_prefix(prefix).map(str::to_owned),
+            ExprKind::Load(a) => place(a, prefix),
+            ExprKind::Assign(to, v) => place(to, prefix).or_else(|| value(v, prefix)),
+            ExprKind::Neg(a)
+            | ExprKind::Not(a)
+            | ExprKind::SExt(a)
+            | ExprKind::ZExt(a)
+            | ExprKind::Trunc(a)
+            | ExprKind::LNot(a) => value(a, prefix),
+            ExprKind::Bin(_, a, b)
+            | ExprKind::Cmp { a, b, .. }
+            | ExprKind::And(a, b)
+            | ExprKind::Or(a, b)
+            | ExprKind::Comma(a, b) => value(a, prefix).or_else(|| value(b, prefix)),
+            ExprKind::Cond(a, b, c) => {
+                value(a, prefix)
+                    .or_else(|| value(b, prefix))
+                    .or_else(|| value(c, prefix))
+            },
+            ExprKind::Call(call) => {
+                let target = match &call.callee {
+                    Callee::Ptr(e) => value(e, prefix),
+                    _ => None
+                };
+                target.or_else(|| call.args.iter().find_map(|(e, _)| value(e, prefix)))
+            }
+        }
+    }
+    let prefix = format!("{}.", function.name);
+    let mut line = function.loc;
+    for stmt in &function.body {
+        let found = match stmt {
+            Stmt::Line(loc) => {
+                line = *loc;
+                None
+            },
+            Stmt::Expr(e)
+            | Stmt::Branch { cond: e, .. }
+            | Stmt::Switch { value: e, .. }
+            | Stmt::Return(Some(e)) => value(e, &prefix),
+            _ => None
+        };
+        if let Some(name) = found {
+            return Some((line, name));
+        }
+    }
+    None
+}
+
+/// The variables of a function are saved before a call that may come back to it,
+/// and the effects of the arguments on them must not be lost: compute these first.
+fn arguments_before_saving(function: &mut Function) {
+    fn visit(e: &mut Expr, function: &str, calls: &Reentrant, locals: &mut Vec<Local>) {
+        for child in e.children_mut() {
+            visit(child, function, calls, locals);
+        }
+        let ExprKind::Call(call) = &mut e.kind
+        else {
+            return;
+        };
+        let reenters = match &call.callee {
+            Callee::Sym(name) => calls.names.contains(name),
+            Callee::Ptr(_) => calls.by_pointer,
+            Callee::At(..) => false
+        };
+        if !reenters {
+            return;
+        }
+        let mut before = Vec::new();
+        let mut keep = |value: &mut Expr| {
+            if value.is_pure() {
+                return;
+            }
+            let sym: Sym = format!("{function}.__early{}", locals.len()).into();
+            locals.push(Local {
+                sym: sym.clone(),
+                size: 2
+            });
+            let read = build::load(value.width, build::addr(sym.clone()));
+            before.push(build::assign(
+                build::addr(sym),
+                std::mem::replace(value, read)
+            ));
+        };
+        for (arg, _) in &mut call.args {
+            keep(arg);
+        }
+        if let Callee::Ptr(target) = &mut call.callee {
+            keep(target);
+        }
+        for first in before.into_iter().rev() {
+            let call = std::mem::replace(e, build::constant(Width::B, 0));
+            *e = build::comma(first, call);
+        }
+    }
+    struct Reentrant {
+        names: Vec<Sym>,
+        by_pointer: bool
+    }
+    let calls = Reentrant {
+        names: function.reenters.clone(),
+        by_pointer: function.reenters_by_pointer
+    };
+    for stmt in &mut function.body {
+        if let Stmt::Expr(e)
+        | Stmt::Branch { cond: e, .. }
+        | Stmt::Switch { value: e, .. }
+        | Stmt::Return(Some(e)) = stmt
+        {
+            visit(e, &function.name, &calls, &mut function.locals);
         }
     }
 }
@@ -145,7 +314,9 @@ pub(crate) struct Whole {
     pub data: Vec<Data>,
     pub asm_files: Vec<Rc<str>>,
     /// The texts of these files, as far as they could be read
-    pub asm_texts: Vec<String>
+    pub asm_texts: Vec<String>,
+    /// The types of the functions that a pointer of another type may call
+    pub converted: Vec<Rc<FuncType>>
 }
 
 impl Whole {
@@ -265,6 +436,13 @@ impl Whole {
             return Err(Diagnostic::new(main.loc, "`main` has no argument on a CPC"));
         }
 
+        // what is never executed needs nothing
+        for f in &mut self.functions {
+            if let Some(body) = &mut f.body {
+                remove_unreachable(&mut body.body);
+                f.keep_live_calls();
+            }
+        }
         let targets = self.targets(&index);
         self.check_machine(&targets)?;
         self.check_recursion(&targets)?;
@@ -274,6 +452,7 @@ impl Whole {
         }
         for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
             remove_unreachable(&mut body.body);
+            arguments_before_saving(body);
         }
         Ok(self.keep_used(&index))
     }
@@ -300,6 +479,13 @@ impl Whole {
                 note(sym);
             }
         }
+        by_address.extend(
+            self.functions
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.address_used)
+                .map(|(i, _)| i)
+        );
         let mut by_address: Vec<usize> = by_address.into_iter().collect();
         by_address.sort_unstable();
 
@@ -315,7 +501,10 @@ impl Whole {
                                 by_address
                                     .iter()
                                     .copied()
-                                    .filter(|i| self.functions[*i].ty == *ty)
+                                    .filter(|i| {
+                                        let other = &self.functions[*i].ty;
+                                        other == ty || self.converted.contains(other)
+                                    })
                                     .collect()
                             },
                         }
@@ -465,7 +654,8 @@ impl Whole {
                 continue;
             };
             let info = &mut self.functions[i];
-            if let Some((taken, name)) = &info.address_taken {
+            let escape = info.body.as_ref().and_then(escaping_local);
+            if let Some((taken, name)) = &escape {
                 return Err(Diagnostic::new(
                     *taken,
                     format!(
@@ -477,7 +667,7 @@ impl Whole {
                 .note(*taken, "local variables are static: make it a global one"));
             }
             let body = info.body.as_mut().expect("it makes calls");
-            let size: u16 = body.locals.iter().map(|l| l.size).sum();
+            let size: u32 = body.locals.iter().map(|l| l.size as u32).sum();
             if size > 64 {
                 return Err(Diagnostic::new(
                     *loc,
@@ -511,7 +701,7 @@ impl Whole {
         for text in &self.asm_texts {
             queue.extend(words(text).map(str::to_owned));
         }
-        let mut externals: Vec<Sym> = Vec::new();
+        let mut externals: Vec<External> = Vec::new();
         while let Some(name) = queue.pop_front() {
             if !used.insert(name.clone()) {
                 continue;
@@ -520,7 +710,15 @@ impl Whole {
             if let Some(f) = index.get(name.as_str()).map(|i| &self.functions[*i]) {
                 match &f.body {
                     Some(body) => references(&body.body, &mut found),
-                    None => externals.push(f.name.clone())
+                    // the one of the user comes before the one of the library
+                    None if self.asm_texts.iter().any(|text| defines(text, &name)) => {},
+                    None => {
+                        externals.push(External {
+                            name: f.name.clone(),
+                            c_name: f.c_name.clone(),
+                            loc: f.loc
+                        });
+                    }
                 }
             }
             if let Some(d) = data_index.get(name.as_str()).map(|i| &self.data[*i]) {

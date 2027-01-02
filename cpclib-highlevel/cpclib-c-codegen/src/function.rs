@@ -34,8 +34,8 @@ pub(crate) fn generate(
     generator.out.text
 }
 
-fn frame_size(function: &Function) -> u16 {
-    function.locals.iter().map(|l| l.size).sum()
+fn frame_size(function: &Function) -> u32 {
+    function.locals.iter().map(|l| l.size as u32).sum()
 }
 
 fn is_recursive(function: &Function) -> bool {
@@ -1039,6 +1039,7 @@ impl Generator<'_> {
         };
         let frame = frame_size(self.function).div_ceil(2);
         if reenters {
+            // the front end has already computed the arguments with effects
             for i in 0..frame {
                 self.op(format!("ld hl,({}.__frame+{})", self.function.name, i * 2));
                 self.op("push hl");

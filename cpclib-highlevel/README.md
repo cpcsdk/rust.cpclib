@@ -9,6 +9,9 @@ the lines of C as comments, and C and assembly use each other's labels.
 cargo run -p cpclib-cc -- main.c other.c -o demo.sna     # or .dsk, .bin, .asm
 ```
 
+The assembly source has the name of the output with `.asm`: a file of yours is never
+overwritten, and a disc that exists keeps its other files.
+
 `PLAN.md` explains the design and what comes next. A complete program is in
 [`cpclib-cc/examples/mixed`](cpclib-cc/examples/mixed): the firmware prints, a
 raster in assembly runs without it, and the firmware prints again.
@@ -34,9 +37,11 @@ extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
 - Without `__reg`, the first word is in `hl`, the next ones in `de` and `bc`; the
   first byte is in `a`. What remains is in `function.__argN` variables. A result
   is in `a` or `hl`. A routine called from C can modify everything but `sp`.
-- A C function and a global variable have their own name as a label. A local
+- A C function and a global variable have their own name as a label, or `user_name`
+  when BASM sees something else there: `ch` is a hexadecimal number. A local
   variable is `function.variable`, and a `static` one of a file `file__name`.
-- `__asm ... __endasm;` contains BASM lines, copied as they are.
+- `__asm ... __endasm;` contains BASM lines, copied as they are. In a macro, they
+  become a single line: separate the instructions with `:`.
 
 ## Firmware, or the whole machine
 
@@ -99,9 +104,11 @@ until then, call your assembly routine.
 
 - Local variables have fixed addresses, which is fast on a Z80. Recursion works
   (they are saved around the calls), except when the address of a local variable
-  is taken: this is refused. A C function must not be called by an interrupt
-  while it may already be running; the compiler does not see that.
-- `const` is not enforced.
+  is taken: this is refused. A C function must not be called by an interrupt, nor by
+  an assembly routine that it has called, while it is already running: the compiler
+  does not see that.
+- `const` is not enforced, and `volatile` is ignored: every access written in C is
+  done, except a value that is read and not used.
 - The compiler stops at the first error.
 
 ## Tests
