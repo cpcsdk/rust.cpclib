@@ -92,3 +92,16 @@ fn the_old_value_of_a_counter_and_its_test() {
         ]
     );
 }
+
+#[test]
+fn a_volatile_second_operand_is_read() {
+    let asm = assembly(
+        "extern volatile u8 a __at(0xBE40); extern volatile u8 b __at(0xBE41);
+         extern volatile u16 c __at(0xBE42); extern volatile u16 d __at(0xBE44);
+         void main(void) { u8 x = a + b; u16 y = c + d; }"
+    );
+    let main = part(&asm, "\nmain:\n", "ret");
+    for address in [0xBE40, 0xBE41, 0xBE42, 0xBE44] {
+        assert!(main.contains(&address.to_string()), "{main}");
+    }
+}

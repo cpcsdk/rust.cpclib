@@ -352,6 +352,14 @@ impl Generator<'_> {
         }
     }
 
+    /// The same when it is the operand `e` that is volatile, read by an instruction
+    /// that also does something else
+    fn keep_operand(&mut self, e: &Expr, start: usize) {
+        if matches!(e.kind, Volatile(_)) {
+            self.keep_from(start);
+        }
+    }
+
     // -------------------------------------------------------- statements
 
     fn function(&mut self, sources: &Sources) {
@@ -603,7 +611,11 @@ impl Generator<'_> {
                 self.word(a);
                 self.op("ld a,(hl)");
             },
-            Bin(op, a, b) => self.byte_operation(*op, a, b),
+            Bin(op, a, b) => {
+                let start = self.items.len();
+                self.byte_operation(*op, a, b);
+                self.keep_operand(b, start);
+            },
             Neg(a) => {
                 self.byte(a);
                 self.op("neg");
@@ -723,6 +735,7 @@ impl Generator<'_> {
     fn word_in_de(&mut self, e: &Expr) -> bool {
         if let Some(direct) = direct_word(e) {
             self.op(format!("ld de,{direct}"));
+            self.keep_operand(e, self.items.len() - 1);
             return true;
         }
         match &e.kind {
@@ -1303,8 +1316,10 @@ impl Generator<'_> {
     fn compare_registers(&mut self, op: CmpOp, a: &Expr, b: &Expr, target: Label) {
         match a.width {
             Width::B => {
+                let start = self.items.len();
                 let second = self.two_bytes(a, b);
                 self.op(format!("cp {second}"));
+                self.keep_operand(b, start);
             },
             Width::W => {
                 if let (CmpOp::Lt | CmpOp::Ge, Some(v)) = (op, b.as_const()) {
