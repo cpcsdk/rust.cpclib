@@ -873,6 +873,24 @@ where
         return Verdict::Unknown;
     };
 
+    // The address of a label is not a constant: this very rewrite, or another
+    // one, shortens the code and moves it. `ld de,table` then does not put 64 in
+    // `e` any more. Only the same operand, written twice, is certain.
+    if [lhs, rhs]
+        .iter()
+        .any(|operand| depends_on_address(operand, captures))
+    {
+        return match (
+            resolve_operand(lhs, captures),
+            resolve_operand(rhs, captures)
+        ) {
+            (Some(a), Some(b)) if a.to_data_access() == b.to_data_access() => {
+                Verdict::from_bool(want_equal)
+            },
+            _ => Verdict::Unknown
+        };
+    }
+
     // Numeric comparison first: this is what upstream overwhelmingly means
     // (`equal(?const,0)`, `notEqual(?8bitconst1,255)`).
     if let (Some(a), Some(b)) = (
@@ -1053,6 +1071,24 @@ where
 
 /// A `JR`'s own encoded length, which its displacement is relative to.
 const JR_OPCODE_LEN: i64 = 2;
+
+/// Whether the value of an operand pattern is, or may be, an address
+fn depends_on_address<D>(pattern: &OperandPattern, captures: &Captures<'_, D>) -> bool
+where D: DataAccessElem {
+    match pattern {
+        OperandPattern::Number(_) | OperandPattern::Ident(_) | OperandPattern::Indirect(_) => false,
+        OperandPattern::Variable(name) => {
+            captures
+                .operand_of(name)
+                .and_then(|operand| operand.get_expression())
+                .is_some_and(|expr| !expr.is_value())
+        },
+        OperandPattern::Unary { operand, .. } => depends_on_address(operand, captures),
+        OperandPattern::Binary { lhs, rhs, .. } => {
+            depends_on_address(lhs, captures) || depends_on_address(rhs, captures)
+        },
+    }
+}
 
 /// Evaluate an operand pattern to a number, substituting captures.
 fn eval_numeric<D, C>(pattern: &OperandPattern, captures: &Captures<'_, D>, ctx: &C) -> Option<i64>
