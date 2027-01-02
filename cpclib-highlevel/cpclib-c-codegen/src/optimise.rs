@@ -61,6 +61,16 @@ fn labels(items: &[Item]) -> HashMap<Label, usize> {
         .collect()
 }
 
+/// The condition that is true when this one is false
+fn inverse(condition: &str) -> &'static str {
+    match condition {
+        "z" => "nz",
+        "nz" => "z",
+        "c" => "nc",
+        _ => "c"
+    }
+}
+
 /// What an item reads and modifies
 fn effects(item: &Item) -> (Regs, Regs) {
     match item {
@@ -1044,13 +1054,8 @@ impl Optimiser {
                     && other.target().is_some()
                     && first_op(over + 1) == there
                 {
-                    let inverse = match *condition {
-                        "z" => "nz",
-                        "nz" => "z",
-                        "c" => "nc",
-                        _ => "c"
-                    };
-                    let new = Insn::new("jp", vec![Arg::If(inverse), other.args[0].clone()]);
+                    let condition = Arg::If(inverse(condition));
+                    let new = Insn::new("jp", vec![condition, other.args[0].clone()]);
                     changes.push((i, Some(new)));
                     changes.push((over, None));
                 }
@@ -1149,6 +1154,17 @@ impl Optimiser {
                 .is_some_and(|item| matches!(item, Item::Op(op) if op.op == "ret"));
             if returns {
                 self.items[i] = Item::Op(Insn::new("ret", vec![op.args[0].clone()]));
+                continue;
+            }
+            // over a return
+            let mut next = (i + 1..).filter(|j| !matches!(self.items.get(*j), Some(Item::Note(_))));
+            if let (Some(over), Some(label)) = (next.next(), next.next())
+                && matches!(self.items.get(over), Some(Item::Op(op)) if op.op == "ret")
+                && self.items.get(label) == Some(&Item::Label(to))
+                && let Arg::If(condition) = op.args[0]
+            {
+                self.items[i] = Item::Op(Insn::new("ret", vec![Arg::If(inverse(condition))]));
+                self.items[over] = Item::Note(String::new());
                 continue;
             }
             let is_dec_b = |item: &Item| matches!(item, Item::Op(op) if op.op == "dec" && op.args == [Arg::R(R8(1))]);
@@ -1860,21 +1876,42 @@ impl Window<'_> {
             }
         }
 
-        // the order of the operands does not matter
-        if let (Some((kept, R8::A)), Some(third)) = (copy(first), op(2))
-            && second.op == "ld"
-            && r(second, 0) == Some(R8::A)
-            && let Some(other @ (Arg::R(_) | Arg::Imm(_) | Arg::Ind(Pair::HL))) = second.args.get(1)
-            && other.bits() & kept.bit() == 0
-            && matches!(third.op, "add" | "and" | "or" | "xor")
-            && third.args.last() == Some(&Arg::R(kept))
-            && dead(kept.bit(), 3)
-            // it is known to be 0, and the other value may be needed elsewhere
-            && *other != Arg::R(R8::A)
+        // `ld c,a`, `ld a,b`, `xor c`: the order of the operands does not matter
+        let commuted = |i: usize| {
+            let (kept, load, computation) = (op(i)?, op(i + 1)?, op(i + 2)?);
+            let (kept, _) = copy(kept).filter(|(_, from)| *from == R8::A)?;
+            let other = load.args.get(1)?;
+            let possible = load.op == "ld"
+                && !load.keep
+                && r(load, 0) == Some(R8::A)
+                && matches!(other, Arg::R(_) | Arg::Imm(_) | Arg::Ind(Pair::HL))
+                && other.bits() & (kept.bit() | A) == 0
+                && matches!(computation.op, "add" | "and" | "or" | "xor")
+                && computation.args.last() == Some(&Arg::R(kept))
+                && dead(kept.bit(), i + 3);
+            let mut new = computation.clone();
+            *new.args.last_mut()? = other.clone();
+            possible.then_some(new)
+        };
+        // the same with something else between
+        if let ("ld", Some(through), Some(third)) = (first.op, r(first, 0), op(2))
+            && matches!(first.args[1], Arg::R(_) | Arg::Imm(_) | Arg::Ind(Pair::HL))
+            && let Some((to, from)) = copy(third)
+            && from == through
+            && to != through
+            && second.target().is_none()
+            && !matches!(second.op, "call" | "ret")
+            && let (reads, writes) = second.effects()
+            && (reads | writes) & (to.bit() | through.bit()) == 0
+            && dead(through.bit(), 3)
+            // A is better there
+            && commuted(2).is_none()
         {
-            let mut new = third.clone();
-            *new.args.last_mut().unwrap() = other.clone();
-            return Some((3, vec![new]));
+            return Some((3, vec![Insn::ld(to, first.args[1].clone()), second.clone()]));
+        }
+
+        if let Some(insn) = commuted(0) {
+            return Some((3, vec![insn]));
         }
 
         // `while (n--)`: the old value is tested, and `dec` on a pair leaves the flags

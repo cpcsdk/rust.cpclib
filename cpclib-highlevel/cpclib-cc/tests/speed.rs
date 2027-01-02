@@ -309,3 +309,33 @@ void main(void) { for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 5; j++) out(test
     assert_eq!(run(&format!("{OUT}{source}")).values, expected);
     assert!(function(&assembly(source), "left").len() < 7);
 }
+
+#[test]
+fn a_whole_unpacker_is_in_registers() {
+    let source = "
+void unpack(u8 *d, const u8 *s) {
+    for (;;) {
+        u8 n = *s++;
+        if (!n) return;
+        if (n & 0x80) { u8 v = *s++; n &= 0x7F; do *d++ = v; while (--n); }
+        else do *d++ = *s++; while (--n);
+    }
+}
+const u8 packed[] = {0x85, 7, 3, 1, 2, 3, 0x82, 9, 0};
+u8 t[12];
+void (*volatile by_address)(u8 *, const u8 *) = unpack;
+void main(void) { by_address(t, packed); for (u8 i = 0; i < 12; i++) out(t[i]); }";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [7, 7, 7, 7, 7, 1, 2, 3, 9, 9, 0, 0]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "unpack");
+    assert!(
+        !code
+            .iter()
+            .any(|l| l.contains("unpack.") && l.contains('(')),
+        "{code:#?}"
+    );
+    assert!(code.contains(&"ret z"), "{code:#?}");
+}
