@@ -9,8 +9,8 @@ use cpclib_c_preproc::{Diagnostic, Kind, Loc, Token, decode_char, decode_string,
 
 use crate::build::*;
 use crate::ir::{
-    ArgLoc, BinOp, Call, Callee, Cell, CmpOp, Data, Expr, ExprKind, Function, Label, Local, Param,
-    Program, Reg, RetLoc, Stmt, Sym, Width, slot_name
+    ArgLoc, BinOp, Call, Callee, Cell, CmpOp, Data, Expr, ExprKind, External, Function, Label,
+    Local, Param, Program, Reg, RetLoc, Stmt, Sym, Width, slot_name
 };
 use crate::program::{CallSite, FuncInfo, Target, Whole};
 use crate::types::*;
@@ -195,7 +195,9 @@ pub struct Front {
     /// The names of the global things of C, by file when they are `static`
     global_names: HashMap<(Option<String>, Rc<str>), Sym>,
     /// The types of the functions whose address is converted to something else
-    converted: Vec<Rc<FuncType>>
+    converted: Vec<Rc<FuncType>>,
+    /// What is allowed, and surely a mistake
+    warnings: Vec<Diagnostic>
 }
 
 impl Front {
@@ -213,7 +215,8 @@ impl Front {
             asm_texts: Vec::new(),
             names: HashSet::new(),
             global_names: HashMap::new(),
-            converted: Vec::new()
+            converted: Vec::new(),
+            warnings: Vec::new()
         }
     }
 
@@ -232,7 +235,8 @@ impl Front {
             },
             scopes: vec![Scope::default()],
             current: None,
-            depth: 0
+            depth: 0,
+            designators: false
         };
         parser.end.loc = end;
         while !parser.at_end() {
@@ -257,11 +261,21 @@ impl Front {
         name
     }
 
-    /// Check the whole program
-    pub fn finish(mut self) -> Result<Program> {
+    /// Check the whole program. Also gives the warnings.
+    pub fn finish(mut self) -> Result<(Program, Vec<Diagnostic>)> {
+        let mut declared = Vec::new();
         for sym in &self.global_order {
             let global = &self.globals[sym];
-            if global.at.is_some() || !global.defined {
+            if global.at.is_some() {
+                continue;
+            }
+            if !global.defined {
+                declared.push(External {
+                    name: sym.clone(),
+                    c_name: global.c_name.clone(),
+                    loc: global.loc,
+                    firmware: false
+                });
                 continue;
             }
             let size = self.structs.size_of(&global.ty).ok_or_else(|| {
@@ -282,9 +296,11 @@ impl Front {
         Whole {
             functions: self.functions,
             data: self.data,
+            declared,
             asm_files: self.asm_files,
             asm_texts: self.asm_texts,
-            converted: self.converted
+            converted: self.converted,
+            warnings: self.warnings
         }
         .finish(self.options.evaluate)
     }
@@ -310,7 +326,9 @@ struct Parser<'a> {
     end: Token,
     scopes: Vec<Scope>,
     current: Option<Current>,
-    depth: usize
+    depth: usize,
+    /// The initialiser being read has designators
+    designators: bool
 }
 
 const UNSUPPORTED_TYPES: &[&str] = &["float", "double", "_Complex"];
@@ -410,7 +428,9 @@ impl<'a> Parser<'a> {
         if let Some(previous) = self.scope().names.get(&name.text) {
             let same = match (previous, &entity) {
                 (Entity::Typedef(a), Entity::Typedef(b)) => a == b,
-                (Entity::Variable { .. }, Entity::Variable { .. }) => is_global,
+                (Entity::Variable { address: a, .. }, Entity::Variable { address: b, .. }) => {
+                    is_global || a == b
+                },
                 (Entity::Function(a), Entity::Function(b)) => a == b,
                 _ => false
             };
@@ -693,7 +713,8 @@ impl<'a> Parser<'a> {
         let mut offset: u32 = 0;
         let mut size: u32 = 0;
         while !self.take("}") {
-            let (_, base) = self.specifiers()?;
+            let (specifiers, base) = self.specifiers()?;
+            self.no_attribute(&specifiers.attributes)?;
             loop {
                 let (member_name, ty, loc) = if self.is(";") {
                     // only the anonymous structs can have no name
@@ -703,7 +724,8 @@ impl<'a> Parser<'a> {
                     ("".into(), base.clone(), self.loc())
                 }
                 else {
-                    let (name, ty, _) = self.declarator(base.clone())?;
+                    let (name, ty, attributes) = self.declarator(base.clone())?;
+                    self.no_attribute(&attributes)?;
                     let Some(name) = name
                     else {
                         return self.error("a name is expected");
@@ -802,12 +824,27 @@ impl<'a> Parser<'a> {
         if nested {
             let inside = self.pos + 1;
             self.skip_parentheses()?;
-            let (ty, attributes) = self.declarator_suffix(ty)?;
+            let (mut ty, mut attributes) = self.declarator_suffix(ty)?;
+            // `void (*vector)(void) __at(0x39)`: this is the place of the pointer
+            if let Type::Func(func) = &ty {
+                let mut func = (**func).clone();
+                attributes.at = func.attributes.at.take();
+                attributes.bank = func.attributes.bank.take();
+                attributes.align = func.attributes.align.take();
+                ty = Type::Func(Rc::new(func));
+            }
             let after = self.pos;
             self.pos = inside;
-            let (name, ty, _) = self.declarator(ty)?;
+            let (name, ty, inner) = self.nested(|parser| parser.declarator(ty))?;
             self.expect(")")?;
             self.pos = after;
+            attributes.add(&inner);
+            if let Type::Func(func) = ty {
+                // it was only a function between parentheses
+                let mut func = (*func).clone();
+                func.attributes.add(&attributes);
+                return Ok((name, Type::Func(Rc::new(func)), Attributes::default()));
+            }
             return Ok((name, ty, attributes));
         }
         let name = if !self.at_end()
@@ -957,8 +994,10 @@ impl<'a> Parser<'a> {
                 return self.error("variadic functions are not supported");
             }
             let loc = self.loc();
-            let (_, base) = self.specifiers()?;
-            let (name, ty, _) = self.declarator(base)?;
+            let (specifiers, base) = self.specifiers()?;
+            self.no_attribute(&specifiers.attributes)?;
+            let (name, ty, attributes) = self.declarator(base)?;
+            self.no_attribute(&attributes)?;
             let ty = match ty {
                 Type::Array(of, _) => Type::Ptr(of),
                 Type::Func(_) => ty.ptr(),
@@ -1072,6 +1111,14 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Where an attribute would not change anything
+    fn no_attribute(&self, attributes: &Attributes) -> Result<()> {
+        if *attributes != Attributes::default() {
+            return self.error("an attribute is for a variable or a function: it cannot be here");
+        }
+        Ok(())
+    }
+
     /// What follows `__bank` or `__align`
     fn placement(&mut self, token: &Token, attributes: &mut Attributes) -> Result<()> {
         self.expect("(")?;
@@ -1103,16 +1150,41 @@ impl<'a> Parser<'a> {
     }
 
     fn type_name(&mut self) -> Result<Type> {
-        let (_, base) = self.specifiers()?;
-        let (name, ty, _) = self.declarator(base)?;
+        let (specifiers, base) = self.specifiers()?;
+        self.no_attribute(&specifiers.attributes)?;
+        let (name, ty, attributes) = self.declarator(base)?;
+        self.no_attribute(&attributes)?;
         if let Some(name) = name {
             return self.error_at(name.loc, "only a type is expected");
         }
         Ok(ty)
     }
 
+    /// `_Static_assert(sizeof map == 512, "two pages");`
+    fn static_assert(&mut self) -> Result<bool> {
+        if !self.take("_Static_assert") {
+            return Ok(false);
+        }
+        self.expect("(")?;
+        let loc = self.loc();
+        let value = self.constant_expression()?;
+        let mut message = "this is false".to_owned();
+        if self.take(",") {
+            if self.peek().kind != Kind::Str {
+                return self.error("a message is expected");
+            }
+            message = String::from_utf8_lossy(&self.string()?).into_owned();
+        }
+        self.expect(")")?;
+        self.expect(";")?;
+        if value == 0 {
+            return self.error_at(loc, message);
+        }
+        Ok(true)
+    }
+
     fn external_declaration(&mut self) -> Result<()> {
-        if self.take(";") {
+        if self.take(";") || self.static_assert()? {
             return Ok(());
         }
         let token = self.peek().clone();
@@ -1171,24 +1243,35 @@ impl<'a> Parser<'a> {
         attributes: Attributes
     ) -> Result<()> {
         if specifiers.typedef {
+            let ty = match ty {
+                Type::Func(func) => {
+                    let mut func = (*func).clone();
+                    func.attributes.add(&specifiers.attributes);
+                    Type::Func(Rc::new(func))
+                },
+                ty => {
+                    self.no_attribute(&specifiers.attributes)?;
+                    self.no_attribute(&attributes)?;
+                    ty
+                }
+            };
             return self.bind(name, Entity::Typedef(ty));
         }
         if let Type::Func(func) = ty {
             self.declare_function(name, func, specifiers)?;
             return Ok(());
         }
-        if attributes.nops.is_some()
-            || attributes.returns.is_some()
-            || attributes.firmware
-            || attributes.bare
-            || attributes.compile_time
-            || attributes.interrupt
-            || specifiers.attributes.interrupt
-        {
-            return self.error_at(name.loc, "this attribute is for functions");
-        }
         let mut attributes = attributes;
         attributes.add(&specifiers.attributes);
+        let for_functions = Attributes {
+            at: None,
+            bank: None,
+            align: None,
+            ..attributes.clone()
+        };
+        if for_functions != Attributes::default() {
+            return self.error_at(name.loc, "this attribute is for functions");
+        }
         if ty == Type::Void {
             return self.error_at(name.loc, "a variable cannot be `void`");
         }
@@ -1226,7 +1309,17 @@ impl<'a> Parser<'a> {
         attributes: &Attributes
     ) -> Result<()> {
         let at = attributes.at;
-        let sym = self.global_name(&name.text, specifiers.is_static);
+        // after `static u8 x;`, `extern u8 x;` is the same one
+        let known = match self.scopes[0].names.get(&name.text) {
+            Some(Entity::Variable { address, .. }) if specifiers.is_extern => {
+                match &address.kind {
+                    ExprKind::Addr(sym, 0) => Some(sym.clone()),
+                    _ => None
+                }
+            },
+            _ => None
+        };
+        let sym = known.unwrap_or_else(|| self.global_name(&name.text, specifiers.is_static));
         if self.front.function_index.contains_key(&sym) {
             return self.error_at(name.loc, format!("`{}` is already a function", name.text));
         }
@@ -1423,7 +1516,8 @@ impl<'a> Parser<'a> {
             body: None,
             calls: Vec::new(),
             block: None,
-            address_used: false
+            address_used: false,
+            shared: false
         });
         self.front.function_index.insert(sym, i);
         Ok(i)
@@ -1575,6 +1669,7 @@ impl<'a> Parser<'a> {
             let loc = self.loc();
             let value = self.assignment()?;
             if braces {
+                self.take(",");
                 self.expect("}")?;
             }
             let value = self.convert(value, &ty, loc)?;
@@ -1600,6 +1695,8 @@ impl<'a> Parser<'a> {
         let mut cells = vec![Cell::Byte(0); size as usize];
         let mut computed = Vec::new();
         for (offset, value) in elements {
+            // the last one counts when a designator gives two values to an element
+            computed.retain(|(other, _)| *other != offset);
             if !place(&mut cells, offset, &value) {
                 computed.push((offset, value));
             }
@@ -1641,6 +1738,14 @@ impl<'a> Parser<'a> {
         current.nb_statics += 1;
         let sym = format!("{}__{}_{}", current.name, name.text, current.nb_statics);
         let sym = self.front.assembly_name(sym);
+        // it is known in its own initialiser
+        let entity = |ty: &Type| {
+            Entity::Variable {
+                address: addr(sym.clone()),
+                ty: ty.clone()
+            }
+        };
+        self.bind(name, entity(&ty))?;
         let cells = if self.take("=") {
             let (complete, cells) = self.constant_initialiser(ty)?;
             ty = complete;
@@ -1650,21 +1755,16 @@ impl<'a> Parser<'a> {
             None
         };
         let size = self.size_of(&ty, name.loc)?;
+        self.bind(name, entity(&ty))?;
         self.front.data.push(Data {
-            sym: sym.clone(),
+            sym,
             cells,
             size,
             constant: false,
             align: attributes.align,
             bank: attributes.bank
         });
-        self.bind(
-            name,
-            Entity::Variable {
-                address: addr(sym),
-                ty
-            }
-        )
+        Ok(())
     }
 
     // ------------------------------------------------------- initialisers
@@ -1685,6 +1785,7 @@ impl<'a> Parser<'a> {
 
     /// Gives the complete type, and what goes at each offset
     fn initialiser(&mut self, ty: Type, out: &mut Vec<(u16, Expr)>) -> Result<Type> {
+        self.designators = false;
         match ty {
             Type::Array(of, None) => {
                 let len = self.array_initialiser(&of, None, 0, out)?;
@@ -1698,6 +1799,11 @@ impl<'a> Parser<'a> {
     }
 
     fn initialise(&mut self, ty: &Type, offset: u16, out: &mut Vec<(u16, Expr)>) -> Result<()> {
+        if self.designators && self.is("{") {
+            // nothing remains of what this place had before
+            let end = offset as usize + self.size_of(ty, self.loc())? as usize;
+            out.retain(|(at, _)| !(offset as usize..end).contains(&(*at as usize)));
+        }
         match ty.plain() {
             Type::Array(of, len) => {
                 self.array_initialiser(of, *len, offset, out)?;
@@ -1734,6 +1840,7 @@ impl<'a> Parser<'a> {
             let loc = self.loc();
             let mut bytes = self.string()?;
             if braces {
+                self.take(",");
                 self.expect("}")?;
             }
             // the final 0 is dropped when there is exactly no room for it
@@ -1756,6 +1863,7 @@ impl<'a> Parser<'a> {
         }
         let mut index: u16 = 0;
         let mut max: u16 = 0;
+        let mut inside = false;
         loop {
             if braces && self.take("}") {
                 break;
@@ -1763,6 +1871,8 @@ impl<'a> Parser<'a> {
             if !braces && (Some(index) == len || self.is("}")) {
                 break;
             }
+            self.check_designated(inside, "[")?;
+            let mut designated = false;
             if braces && self.take("[") {
                 let loc = self.loc();
                 let value = self.constant_expression()?;
@@ -1771,7 +1881,7 @@ impl<'a> Parser<'a> {
                     Err(_) => return self.error_at(loc, "this is not an index")
                 };
                 self.expect("]")?;
-                self.expect("=")?;
+                designated = true;
             }
             if len.is_some_and(|len| index >= len) {
                 return self.error("there are more values than the array can hold");
@@ -1780,8 +1890,19 @@ impl<'a> Parser<'a> {
             else {
                 return self.error("this array does not fit in the memory");
             };
-            self.initialise(of, at, out)?;
-            index += 1;
+            inside = designated && !self.is("=");
+            if designated {
+                let (of, at) = self.designators(of.clone(), at)?;
+                self.initialise(&of, at, out)?;
+            }
+            else {
+                self.initialise(of, at, out)?;
+            }
+            let Some(next) = index.checked_add(1)
+            else {
+                return self.error("this array does not fit in the memory");
+            };
+            index = next;
             max = max.max(index);
             if !braces && Some(index) == len {
                 break;
@@ -1812,6 +1933,7 @@ impl<'a> Parser<'a> {
         let count = if is_union { 1 } else { members.len() };
         let braces = self.take("{");
         let mut index = 0;
+        let mut inside = false;
         loop {
             if braces && self.take("}") {
                 break;
@@ -1819,6 +1941,7 @@ impl<'a> Parser<'a> {
             if !braces && (index == count || self.is("}")) {
                 break;
             }
+            self.check_designated(inside, ".")?;
             let mut designated = None;
             if braces && self.take(".") {
                 let name = self.ident()?;
@@ -1826,12 +1949,11 @@ impl<'a> Parser<'a> {
                 else {
                     return self.error_at(name.loc, format!("no member is named `{}`", name.text));
                 };
-                index = members
-                    .iter()
-                    .position(|m| m.name == name.text)
-                    .unwrap_or(index);
-                self.expect("=")?;
-                designated = Some(found);
+                let direct = members.iter().position(|m| m.name == name.text);
+                // or it is the one of an anonymous member
+                inside = direct.is_none() || !self.is("=");
+                index = direct.unwrap_or(index);
+                designated = Some(self.designators(found.0, found.1)?);
             }
             let (ty, at) = match designated {
                 Some(found) => found,
@@ -1857,6 +1979,54 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// What follows the first designator: `.size.x = `, `[2].y = `
+    fn designators(&mut self, mut ty: Type, mut at: u16) -> Result<(Type, u16)> {
+        self.designators = true;
+        loop {
+            let loc = self.loc();
+            if self.take(".") {
+                let name = self.ident()?;
+                let found = match ty.plain() {
+                    Type::Struct(id) => self.front.structs.member(*id, &name.text),
+                    _ => None
+                };
+                let Some((member, offset)) = found
+                else {
+                    return self.error_at(name.loc, format!("no member is named `{}`", name.text));
+                };
+                (ty, at) = (member, at + offset);
+            }
+            else if self.take("[") {
+                let index = self.constant_expression()?;
+                self.expect("]")?;
+                let Type::Array(of, Some(len)) = ty.plain()
+                else {
+                    return self.error_at(loc, format!("`{}` is not an array", self.show(&ty)));
+                };
+                let index = u16::try_from(index).ok().filter(|i| i < len);
+                let Some(index) = index
+                else {
+                    return self.error_at(loc, "this is not an index of this array");
+                };
+                at += self.size_of(of, loc)? * index;
+                ty = (**of).clone();
+            }
+            else {
+                self.expect("=")?;
+                return Ok((ty, at));
+            }
+        }
+    }
+
+    /// C goes on from where `.size.x = 1` was, inside `size`: this has to be written
+    fn check_designated(&self, inside: bool, designator: &str) -> Result<()> {
+        if inside && !self.is(designator) && !self.is("}") {
+            return self
+                .error("a designator is expected, as the previous one went inside a member");
+        }
+        Ok(())
+    }
+
     /// Adjacent string literals
     fn string(&mut self) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -1870,6 +2040,14 @@ impl<'a> Parser<'a> {
 /// Write a constant in an initialised variable
 fn place(cells: &mut [Cell], offset: u16, value: &Expr) -> bool {
     let i = offset as usize;
+    // no half of an address stays when something else is written over the other one
+    let end = (i + value.width.bytes() as usize).min(cells.len());
+    if cells[i] == Cell::AddrHigh {
+        cells[i - 1] = Cell::Byte(0);
+    }
+    if cells.get(end) == Some(&Cell::AddrHigh) {
+        cells[end] = Cell::Byte(0);
+    }
     match (&value.kind, value.width) {
         (ExprKind::Const(v), width) => {
             for (at, byte) in v.to_le_bytes()[..width.bytes() as usize].iter().enumerate() {
@@ -1898,7 +2076,7 @@ impl Parser<'_> {
             if is_declaration {
                 self.local_declarations()?;
             }
-            else {
+            else if !self.static_assert()? {
                 self.statement()?;
             }
         }
@@ -1982,6 +2160,9 @@ impl Parser<'_> {
             return self.error("a statement is expected");
         }
         self.cur().temporaries = 0;
+        if token.kind == Kind::IncludeAsm {
+            return self.error("`#include_asm` is for a whole file, outside of the functions");
+        }
         if token.kind == Kind::Asm {
             self.pos += 1;
             self.take(";");
@@ -2494,6 +2675,27 @@ impl Parser<'_> {
             );
         }
         self.note_conversion(&value.ty, to);
+        if let (Type::Int { .. }, Some(number)) = (to, value.expr.as_const())
+            && to.width() < value.expr.width
+            // `~0x80` is a byte whose bits are inverted
+            && let lost = number >> to.width().bits()
+            && lost != 0
+            && lost != value.expr.width.biggest() >> to.width().bits()
+        {
+            let number_as = |signed, width: Width| {
+                match signed {
+                    true => width.signed(number),
+                    false => (number & width.biggest()) as i64
+                }
+            };
+            let message = format!(
+                "{} does not fit in `{}`: {} is kept",
+                number_as(value.ty.is_signed(), value.expr.width),
+                self.show(to),
+                number_as(to.is_signed(), to.width())
+            );
+            self.front.warnings.push(Diagnostic::new(loc, message));
+        }
         Ok(self.cast_scalar(value.expr, &value.ty, to))
     }
 
@@ -2789,6 +2991,10 @@ impl Parser<'_> {
             };
             return Ok(Value::new(a.ty, bin(op, a.expr, count)));
         }
+        if let Some(compare) = compare {
+            self.warn_useless_comparison(compare, &a, &b, loc);
+            self.warn_useless_comparison(compare.swapped(), &b, &a, loc);
+        }
         let ty = common(&a.ty, &b.ty);
         let signed = ty.is_signed();
         let x = resize(a.expr, ty.width(), a.ty.is_signed());
@@ -2810,6 +3016,51 @@ impl Parser<'_> {
             _ => BinOp::Xor
         };
         Ok(Value::new(ty, bin(op, x, y)))
+    }
+
+    /// `i < 300` never ends a loop when `i` is a byte
+    fn warn_useless_comparison(&mut self, op: CmpOp, small: &Value, number: &Value, loc: Loc) {
+        let (Type::Int { bytes, signed }, ExprKind::Load(_) | ExprKind::Volatile(_)) =
+            (&small.ty, &small.expr.kind)
+        else {
+            return;
+        };
+        let Some(value) = number.expr.as_const()
+        else {
+            return;
+        };
+        let width = number.expr.width;
+        // it must be computed with more bits than the small one has
+        if small.expr.width >= width.max(Width::W) || width == Width::B {
+            return;
+        }
+        let half = 1i64 << (*bytes as u32 * 8 - 1);
+        let (min, max) = if *signed {
+            (-half, half - 1)
+        }
+        else {
+            (0, 2 * half - 1)
+        };
+        let value = match number.ty.is_signed() {
+            true => width.signed(value),
+            // the small one would lose its sign first
+            false if *signed => return,
+            false => value as i64
+        };
+        if (min..=max).contains(&value) {
+            return;
+        }
+        let result = match op {
+            CmpOp::Eq => false,
+            CmpOp::Ne => true,
+            CmpOp::Lt | CmpOp::Le => value > max,
+            CmpOp::Gt | CmpOp::Ge => value < min
+        };
+        let message = format!(
+            "this is always {result}: `{}` goes from {min} to {max}, and the other operand is {value}",
+            self.show(&small.ty)
+        );
+        self.front.warnings.push(Diagnostic::new(loc, message));
     }
 
     fn cast(&mut self) -> Result<Value> {
@@ -3145,10 +3396,19 @@ impl Parser<'_> {
                 match &callee.expr.kind {
                     ExprKind::Addr(sym, 0) => Some(sym.clone()),
                     ExprKind::Const(at) => {
-                        self.front
-                            .functions
+                        // the one that is named, or the most careful one of this address
+                        let same = |f: &&FuncInfo| f.ty.attributes.at == Some(*at as u16);
+                        let functions = &self.front.functions;
+                        functions
                             .iter()
-                            .find(|f| f.ty.attributes.at == Some(*at as u16))
+                            .filter(same)
+                            .find(|f| Rc::ptr_eq(&f.ty, &func))
+                            .or_else(|| {
+                                functions
+                                    .iter()
+                                    .filter(same)
+                                    .max_by_key(|f| f.ty.attributes.firmware)
+                            })
                             .map(|f| f.name.clone())
                     },
                     _ => None
@@ -3291,6 +3551,7 @@ fn is_keyword(name: &str) -> bool {
             | "volatile"
             | "while"
             | "_Bool"
+            | "_Static_assert"
             | "__at"
             | "__align"
             | "__bank"

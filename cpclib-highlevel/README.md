@@ -45,7 +45,12 @@ extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
   when BASM sees something else there: `ch` is a hexadecimal number. A local
   variable is `function.variable`, and a `static` one of a file `file__name`.
 - `__asm ... __endasm;` contains BASM lines, copied as they are. In a macro, they
-  become a single line: separate the instructions with `:`.
+  become a single line: separate the instructions with `:`. The parameters of the macro
+  are replaced there, and nothing else is, so do not give them the name of a register:
+
+  ```c
+  #define BORDER(ink) __asm ld bc,#7f10 : out (c),c : ld c,ink : out (c),c __endasm
+  ```
 
 ## Firmware, or the whole machine
 
@@ -135,6 +140,8 @@ compiler does not analyse it: any C name it contains counts as used.
 
 ## What is computed while compiling
 
+`_Static_assert(sizeof map == 512, "two pages");` verifies a constant.
+
 Constant expressions, conditions, and the calls of a C function whose arguments are
 known, when it only uses its own variables: `line_address(10)` costs nothing. A call
 without result is never removed, as it may be there to wait.
@@ -200,7 +207,9 @@ given to a function or returned by value (give their address). `char` has no sig
   is taken: this is refused. A C function must not be called by an assembly routine
   that it has called, while it is already running: the compiler does not see that.
 - `const` is not enforced.
-- The compiler stops at the first error.
+- The compiler stops at the first error. It warns of a constant that is too big for the
+  byte that receives it or is compared with it, and of a function that may end without its
+  `return`.
 
 ## Tests
 

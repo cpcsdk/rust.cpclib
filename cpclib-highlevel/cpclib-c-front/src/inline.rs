@@ -13,8 +13,9 @@ use crate::ir::{
 #[derive(Clone, Debug)]
 struct Candidate {
     function: Function,
-    /// The calls to replace: all of them, or only the one there is
-    size: usize
+    size: usize,
+    /// It still calls something
+    calls: bool
 }
 
 /// What the program says of a function
@@ -128,9 +129,11 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
     let mut candidates: HashMap<Sym, Candidate> = HashMap::new();
     for i in order {
         if !hints[i].fixed && !is_recursive(&functions[i]) {
+            let escapes = Usage::of(&functions[i].body).escapes;
             Inliner {
                 function: &mut functions[i],
                 candidates: &candidates,
+                escapes,
                 count: 0
             }
             .run();
@@ -154,11 +157,16 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
             && f.interrupt.is_none()
             && f.locals.iter().all(|l| l.size <= 32)
         {
+            let mut calls = false;
+            for e in f.body.iter().filter_map(expressions) {
+                e.visit(&mut |e| calls |= matches!(e.kind, ExprKind::Call(_)));
+            }
             candidates.insert(
                 f.name.clone(),
                 Candidate {
                     function: f.clone(),
-                    size
+                    size,
+                    calls
                 }
             );
         }
@@ -168,6 +176,9 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
 struct Inliner<'a> {
     function: &'a mut Function,
     candidates: &'a HashMap<Sym, Candidate>,
+    /// The variables of the function that something else may modify, the statement being
+    /// changed included
+    escapes: HashSet<Sym>,
     /// Copies made
     count: usize
 }
@@ -215,8 +226,10 @@ impl Inliner<'_> {
             Some(RetLoc::Reg(Reg::DEHL)) => f.ret == Some(Width::L),
             _ => false
         };
-        // what is in a bank stays there
-        let place = f.bank.is_none() || f.bank == self.function.bank;
+        // what is in a bank stays there, and what may connect another one, by what it
+        // calls, stays out of it
+        let place = f.bank == self.function.bank
+            || (f.bank.is_none() && (self.function.bank.is_none() || !found.calls));
         (usual && place && call.args.len() == f.params.len() && size + found.size <= MAX_RESULT)
             .then_some(found)
     }
@@ -361,12 +374,15 @@ impl Inliner<'_> {
         }
 
         let usage = Usage::of(&callee.body);
-        let mine = Usage::of(&self.function.body);
+        let escaping = usage.escapes.iter().filter_map(|sym| names.get(sym));
+        self.escapes.extend(escaping.cloned());
         let all_pure = args.iter().all(|(e, _)| e.is_pure());
         let mut values: HashMap<Sym, Expr> = HashMap::new();
         let mut before = Vec::new();
         for (param, (arg, _)) in callee.params.iter().zip(args) {
+            let size = param.width.bytes() as i32;
             let fixed = !usage.written.contains(&param.var)
+                && usage.reads.get(&param.var).is_none_or(|end| *end <= size)
                 && !usage.escapes.contains(&param.var)
                 && !callee
                     .locals
@@ -379,7 +395,7 @@ impl Inliner<'_> {
                     matches!(&from.kind, ExprKind::Addr(sym, 0)
                         if all_pure
                             && self.function.locals.iter().any(|l| l.sym == *sym && !l.volatile)
-                            && !mine.escapes.contains(sym))
+                            && !self.escapes.contains(sym))
                 },
                 _ => false
             };
@@ -431,7 +447,6 @@ fn rename(mut e: Expr, names: &HashMap<Sym, Sym>, values: &HashMap<Sym, Expr>) -
         && let ExprKind::Addr(sym, offset) = &from.kind
         && let Some(value) = values.get(sym)
     {
-        debug_assert!((0..4).contains(offset));
         let shift = build::bin(
             crate::ir::BinOp::Shr { signed: false },
             value.clone(),
@@ -457,7 +472,9 @@ fn rename(mut e: Expr, names: &HashMap<Sym, Sym>, values: &HashMap<Sym, Expr>) -
 struct Usage {
     written: HashSet<Sym>,
     /// Used in another way than to be read or written
-    escapes: HashSet<Sym>
+    escapes: HashSet<Sym>,
+    /// The bytes that are read, up to this one excluded: a cast may go too far
+    reads: HashMap<Sym, i32>
 }
 
 impl Usage {
@@ -479,7 +496,18 @@ impl Usage {
             ExprKind::Addr(sym, _) => {
                 self.escapes.insert(sym.clone());
             },
-            ExprKind::Load(from) if matches!(from.kind, ExprKind::Addr(..)) => {},
+            ExprKind::Load(from) => {
+                let ExprKind::Addr(sym, offset) = &from.kind
+                else {
+                    return self.expression(from);
+                };
+                let end = match e.width {
+                    _ if *offset < 0 => i32::MAX,
+                    width => offset + width.bytes() as i32
+                };
+                let known = self.reads.entry(sym.clone()).or_default();
+                *known = end.max(*known);
+            },
             ExprKind::Assign(to, value) => {
                 match &to.kind {
                     ExprKind::Addr(sym, _) => {
