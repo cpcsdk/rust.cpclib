@@ -344,7 +344,7 @@ pub struct Program {
     pub asm_files: Vec<Rc<str>>,
     /// Functions whose duration has to be checked
     pub durations: Vec<(Sym, u32)>,
-    /// Functions used but defined nowhere in the C files
+    /// What is used but defined nowhere in the C files
     pub externals: Vec<External>
 }
 

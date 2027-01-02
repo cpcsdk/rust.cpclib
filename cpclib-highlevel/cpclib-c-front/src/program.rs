@@ -318,6 +318,8 @@ fn remove_unreachable(body: &mut Vec<Stmt>) {
 pub(crate) struct Whole {
     pub functions: Vec<FuncInfo>,
     pub data: Vec<Data>,
+    /// The variables that are only declared
+    pub declared: Vec<External>,
     pub asm_files: Vec<Rc<str>>,
     /// The texts of these files, as far as they could be read
     pub asm_texts: Vec<String>,
@@ -1030,6 +1032,12 @@ impl Whole {
                 queue.push_back(name);
             }
         }
+
+        externals.extend(
+            self.declared
+                .into_iter()
+                .filter(|variable| used.contains(&*variable.name))
+        );
 
         let durations = self
             .functions

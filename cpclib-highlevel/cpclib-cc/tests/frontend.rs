@@ -329,3 +329,12 @@ fn extern_after_static() {
         [6]
     );
 }
+
+#[test]
+fn an_undefined_variable_is_shown_in_c() {
+    let message = error("extern u8 nowhere; extern u8 unused; void main(void) { out(nowhere); }");
+    assert!(
+        message.contains("`nowhere` is used") && message.contains("test.c:"),
+        "{message}"
+    );
+}

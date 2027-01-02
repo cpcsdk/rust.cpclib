@@ -9,8 +9,8 @@ use cpclib_c_preproc::{Diagnostic, Kind, Loc, Token, decode_char, decode_string,
 
 use crate::build::*;
 use crate::ir::{
-    ArgLoc, BinOp, Call, Callee, Cell, CmpOp, Data, Expr, ExprKind, Function, Label, Local, Param,
-    Program, Reg, RetLoc, Stmt, Sym, Width, slot_name
+    ArgLoc, BinOp, Call, Callee, Cell, CmpOp, Data, Expr, ExprKind, External, Function, Label,
+    Local, Param, Program, Reg, RetLoc, Stmt, Sym, Width, slot_name
 };
 use crate::program::{CallSite, FuncInfo, Target, Whole};
 use crate::types::*;
@@ -268,9 +268,19 @@ impl Front {
 
     /// Check the whole program. Also gives the warnings.
     pub fn finish(mut self) -> Result<(Program, Vec<Diagnostic>)> {
+        let mut declared = Vec::new();
         for sym in &self.global_order {
             let global = &self.globals[sym];
-            if global.at.is_some() || !global.defined {
+            if global.at.is_some() {
+                continue;
+            }
+            if !global.defined {
+                declared.push(External {
+                    name: sym.clone(),
+                    c_name: global.c_name.clone(),
+                    loc: global.loc,
+                    firmware: false
+                });
                 continue;
             }
             let size = self.structs.size_of(&global.ty).ok_or_else(|| {
@@ -291,6 +301,7 @@ impl Front {
         Whole {
             functions: self.functions,
             data: self.data,
+            declared,
             asm_files: self.asm_files,
             asm_texts: self.asm_texts,
             converted: self.converted,
