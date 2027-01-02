@@ -339,3 +339,24 @@ void main(void) { by_address(t, packed); for (u8 i = 0; i < 12; i++) out(t[i]); 
     );
     assert!(code.contains(&"ret z"), "{code:#?}");
 }
+
+#[test]
+fn the_next_line_of_the_screen() {
+    let source = "
+u8 *next_line(u8 *p) { p += 0x800; if ((unsigned)p < 0xC000) p += 0xC050; return p; }
+unsigned around(unsigned x) { return (x + 256) ^ (x - 512) ^ (x + 768); }
+u8 *(*volatile by_address)(u8 *) = next_line;
+unsigned (*volatile other)(unsigned) = around;
+void main(void) {
+    out((unsigned)by_address((u8 *)0xC123)); out((unsigned)by_address((u8 *)0xF905));
+    out(other(0x12F3)); out(other(0xFF01));
+}";
+    let around = |x: u16| x.wrapping_add(256) ^ x.wrapping_sub(512) ^ x.wrapping_add(768);
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [0xC923, 0xC155, around(0x12F3), around(0xFF01)]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "next_line");
+    assert!(code[..3] == ["ld a,h", "add a,8", "ld h,a"], "{code:#?}");
+}

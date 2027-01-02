@@ -810,6 +810,21 @@ impl Generator<'_> {
                     self.op(op);
                 }
             },
+            // the next line of the screen: only the high byte changes
+            (BinOp::Add, Some(v)) if v & 0xFF == 0 => {
+                self.word(a);
+                let high = (v >> 8) as i8;
+                if high.unsigned_abs() <= 3 {
+                    for _ in 0..high.unsigned_abs() {
+                        self.op(if high > 0 { "inc h" } else { "dec h" });
+                    }
+                }
+                else {
+                    self.op("ld a,h");
+                    self.op(format!("add a,{}", v >> 8));
+                    self.op("ld h,a");
+                }
+            },
             (BinOp::Add, _) => {
                 // the order does not matter
                 if Self::is_simple_word(a) && !Self::is_simple_word(b) {
