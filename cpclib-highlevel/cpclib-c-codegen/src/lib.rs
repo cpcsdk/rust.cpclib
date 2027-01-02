@@ -9,12 +9,14 @@ mod function;
 mod machine;
 mod optimise;
 pub mod runtime;
+mod timing;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
-use cpclib_c_front::ir::{Cell, Data, Function, Program, Sym};
-use cpclib_c_preproc::Sources;
+use cpclib_c_front::inline::called;
+use cpclib_c_front::ir::{Cell, Data, Function, Program, Stmt, Sym};
+use cpclib_c_preproc::{Diagnostic, Sources};
 use emit::Emitter;
 
 /// What happens when `main` ends
@@ -37,7 +39,10 @@ pub struct Options {
     /// of the bank
     pub bank_files: Option<String>,
     /// Use the registers for the variables, and simplify the code
-    pub optimise: bool
+    pub optimise: bool,
+    /// How many nops some assembly lasts, when it is always the same. It may end with `ret`
+    /// when it is a routine.
+    pub duration_of: fn(text: &str, is_routine: bool) -> Result<u32, String>
 }
 
 /// The name of the file of a bank
@@ -151,6 +156,109 @@ fn write_bank_switch(out: &mut String, function: &Function, bank: u8) {
     );
 }
 
+/// What is known of the calls, for the parts of the program that have an exact duration
+struct Known<'a> {
+    program: &'a Program,
+    options: &'a Options,
+    /// By label, or by address
+    nops: HashMap<String, u32>
+}
+
+impl timing::Durations for Known<'_> {
+    fn call(&self, target: &str) -> Result<u32, String> {
+        if let Some(nops) = self.nops.get(target) {
+            return Ok(*nops);
+        }
+        if target.starts_with("__rt_") {
+            let routine = runtime::get(target).expect("a known routine");
+            return (self.options.duration_of)(routine.source, true).map_err(|_| {
+                let what = match target {
+                    "__rt_takeover" | "__rt_release" => "taking the machine",
+                    _ if target.contains("mul") => "a multiplication",
+                    _ if target.contains("div") => "a division",
+                    _ => "an operation of the compiler"
+                };
+                format!("the duration of {what} (`{target}`) depends on its values")
+            });
+        }
+        let plain = target.strip_prefix("__banked_").unwrap_or(target);
+        if let Some(f) = self.program.functions.iter().find(|f| &*f.name == plain) {
+            return Err(if f.bank.is_some() {
+                format!("`{}` is in a bank, which has to be connected", f.c_name)
+            }
+            else {
+                format!(
+                    "`{}` cannot always last the same: give it a duration with `__nops` to know why",
+                    f.c_name
+                )
+            });
+        }
+        let external = self.program.externals.iter().find(|f| &*f.name == target);
+        if let (Some(f), Some(routine)) = (external, runtime::get(target)) {
+            return (self.options.duration_of)(routine.source, true)
+                .map_err(|_| format!("`{}` does not always last the same", f.c_name));
+        }
+        Err(format!(
+            "`{target}` is in assembly: give its duration with `__nops`"
+        ))
+    }
+
+    fn assembly(&self, text: &str) -> Result<u32, String> {
+        (self.options.duration_of)(text, false)
+    }
+}
+
+/// Whether something in the program has an exact duration
+fn has_timers(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| f.nops.is_some() || f.body.iter().any(|s| matches!(s, Stmt::Timer(_))))
+}
+
+/// The functions called where the duration is exact
+fn called_in_timers(program: &Program) -> HashSet<Sym> {
+    let mut queue = Vec::new();
+    for f in &program.functions {
+        let mut open = f.nops.is_some() as usize;
+        for stmt in &f.body {
+            match stmt {
+                Stmt::Timer(_) => open += 1,
+                Stmt::TimerEnd(_) => open -= 1,
+                _ if open > 0 => queue.extend(called(std::slice::from_ref(stmt))),
+                _ => {}
+            }
+        }
+        // the test and the step of a loop are in its turns, and the end may not exist
+        if f.body.iter().any(|s| matches!(s, Stmt::Timer(t) if t.turn)) {
+            queue.extend(f.calls());
+        }
+    }
+    let mut all = HashSet::new();
+    while let Some(name) = queue.pop() {
+        if all.contains(&name) {
+            continue;
+        }
+        if let Some(f) = program.functions.iter().find(|f| f.name == name) {
+            queue.extend(f.calls());
+        }
+        all.insert(name);
+    }
+    all
+}
+
+/// Where the user has to look when a duration is not possible
+fn explain(problem: timing::Problem, function: &Function) -> Diagnostic {
+    let (loc, mut message) = match problem.timer {
+        Some(timer) => (timer.loc, problem.message),
+        None => (function.loc, problem.message)
+    };
+    if let Some(line) = problem.line {
+        message.push_str(&format!("\n  at {line}"));
+    }
+    Diagnostic::new(loc, message)
+}
+
 /// The functions called by each one come first, as the registers they modify are then
 /// known. The order of the sources is kept in the result.
 fn write_functions(
@@ -158,7 +266,30 @@ fn write_functions(
     sources: &Sources,
     options: &Options,
     runtime: &mut BTreeSet<&'static str>
-) -> Vec<function::Written> {
+) -> Result<Vec<function::Written>, Diagnostic> {
+    let has_timers = has_timers(program);
+    let steady = if has_timers {
+        called_in_timers(program)
+    }
+    else {
+        HashSet::new()
+    };
+    let mut durations = Known {
+        program,
+        options,
+        nops: program
+            .durations
+            .iter()
+            .map(|(name, at, nops)| {
+                let target = match at {
+                    Some(at) => format!("#{at:04x}"),
+                    None => name.to_string()
+                };
+                // with `ret`
+                (target, *nops + 3)
+            })
+            .collect()
+    };
     let functions = &program.functions;
     let index: HashMap<&str, usize> = functions
         .iter()
@@ -203,19 +334,38 @@ fn write_functions(
             sources,
             runtime,
             &known,
-            options.optimise
-        );
+            options.optimise,
+            has_timers.then(|| {
+                function::Clock {
+                    durations: &durations,
+                    steady: steady.contains(&function.name)
+                }
+            })
+        )
+        .map_err(|problem| explain(problem, function))?;
+        if let Some(nops) = result.nops {
+            // the one that is called from another bank also connects it
+            let name = match function.bank {
+                Some(_) => function::banked_name(&function.name),
+                None => function.name.to_string()
+            };
+            durations.nops.insert(name, nops);
+        }
         clobbers.insert(function.name.clone(), result.clobbers);
         written[i] = Some(result);
     }
-    written
+    Ok(written
         .into_iter()
         .map(|w| w.expect("they are all done"))
-        .collect()
+        .collect())
 }
 
 /// Write the whole program
-pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Output {
+pub fn generate(
+    program: &Program,
+    sources: &Sources,
+    options: &Options
+) -> Result<Output, Diagnostic> {
     let mut runtime: BTreeSet<&'static str> = BTreeSet::new();
     let mut code = String::new();
     let _ = writeln!(code, "    org #{:04x}", options.org);
@@ -279,7 +429,7 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
     }
     code.push_str(&start.text);
 
-    let written = write_functions(program, sources, options, &mut runtime);
+    let written = write_functions(program, sources, options, &mut runtime)?;
     for (function, written) in program.functions.iter().zip(&written) {
         match function.bank {
             Some(bank) => banks.get_mut(&bank).unwrap().code.push_str(&written.text),
@@ -313,18 +463,26 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
     for file in &program.asm_files {
         let _ = writeln!(rest, "    include \"{}\"", path_in_basm(file));
     }
-    for (name, nops) in &program.durations {
+    let has_timers = has_timers(program);
+    for (name, _, nops) in program.durations.iter().filter(|(_, at, _)| at.is_none()) {
         let _ = writeln!(
             rest,
             "    assert countnops({name}, {name}.end) == {nops}, \"{name} does not last {nops} \
              nops as its declaration says\""
         );
+        if has_timers {
+            let _ = writeln!(
+                rest,
+                "    assert peek({name}.end) == #c9, \"{name}.end is not on the `ret` that ends \
+                 {name}: its duration in the C code would be wrong\""
+            );
+        }
     }
-    Output {
+    Ok(Output {
         code,
         rest,
         banks: banks.into_values().collect()
-    }
+    })
 }
 
 /// A path inside a BASM string, where `\` starts an escape sequence. An absolute path of

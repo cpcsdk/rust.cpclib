@@ -382,13 +382,10 @@ impl Parser<'_> {
             );
         }
         let (sym, full) = (info.name.clone(), info.ty.clone());
-        if full.attributes.at.is_some()
-            || full.attributes.returns.is_some()
-            || full.attributes.nops.is_some()
-        {
+        if full.attributes.at.is_some() || full.attributes.returns.is_some() {
             return self.error_at(
                 name.loc,
-                "`__at`, `__returns` and `__nops` are for the functions written in assembly"
+                "`__at` and `__returns` are for the functions written in assembly"
             );
         }
         self.current = Some(Current {
@@ -402,7 +399,9 @@ impl Parser<'_> {
             labels: HashMap::new(),
             calls: Vec::new(),
             block: 0,
-            nb_blocks: 0,
+            blocks: Vec::new(),
+            bare: false,
+            turn: None,
             first_block: None,
             temporaries: 0,
             nb_statics: 0
@@ -472,7 +471,8 @@ impl Parser<'_> {
             reenters_by_pointer: false,
             // both are known once the whole program is
             bank: None,
-            interrupt: None
+            interrupt: None,
+            nops: full.attributes.nops
         });
         Ok(())
     }

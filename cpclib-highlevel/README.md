@@ -37,7 +37,7 @@ extern void TXT_OUTPUT(u8 c __reg(a)) __at(0xBB5A) __firmware;
   its variables in the other ones during the call, so nothing must be forgotten. Without
   `__clobbers`, everything is supposed to be modified.
 - `__nops(n)` is verified by BASM, from the label to the local label `.end` the
-  routine has to define.
+  routine has to define on its `ret`: the `ret` is not counted.
 - Without `__reg`, the first word is in `hl`, the next ones in `de` and `bc`; the
   first byte is in `a`. What remains is in `function.__argN` variables. A result
   is in `a` or `hl`. A routine called from C can modify everything but `sp`.
@@ -71,6 +71,37 @@ Calling the firmware where it does not run, even through other functions, is a
 compilation error that shows the chain of calls. So is calling a `__bare`
 function while it runs. Assembly routines are trusted: declare them `__firmware`
 or `__bare` when they need one or the other.
+
+### Exact timing
+
+```c
+disable_interrupts();
+wait_vsync();
+__exact(19968) for (;;) {                       // each turn lasts one frame
+    __exact(64 * 40) { move_sprites(); }        // this block lasts 40 lines
+    __exact(64) for (u8 y = 0; y < 200; y++) {  // and each turn of this loop one line
+        set_border(y & flash ? 0x54 : 0x4B);
+    }
+}
+```
+
+- `__exact(n) { }` lasts exactly `n` nops, whatever the path. Before a loop, `__exact(n)`
+  is the duration of **each turn**, with the test and the jump. The first test, when it
+  is done before the first turn, is not counted.
+- The compiler measures its own instructions, makes the two sides of each condition last the
+  same, and waits for what remains: at the end of a block, and at the beginning of a turn.
+- `__wait(n);` waits `n` nops. Use it to move something inside a block or a line.
+- `__nops(n)` after the parameters of a C function gives it a duration, without its `ret`
+  (`u8 next(u8 x) __nops(40) { ... }`). It is not inlined.
+- What is too long is an error that says by how much. So is what cannot be measured: a loop whose
+  number of turns is not known, multiplications and divisions that need a routine, calls by
+  pointer, and the assembly routines without `__nops`. The `__asm` blocks are measured when they have
+  neither loop nor `call`.
+- The C functions that exact parts call are measured too, and made regular when their
+  paths differ. They are then as slow as their longest path, everywhere they are called.
+- An interrupt takes its time anywhere: disable them, or count what they take.
+- `return`, `goto` or `break` cannot leave a block. They can leave or restart a loop
+  whose turns are exact: `continue` and `break` of this loop wait for the end of the turn.
 
 ### Interrupts
 

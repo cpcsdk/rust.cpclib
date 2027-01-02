@@ -43,7 +43,7 @@ the front end and the code generator: another language could produce it.
 |---|---|
 | Assembling, `INCLUDE`, `ASSERT`, `countnops`, SNA/DSK output | `cpclib-basm`, `cpclib-asm` |
 | Booted 6128 snapshot, firmware addresses | `inner://cpc6128.sna`, `inner://firmware/*.asm` |
-| Durations | `cpclib-z80flow` (from M4) |
+| Durations of `__asm` | `cpclib-z80flow` |
 | Names BASM reserves | asked to the BASM parser itself |
 | Error display | `codespan-reporting`, already used by BASM |
 | Whole-machine tests | bemu (`$CPCLIB_BEMU`, as `cpclib-dap` does) |
@@ -114,7 +114,7 @@ extern void raster_line(u8 ink __reg(a)) __clobbers(bc) __nops(11);
 * `__reg(r)` the register of an argument
 * `__returns(r)` the register, or the flag (`carry`, `zero`), of the result
 * `__clobbers(...)` what is modified (the other registers may hold variables during the call)
-* `__nops(n)` checked by BASM from the label to the label's `.end`
+* `__nops(n)` checked by BASM from the label to the label's `.end`, which is on the `ret`
 * `__at(address)` something that is already in memory: a ROM routine, a hardware
   table
 
@@ -181,6 +181,13 @@ used before: each pass had to assemble the source again, which took most of the 
 and it only gained 1.5 % more after this one. The `noopt` marks that protect your
 assembly from it are still written, so it can be run by hand on the `.asm`.
 
+M4: `timing.rs` comes last, when nothing else changes the instructions. It follows them from
+the beginning to the end of each timed part, with the values that are known, so the loops that count from
+a constant are really counted. When a condition is not known, it follows both sides up to where
+they always meet, and the shortest one waits. `cpclib-z80flow::balance_branches` was the first idea, but it
+refuses loops. In a function that has timed parts, the conditional jumps are always `jp`: 3 nops
+in both cases.
+
 ## 8. Tests
 
 1. Unit tests in each crate.
@@ -200,8 +207,8 @@ assembly from it are still written, so it can be run by hand on the `.asm`.
   and `__align`, interrupt handlers in C, struct assignment.
 * **M3, speed** (done): register allocation, inlining, `volatile`, use of `__clobbers`.
 * **M3b, `long`** (done): 32-bit integers, computed on fewer bits when the result is the same.
-* **M4, timing**: `__exact(64) { }` blocks, equal branches
-  (`cpclib-z80flow::balance_branches`).
+* **M4, timing** (done): `__exact(64) { }` blocks and loops, equal branches, `__wait`, and
+  `__nops` for the C functions.
 * **M5, comfort**: C lines in the debugger (source map), LSP.
 
 ## 10. Risks

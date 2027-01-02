@@ -419,3 +419,35 @@ fn files_are_loaded_with_and_without_the_firmware() {
         assert_eq!(results[15], 0x1234, "{name} has not ended");
     }
 }
+
+/// 14 seconds of a loop that lasts one frame: one nop more or less by turn would be seen
+#[test]
+fn an_exact_loop_follows_the_screen() {
+    let Ok(bemu) = std::env::var("CPCLIB_BEMU")
+    else {
+        eprintln!("skipped: CPCLIB_BEMU does not give the path of bemu");
+        return;
+    };
+    let dir = tempdir().unwrap();
+    let (sna, dsk) = (dir.path().join("frame.sna"), dir.path().join("none.dsk"));
+    let options = Options {
+        inputs: vec![Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c/frame.c")],
+        ..Default::default()
+    };
+    let output = sna.clone();
+    with_stack(move || build(&options, &output).unwrap_or_else(|e| panic!("{e}")));
+    open_or_create_disc(&dsk, false)
+        .unwrap()
+        .save(&dsk)
+        .unwrap();
+    let end = dir.path().join("end.sna");
+    let status = emulator(&bemu, &["--sna", sna.as_str()], &dsk, "17", &end).wait();
+    assert!(status.unwrap().success());
+    let results = results(&end);
+    assert_eq!(results[3], 0x1234, "the program has not ended");
+    assert_eq!(
+        results[..2],
+        [0, 0],
+        "turns that came too late, or too early"
+    );
+}

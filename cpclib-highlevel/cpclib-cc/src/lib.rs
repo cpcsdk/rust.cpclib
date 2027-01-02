@@ -4,6 +4,7 @@
 //! BASM then assembles: see `PLAN.md` beside this crate for the whole design.
 
 pub mod cli;
+mod durations;
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use clap::Parser;
 use codespan_reporting::diagnostic::{Diagnostic as Shown, Label};
 use codespan_reporting::files::SimpleFiles;
 use codespan_reporting::term;
-use cpclib_amsdos::{AmsdosError, AmsdosFileName, AmsdosManagerMut};
+use cpclib_amsdos::{AmsdosError, AmsdosFileName, AmsdosHeader, AmsdosManagerMut};
 use cpclib_asm::{EnvEventObserver, EnvOptions, assemble_with_options};
 use cpclib_basm::BasmArgs;
 use cpclib_c_codegen::{Options as CodeOptions, Start, bank_file, generate, path_in_basm};
@@ -173,6 +174,14 @@ fn show(diagnostic: &Diagnostic, sources: &Sources, is_error: bool, colour: bool
 /// Whether BASM understands something else than a label. It is asked to use it in
 /// the ways the generated code does.
 fn is_reserved(name: &str) -> bool {
+    // BASM would take `ld hl,b` for a label, and we could take it for a register
+    const REGISTERS: [&str; 20] = [
+        "a", "b", "c", "d", "e", "h", "l", "i", "r", "af", "bc", "de", "hl", "sp", "ix", "iy",
+        "ixh", "ixl", "iyh", "iyl"
+    ];
+    if REGISTERS.contains(&&*name.to_ascii_lowercase()) {
+        return true;
+    }
     let source = format!(" org #1234\n{name}: nop\n ld hl,{name}\n ld a,({name})\n call {name}\n");
     let expected = [0x00, 0x21, 0x34, 0x12, 0x3A, 0x34, 0x12, 0xCD, 0x34, 0x12];
     !matches!(assemble_with_options(&source, EnvOptions::default()), Ok((bytes, _)) if bytes == expected)
@@ -280,9 +289,11 @@ pub fn compile(
             },
             disconnect_roms: matches!(target, Target::Snapshot | Target::Asm),
             bank_files: (target == Target::Disc).then(|| amsdos_name(output)),
-            optimise: options.optimise
+            optimise: options.optimise,
+            duration_of: durations::duration_of
         }
-    );
+    )
+    .map_err(|e| Error::Source(show(&e, &sources, true, options.colour)))?;
 
     let inputs: Vec<&str> = options.inputs.iter().map(|i| i.as_str()).collect();
     let mut out = format!("{HEADER} from {}\n", inputs.join(", "));
@@ -423,6 +434,16 @@ fn explain(error: Error, report: &Report) -> Error {
     error
 }
 
+/// BASM supposes that a file begins with an AMSDOS header when the length written in this header
+/// is right, which may happen to any text
+fn avoid_header(source: &mut String) {
+    if source.len() >= 128
+        && AmsdosHeader::from_buffer(source.as_bytes()).file_length() as usize + 128 == source.len()
+    {
+        source.push('\n');
+    }
+}
+
 /// Whether we can write our assembly source there
 fn check_overwrite(asm: &Utf8Path) -> Result<(), Error> {
     match fs_err::read(asm) {
@@ -454,7 +475,8 @@ fn build_here(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
     })?;
     let asm = output.with_extension("asm");
     check_overwrite(&asm)?;
-    let (source, report) = compile(options, target, output)?;
+    let (mut source, report) = compile(options, target, output)?;
+    avoid_header(&mut source);
     fs_err::write(&asm, source)?;
     if target != Target::Asm {
         // BASM adds our file to a disc that exists, but does not replace it
@@ -478,6 +500,16 @@ fn build_here(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_source_looks_like_a_file_with_a_header() {
+        // `  ` is 0x2020
+        let mut source = " ".repeat(0x2020 + 128);
+        avoid_header(&mut source);
+        assert_eq!(source.len(), 0x2020 + 129);
+        avoid_header(&mut source);
+        assert_eq!(source.len(), 0x2020 + 129);
+    }
 
     #[test]
     fn a_missing_function_is_explained_with_colours_too() {

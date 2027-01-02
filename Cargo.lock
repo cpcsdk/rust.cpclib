@@ -2552,6 +2552,8 @@ dependencies = [
  "cpclib-c-preproc",
  "cpclib-disc",
  "cpclib-sna",
+ "cpclib-tokens",
+ "cpclib-z80flow",
  "fs-err",
  "iz80",
  "thiserror 2.0.21",

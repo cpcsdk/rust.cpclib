@@ -295,6 +295,9 @@ impl<'a> Evaluator<'a> {
                 Stmt::Asm(_) => return fail("assembly cannot be run while compiling"),
                 Stmt::Takeover | Stmt::Release => {
                     return fail("there is no machine to take while compiling");
+                },
+                Stmt::Wait(_) | Stmt::Timer(_) | Stmt::TimerEnd(_) => {
+                    return fail("there is nothing to wait for while compiling");
                 }
             }
         }

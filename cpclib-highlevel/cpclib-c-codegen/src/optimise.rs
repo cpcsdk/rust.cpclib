@@ -48,7 +48,7 @@ impl Liveness {
     }
 }
 
-fn labels(items: &[Item]) -> HashMap<Label, usize> {
+pub(crate) fn labels(items: &[Item]) -> HashMap<Label, usize> {
     items
         .iter()
         .enumerate()
@@ -72,7 +72,7 @@ fn inverse(condition: &str) -> &'static str {
 }
 
 /// What an item reads and modifies
-fn effects(item: &Item) -> (Regs, Regs) {
+pub(crate) fn effects(item: &Item) -> (Regs, Regs) {
     match item {
         Item::Op(op) => op.effects(),
         Item::Opaque(_) => (ALL, ALL),
@@ -1314,7 +1314,7 @@ impl Optimiser {
                         true
                     },
                     Item::Note(text) => !text.is_empty(),
-                    Item::Mark(_) => reached,
+                    Item::Mark(_) | Item::Wait(_) | Item::Timer(_) | Item::TimerEnd(_) => reached,
                     Item::Op(op) => {
                         let keep = reached;
                         if op.is_final() {
