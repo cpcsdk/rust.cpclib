@@ -112,10 +112,14 @@ fn constants_that_do_not_fit_in_an_int() {
         ),
         [192, 24576, 1, 0xC001, 1, 1, 20000, 1, 2]
     );
-    for bad in ["x < 40000", "40000 == x", "x / 40000"] {
-        let message = error(&format!("int x; void main(void) {{ out({bad}); }}"));
-        assert!(message.contains("40000u"), "{message}");
-    }
+    // as in C, they are `long`
+    assert_eq!(
+        values(
+            "volatile int x = -5;",
+            "out(x < 40000); out(40000 == x); out(x / 40000); out((u16)x > 40000);"
+        ),
+        [1, 0, 0, 1]
+    );
 }
 
 #[test]

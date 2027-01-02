@@ -292,6 +292,319 @@ __rt_shrs16:
 "
     },
     Routine {
+        name: "__rt_mulu32",
+        firmware: false,
+        needs: &[],
+        source: "\
+; dehl = hl * de, without sign
+__rt_mulu32:
+    ld b,h
+    ld c,l
+    ld hl,0
+    ld a,16
+.loop:
+    add hl,hl
+    rl e
+    rl d
+    jr nc,.next
+    add hl,bc
+    jr nc,.next
+    inc de
+.next:
+    dec a
+    jr nz,.loop
+    ret
+"
+    },
+    Routine {
+        name: "__rt_muls32",
+        firmware: false,
+        needs: &["__rt_mulu32"],
+        source: "\
+; dehl = hl * de, with their signs
+__rt_muls32:
+    push de
+    push hl
+    call __rt_mulu32
+    pop bc
+    ex (sp),hl
+    ex de,hl
+    ; a negative number has been taken for itself + 65536
+    bit 7,d
+    jr z,.first
+    or a
+    sbc hl,bc
+.first:
+    bit 7,b
+    jr z,.second
+    or a
+    sbc hl,de
+.second:
+    ex de,hl
+    pop hl
+    ret
+"
+    },
+    Routine {
+        name: "__rt_mul32",
+        firmware: false,
+        needs: &["__rt_mulu32", "__rt_mul16"],
+        source: "\
+; dehl = dehl * bcix, whatever the signs
+__rt_mul32:
+    push hl
+    push bc
+    push ix
+    pop hl
+    call __rt_mul16 ; high * low
+    pop de
+    ex (sp),hl
+    push hl
+    call __rt_mul16 ; low * high
+    pop de
+    pop bc
+    add hl,bc
+    push hl
+    push ix
+    pop hl
+    call __rt_mulu32 ; low * low
+    pop bc
+    ex de,hl
+    add hl,bc
+    ex de,hl
+    ret
+"
+    },
+    Routine {
+        name: "__rt_neg32",
+        firmware: false,
+        needs: &[],
+        source: "\
+; dehl = -dehl
+__rt_neg32:
+    xor a
+    sub l
+    ld l,a
+    ld a,0
+    sbc a,h
+    ld h,a
+    ld a,0
+    sbc a,e
+    ld e,a
+    ld a,0
+    sbc a,d
+    ld d,a
+    ret
+"
+    },
+    Routine {
+        name: "__rt_divu32",
+        firmware: false,
+        needs: &[],
+        source: "\
+; dehl = dehl / bcix, bcix = dehl % bcix, without sign. No memory is used besides the
+; stack, as an interrupt may divide too.
+__rt_divu32:
+    ld a,b
+    or c
+    jr nz,.big
+    ; by 16 bits: the remainder has 16 bits too
+    push hl
+    ld b,d
+    ld c,e
+    ld hl,0
+    push ix
+    pop de
+    call .word
+    pop ix
+    push bc
+    push ix
+    pop bc
+    call .word
+    push hl
+    pop ix
+    ld h,b
+    ld l,c
+    pop de
+    ld bc,0
+    ret
+; bc = hlbc / de, hl = hlbc % de
+.word:
+    ld a,16
+.word_loop:
+    sla c
+    rl b
+    adc hl,hl
+    jr c,.word_over
+    sbc hl,de
+    jr nc,.word_one
+    add hl,de
+    jr .word_next
+.word_over:
+    or a
+    sbc hl,de
+.word_one:
+    inc c
+.word_next:
+    dec a
+    jr nz,.word_loop
+    ret
+; the quotient has 16 bits. The remainder is in dehl, and bc has the bits of the
+; number that are still to read, then those of the quotient.
+.big:
+    push bc
+    push ix
+    ld ix,0
+    add ix,sp
+    ld b,h
+    ld c,l
+    ex de,hl
+    ld de,0
+    ld a,16
+.loop:
+    push af
+    sla c
+    rl b
+    adc hl,hl
+    ex de,hl
+    adc hl,hl
+    ex de,hl
+    jr c,.sub
+    ld a,l
+    sub (ix+0)
+    ld a,h
+    sbc a,(ix+1)
+    ld a,e
+    sbc a,(ix+2)
+    ld a,d
+    sbc a,(ix+3)
+    jr c,.next
+.sub:
+    ld a,l
+    sub (ix+0)
+    ld l,a
+    ld a,h
+    sbc a,(ix+1)
+    ld h,a
+    ld a,e
+    sbc a,(ix+2)
+    ld e,a
+    ld a,d
+    sbc a,(ix+3)
+    ld d,a
+    inc c
+.next:
+    pop af
+    dec a
+    jr nz,.loop
+    pop ix
+    pop ix
+    push hl
+    pop ix
+    ld h,b
+    ld l,c
+    ld b,d
+    ld c,e
+    ld de,0
+    ret
+"
+    },
+    Routine {
+        name: "__rt_divs32",
+        firmware: false,
+        needs: &["__rt_divu32", "__rt_neg32"],
+        source: "\
+; dehl = dehl / bcix, bcix = dehl % bcix, the remainder having the sign of dehl
+__rt_divs32:
+    ld a,d
+    push af
+    xor b
+    push af
+    bit 7,d
+    call nz,__rt_neg32
+    bit 7,b
+    call nz,.neg_second
+    call __rt_divu32
+    pop af
+    or a
+    call m,__rt_neg32
+    pop af
+    or a
+    ret p
+.neg_second:
+    push de
+    push hl
+    push ix
+    pop hl
+    ld d,b
+    ld e,c
+    call __rt_neg32
+    ld b,d
+    ld c,e
+    push hl
+    pop ix
+    pop hl
+    pop de
+    ret
+"
+    },
+    Routine {
+        name: "__rt_shl32",
+        firmware: false,
+        needs: &[],
+        source: "\
+; dehl = dehl << a
+__rt_shl32:
+    or a
+    ret z
+    ld b,a
+.loop:
+    add hl,hl
+    rl e
+    rl d
+    djnz .loop
+    ret
+"
+    },
+    Routine {
+        name: "__rt_shru32",
+        firmware: false,
+        needs: &[],
+        source: "\
+; dehl = dehl >> a, without sign
+__rt_shru32:
+    or a
+    ret z
+    ld b,a
+.loop:
+    srl d
+    rr e
+    rr h
+    rr l
+    djnz .loop
+    ret
+"
+    },
+    Routine {
+        name: "__rt_shrs32",
+        firmware: false,
+        needs: &[],
+        source: "\
+; dehl = dehl >> a, with its sign
+__rt_shrs32:
+    or a
+    ret z
+    ld b,a
+.loop:
+    sra d
+    rr e
+    rr h
+    rr l
+    djnz .loop
+    ret
+"
+    },
+    Routine {
         name: "__rt_putchar",
         firmware: true,
         needs: &[],
@@ -621,6 +934,23 @@ pub(crate) fn registers(name: &str) -> (Regs, Regs) {
         "__rt_mul8" => (A | C, A | B | C | E | FLAGS),
         "__rt_divu16" | "__rt_divs16" => (H | L | D | E, A | B | C | D | E | H | L | FLAGS),
         "__rt_divu8" => (A | C, A | B | E | FLAGS),
+        "__rt_mulu32" | "__rt_muls32" => (H | L | D | E, A | B | C | D | E | H | L | FLAGS),
+        "__rt_mul32" => {
+            (
+                B | C | D | E | H | L | IX,
+                A | B | C | D | E | H | L | FLAGS
+            )
+        },
+        "__rt_divu32" | "__rt_divs32" => {
+            (
+                B | C | D | E | H | L | IX,
+                A | B | C | D | E | H | L | IX | FLAGS
+            )
+        },
+        "__rt_neg32" => (D | E | H | L, A | D | E | H | L | FLAGS),
+        "__rt_shl32" | "__rt_shru32" | "__rt_shrs32" => {
+            (A | D | E | H | L, B | D | E | H | L | FLAGS)
+        },
         "__rt_shl16" | "__rt_shru16" | "__rt_shrs16" => (A | H | L, B | H | L | FLAGS),
         _ => (0, ALL)
     }

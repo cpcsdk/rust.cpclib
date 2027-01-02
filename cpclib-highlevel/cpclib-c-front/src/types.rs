@@ -55,6 +55,14 @@ pub const UINT: Type = Type::Int {
     bytes: 2,
     signed: false
 };
+pub const LONG: Type = Type::Int {
+    bytes: 4,
+    signed: true
+};
+pub const ULONG: Type = Type::Int {
+    bytes: 4,
+    signed: false
+};
 
 #[derive(Clone, Debug)]
 pub struct ParamType {
@@ -129,7 +137,8 @@ impl FuncType {
                 Some(self.attributes.returns.unwrap_or_else(|| {
                     RetLoc::Reg(match self.ret.width() {
                         Width::B => Reg::A,
-                        Width::W => Reg::HL
+                        Width::W => Reg::HL,
+                        Width::L => Reg::DEHL
                     })
                 }))
             },
@@ -148,6 +157,7 @@ impl FuncType {
                     return ArgLoc::Reg(reg);
                 }
                 let candidates: &[Reg] = match param.ty.width() {
+                    Width::L => &[Reg::DEHL],
                     Width::W => &[Reg::HL, Reg::DE, Reg::BC],
                     Width::B => &[Reg::A, Reg::C, Reg::B, Reg::E, Reg::D, Reg::L, Reg::H]
                 };
@@ -207,6 +217,7 @@ impl Type {
     pub fn width(&self) -> Width {
         match self.plain() {
             Self::Bool | Self::Int { bytes: 1, .. } | Self::Void => Width::B,
+            Self::Int { bytes: 4, .. } => Width::L,
             _ => Width::W
         }
     }
@@ -275,6 +286,8 @@ impl Structs {
                 match (bytes, signed) {
                     (1, false) => "unsigned char",
                     (1, true) => "signed char",
+                    (4, false) => "unsigned long",
+                    (4, true) => "long",
                     (_, false) => "unsigned int",
                     (_, true) => "int"
                 }

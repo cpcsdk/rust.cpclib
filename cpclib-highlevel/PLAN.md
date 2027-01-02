@@ -79,16 +79,17 @@ Two neighbours of preprocessing:
 
 ## 4. The C that is accepted
 
-`char` is 8 bits and **unsigned**, `short`, `int` and pointers are 16 bits.
+`char` is 8 bits and **unsigned**, `short`, `int` and pointers are 16 bits, `long` is
+32 bits.
 
 | | M1 | Later |
 |---|---|---|
-| Types | 8/16-bit integers, `_Bool`, pointers, arrays, structs, unions, enums, typedef, function pointers | `long` (M3b), bit-fields |
+| Types | 8/16-bit integers, `_Bool`, pointers, arrays, structs, unions, enums, typedef, function pointers | `long` (M3b, done), bit-fields |
 | Statements | all, `switch` and `goto` included | |
 | Expressions | all on those types | struct assignment (M2) |
 | Initialisers | scalars, arrays, structs, strings, designated | |
 | Functions | fixed arguments, recursion | variadic |
-| Never | `float`, `double`, VLAs | |
+| Never | `float`, `double`, `long long`, VLAs | |
 
 ## 5. Calling convention
 
@@ -97,9 +98,11 @@ Locals and parameters are **static**: `ld a,(f.x)` is smaller and faster than
 recursive calls; taking the address of a local there is an error.
 
 Arguments go in registers, in order: 16 bits in the first free of HL, DE, BC; 8 bits
-in the first free of A, C, B, E, D, L, H. What does not fit is stored in the
-parameter's variable. Results are in A or HL. Everything else may be modified, except
-IX, IY and the alternate registers, which the compiler does not touch.
+in the first free of A, C, B, E, D, L, H; 32 bits in DEHL when both pairs are free. What
+does not fit is stored in the parameter's variable. Results are in A, HL or DEHL.
+Everything else may be modified, except IY and the alternate registers, which the
+compiler does not touch. IX is only used by the 32-bit multiplication and division
+routines: an interrupt handler that may reach one saves it.
 
 A declaration can say otherwise, which is how assembly is called:
 
@@ -196,7 +199,7 @@ assembly from it are still written, so it can be run by hand on the `.asm`.
 * **M2, files and demo needs** (done): load/save hooks with AMSDOS, `bndbuild` task, `__bank`
   and `__align`, interrupt handlers in C, struct assignment.
 * **M3, speed** (done): register allocation, inlining, `volatile`, use of `__clobbers`.
-* **M3b, `long`**: 32-bit integers.
+* **M3b, `long`** (done): 32-bit integers, computed on fewer bits when the result is the same.
 * **M4, timing**: `__exact(64) { }` blocks, equal branches
   (`cpclib-z80flow::balance_branches`).
 * **M5, comfort**: C lines in the debugger (source map), LSP.

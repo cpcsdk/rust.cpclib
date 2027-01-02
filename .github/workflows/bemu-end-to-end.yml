@@ -84,3 +84,8 @@ jobs:
         exit "$status"
     - name: The C compiler against bemu
       run: cargo test -p cpclib-cc --test machine --test examples -- --nocapture
+    - name: The other tests of the C compiler
+      # the feature is the one of the whole build: BASM writes in colours
+      run: >
+        cargo test -p cpclib-cc -p cpclib-c-front -p cpclib-c-codegen -p cpclib-c-preproc
+        --features cpclib-asm/colored_errors --no-fail-fast

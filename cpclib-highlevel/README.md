@@ -80,7 +80,8 @@ __bare_metal {
 }                                               // the firmware has its own again
 ```
 
-IX and IY are also saved when the function runs some assembly. The other registers
+IX and IY are also saved when the function runs some assembly, or multiplies or divides
+`long` numbers. The other registers
 (`AF'`, `BC'`, `DE'`, `HL'`) never are: C does not use them, your assembly may. As
 variables are static, a function used both by an interrupt and by the rest of the
 program is refused, when it has variables. What an assembly file calls by itself during
@@ -159,6 +160,24 @@ It can call other C functions, but neither assembly nor the firmware. An access 
 of an array, or to a variable that has no value yet, is an error. `--no-opt` disables
 the evaluation of ordinary calls, not these functions.
 
+## Integers
+
+`char` has 8 bits, `short` and `int` 16, `long` 32. `<cpc/types.h>` names them `u8`,
+`i16`, `u32`... and `<stdint.h>` `uint8_t`, `int16_t`, `uint32_t`...
+
+Everything is computed with 8 bits when this gives the same result, else with 16, else
+with 32. A `long` takes two pairs of registers out of three, and is often in memory: use
+it where you need it. Some rules of C are easy to forget:
+
+- `a * b` of two `u16` has 16 bits, even when it goes in a `long`: write `(u32)a * b`.
+- A decimal number from 32768 is a `long`: in `x / 40000`, the division has 32 bits. Write
+  `40000u` to have 16 bits without a sign. A hexadecimal one, as `0xC000`, is `unsigned`.
+
+From assembly, a `long` is in DE (high word) and HL (low word), with `__reg(dehl)` and
+`__returns(dehl)`. The first `long` argument is there when HL and DE are free. Another
+one is in the variable of the parameter, so a function that has two cannot be called by
+address. Multiplying or dividing them modifies IX, that C never touches otherwise.
+
 ## Registers and inlining
 
 The local variables are in registers when there is one that is free, and the others in
@@ -177,9 +196,8 @@ memory. The code is at its best when a loop has few variables.
 
 ## What is not supported
 
-`long`, floating-point numbers, bit-fields, variadic functions, and structures
-given to a function or returned by value (give their address). `int` has 16 bits and
-`char` has no sign.
+Floating-point numbers, `long long`, bit-fields, variadic functions, and structures
+given to a function or returned by value (give their address). `char` has no sign.
 
 - Local variables have fixed addresses, which is fast on a Z80. Recursion works
   (they are saved around the calls), except when the address of a local variable

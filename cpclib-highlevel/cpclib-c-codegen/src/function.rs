@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
-use cpclib_c_front::build::{bin, constant};
+use cpclib_c_front::build::{bin, constant, resize};
 use cpclib_c_front::ir::ExprKind::*;
 use cpclib_c_front::ir::{
     ArgLoc, BinOp, Call, Callee, CmpOp, Expr, Function, Interrupt, Label, Reg, RetLoc, Stmt, Sym,
@@ -86,7 +86,8 @@ pub(crate) fn generate(
                 (Some(_), _) => ALL,
                 (None, None) => 0,
                 (None, Some(Width::B)) => machine::A,
-                (None, Some(Width::W)) => machine::H | machine::L
+                (None, Some(Width::W)) => machine::H | machine::L,
+                (None, Some(Width::L)) => registers(Reg::DEHL)
             },
             pending: Vec::new()
         };
@@ -104,7 +105,10 @@ pub(crate) fn generate(
             .collect();
         gone = names.variables[..all]
             .iter()
-            .filter(|v| !in_memory.contains(&*v.name))
+            .filter(|v| !v.name.ends_with(HIGH))
+            .filter(|v| {
+                !in_memory.contains(&*v.name) && !in_memory.contains(&*format!("{}{HIGH}", v.name))
+            })
             .map(|v| Sym::from(&*v.name))
             .collect();
     }
@@ -131,6 +135,9 @@ pub(crate) fn generate(
     }
 }
 
+/// What is added to the name of a variable of 32 bits for its second word
+const HIGH: &str = "+2";
+
 /// The variables that only the instructions of the function use, one or two bytes at
 /// a time. They are recognised in the instructions.
 fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
@@ -147,7 +154,8 @@ fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
     let mut sizes: HashMap<&str, u16> = function
         .locals
         .iter()
-        .filter(|l| l.size <= 2 && !l.volatile && !from_callers.contains(&l.sym))
+        .filter(|l| matches!(l.size, 1 | 2 | 4))
+        .filter(|l| !l.volatile && !from_callers.contains(&l.sym))
         .map(|l| (&*l.sym, l.size))
         .collect();
     fn split(text: &str) -> (&str, Option<u16>) {
@@ -183,7 +191,10 @@ fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
                 Arg::Mem(text) => {
                     let (name, offset) = split(text);
                     if let Some(total) = sizes.get(name)
-                        && offset.is_none_or(|offset| offset + size > *total)
+                        // the two words of 32 bits are two variables
+                        && offset.is_none_or(|offset| {
+                            offset + size > *total || (size == 2 && offset == 1)
+                        })
                     {
                         sizes.remove(name);
                     }
@@ -196,11 +207,11 @@ fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
         .locals
         .iter()
         .filter(|l| sizes.contains_key(&*l.sym))
-        .map(|l| {
-            Variable {
-                name: l.sym.to_string()
-            }
+        .flat_map(|l| {
+            let high = (l.size == 4).then(|| format!("{}{HIGH}", l.sym));
+            std::iter::once(l.sym.to_string()).chain(high)
         })
+        .map(|name| Variable { name })
         .collect();
     let index: HashMap<&str, usize> = variables
         .iter()
@@ -214,7 +225,7 @@ fn private_variables(function: &Function, items: &mut [Item]) -> Vec<Variable> {
                     && let (name, Some(offset)) = split(text)
                     && let Some(i) = index.get(name)
                 {
-                    *arg = Arg::Var(*i, offset as u8);
+                    *arg = Arg::Var(i + offset as usize / 2, offset as u8 % 2);
                 }
             }
         }
@@ -282,7 +293,23 @@ fn direct_byte(e: &Expr) -> Option<String> {
     }
 }
 
-fn is_const(e: &Expr, value: u16) -> bool {
+/// The two words of 32 bits, the low one first, when any pair can receive them
+fn direct_long(e: &Expr) -> Option<[String; 2]> {
+    debug_assert_eq!(e.width, Width::L);
+    match &e.kind {
+        Const(v) => Some([(v & 0xFFFF).to_string(), (v >> 16).to_string()]),
+        Load(a) => {
+            let next = bin(BinOp::Add, (**a).clone(), constant(Width::W, 2));
+            Some([format!("({})", fixed(a)?), format!("({})", fixed(&next)?)])
+        },
+        ZExt(a) if a.width == Width::W && !matches!(a.kind, Volatile(_)) => {
+            Some([direct_word(a)?, "0".into()])
+        },
+        _ => None
+    }
+}
+
+fn is_const(e: &Expr, value: u32) -> bool {
     e.as_const() == Some(value)
 }
 
@@ -461,6 +488,11 @@ impl Generator<'_> {
             .collect();
         params.sort_by_key(|(reg, _)| *reg != Reg::A);
         for (reg, var) in params {
+            if reg == Reg::DEHL {
+                self.op(format!("ld ({var}),hl"));
+                self.op(format!("ld ({var}+2),de"));
+                continue;
+            }
             if reg.width() == Width::W {
                 self.op(format!("ld ({var}),{}", reg.name()));
                 continue;
@@ -509,12 +541,22 @@ impl Generator<'_> {
         }
     }
 
-    fn switch(&mut self, value: &Expr, cases: &[(u16, Label)], default: Label) {
-        // a byte is enough when the word comes from one
-        let (value, keep): (&Expr, fn(u16) -> bool) = match &value.kind {
-            ZExt(byte) => (byte, |v| v < 256),
-            SExt(byte) => (byte, |v| (-128..128).contains(&(v as i16))),
-            _ => (value, |_| true)
+    fn switch(&mut self, value: &Expr, cases: &[(u32, Label)], default: Label) {
+        // what it comes from is enough
+        let whole = value.width;
+        let (value, signed) = match &value.kind {
+            ZExt(a) => (&**a, false),
+            SExt(a) => (&**a, true),
+            _ => (value, false)
+        };
+        let width = value.width;
+        let keep = |v: u32| {
+            if signed {
+                width.signed(v) == whole.signed(v)
+            }
+            else {
+                v <= width.biggest()
+            }
         };
         self.value(value);
         for (case, label) in cases.iter().filter(|(v, _)| keep(*v)) {
@@ -524,11 +566,27 @@ impl Generator<'_> {
                     self.jump_if("z", *label);
                 },
                 Width::W => {
-                    self.op(format!("ld de,{case}"));
+                    self.op(format!("ld de,{}", case & 0xFFFF));
                     self.op("or a");
                     self.op("sbc hl,de");
                     self.jump_if("z", *label);
                     self.op("add hl,de");
+                },
+                Width::L => {
+                    let next = self.label();
+                    for (i, (reg, byte)) in ["l", "h", "e", "d"]
+                        .iter()
+                        .zip(case.to_le_bytes())
+                        .enumerate()
+                    {
+                        self.op(format!("ld a,{reg}"));
+                        self.op(format!("cp {byte}"));
+                        if i < 3 {
+                            self.jump_if("nz", next);
+                        }
+                    }
+                    self.jump_if("z", *label);
+                    self.place(next);
                 }
             }
         }
@@ -572,11 +630,12 @@ impl Generator<'_> {
 
     // ------------------------------------------------------------ values
 
-    /// A byte in A, or a word in HL
+    /// A byte in A, a word in HL, or 32 bits in DE and HL
     fn value(&mut self, e: &Expr) {
         match e.width {
             Width::B => self.byte(e),
-            Width::W => self.word(e)
+            Width::W => self.word(e),
+            Width::L => self.long(e)
         }
     }
 
@@ -611,7 +670,7 @@ impl Generator<'_> {
                 self.op("cpl");
             },
             Trunc(a) => {
-                self.word(a);
+                self.value(a);
                 self.op("ld a,l");
             },
             Cmp { .. } | And(..) | Or(..) | LNot(_) => {
@@ -688,15 +747,267 @@ impl Generator<'_> {
                 self.effects(a);
                 self.word(b);
             },
+            Trunc(a) => self.value(a),
+            Const(_) | Addr(..) | Cmp { .. } | And(..) | Or(..) | LNot(_) | Volatile(_) => {
+                unreachable!("not a word: {e:?}")
+            }
+        }
+    }
+
+    /// 32 bits, the most significant ones in DE
+    fn long(&mut self, e: &Expr) {
+        if let Some([low, high]) = direct_long(e) {
+            self.op(format!("ld hl,{low}"));
+            self.op(format!("ld de,{high}"));
+            return;
+        }
+        match &e.kind {
+            Volatile(a) => {
+                let start = self.items.len();
+                self.long(a);
+                self.keep_from(start);
+            },
+            Load(a) => {
+                self.word(a);
+                self.ops("ld e,(hl)|inc hl|ld d,(hl)|inc hl|ld a,(hl)|inc hl|ld h,(hl)|ld l,a");
+                self.op("ex de,hl");
+            },
+            Bin(op, a, b) => self.long_operation(*op, a, b),
+            Neg(a) => {
+                self.long(a);
+                self.call_runtime("__rt_neg32");
+            },
+            Not(a) => {
+                self.long(a);
+                for r in ["l", "h", "e", "d"] {
+                    self.op(format!("ld a,{r}"));
+                    self.op("cpl");
+                    self.op(format!("ld {r},a"));
+                }
+            },
+            ZExt(a) => {
+                self.value(a);
+                if a.width == Width::B {
+                    self.ops("ld l,a|ld h,0");
+                }
+                self.op("ld de,0");
+            },
+            SExt(a) => {
+                self.value(a);
+                if a.width == Width::B {
+                    self.ops("ld l,a|add a,a|sbc a,a|ld h,a");
+                }
+                else {
+                    self.ops("ld a,h|add a,a|sbc a,a");
+                }
+                self.ops("ld e,a|ld d,a");
+            },
+            Cond(c, a, b) => self.conditional(c, a, b),
+            Assign(to, value) => self.assign(to, value, true),
+            Call(call) => self.call(call, true),
+            Comma(a, b) => {
+                self.effects(a);
+                self.long(b);
+            },
             Const(_)
             | Addr(..)
             | Trunc(_)
+            | Copy { .. }
             | Cmp { .. }
             | And(..)
             | Or(..)
-            | LNot(_)
-            | Volatile(_) => {
-                unreachable!("not a word: {e:?}")
+            | LNot(_) => {
+                unreachable!("not 32 bits: {e:?}")
+            }
+        }
+    }
+
+    /// Several instructions
+    fn ops(&mut self, ops: &str) {
+        for op in ops.split('|').filter(|op| !op.is_empty()) {
+            self.op(op);
+        }
+    }
+
+    fn push_long(&mut self) {
+        self.ops("push de|push hl");
+    }
+
+    /// The first number in DE and HL. What puts each word of the second one in BC is
+    /// given: it has to be executed once, the low word first, and keeps the flags.
+    fn two_longs(&mut self, a: &Expr, b: &Expr) -> [String; 2] {
+        if let Some(words) = direct_long(b) {
+            self.long(a);
+            return words.map(|word| format!("ld bc,{word}"));
+        }
+        self.long(b);
+        self.push_long();
+        self.long(a);
+        ["pop bc".into(), "pop bc".into()]
+    }
+
+    fn long_operation(&mut self, op: BinOp, a: &Expr, b: &Expr) {
+        match (op, b.as_const()) {
+            (BinOp::Add, Some(1)) => {
+                let end = self.label();
+                self.long(a);
+                self.ops("inc hl|ld a,h|or l");
+                self.jump_if("nz", end);
+                self.op("inc de");
+                self.place(end);
+            },
+            (BinOp::Add, Some(v)) if v < 0x10000 => {
+                let end = self.label();
+                self.long(a);
+                self.op(format!("ld bc,{v}"));
+                self.op("add hl,bc");
+                self.jump_if("nc", end);
+                self.op("inc de");
+                self.place(end);
+            },
+            (BinOp::Add, _) => {
+                // the order does not matter
+                let (a, b) = if direct_long(a).is_some() {
+                    (b, a)
+                }
+                else {
+                    (a, b)
+                };
+                let [low, high] = self.two_longs(a, b);
+                self.op(low);
+                self.ops("add hl,bc|ex de,hl");
+                self.op(high);
+                self.ops("adc hl,bc|ex de,hl");
+            },
+            (BinOp::Sub, _) => {
+                let [low, high] = self.two_longs(a, b);
+                self.op(low);
+                self.ops("or a|sbc hl,bc|ex de,hl");
+                self.op(high);
+                self.ops("sbc hl,bc|ex de,hl");
+            },
+            (BinOp::And | BinOp::Or | BinOp::Xor, Some(v)) => {
+                self.long(a);
+                for (reg, byte) in ["l", "h", "e", "d"].iter().zip(v.to_le_bytes()) {
+                    self.logic_constant(op, reg, byte);
+                }
+            },
+            (BinOp::And | BinOp::Or | BinOp::Xor, None) => {
+                let words = self.two_longs(a, b);
+                let name = logic_name(op);
+                for (word, [high, low]) in words.iter().zip([["h", "l"], ["d", "e"]]) {
+                    self.op(word);
+                    for (r, s) in [(low, "c"), (high, "b")] {
+                        self.op(format!("ld a,{r}"));
+                        self.op(format!("{name} {s}"));
+                        self.op(format!("ld {r},a"));
+                    }
+                }
+            },
+            (BinOp::Mul, _) => {
+                for (signed, routine) in [(false, "__rt_mulu32"), (true, "__rt_muls32")] {
+                    if let (Some(a), Some(b)) = (as_word(a, signed), as_word(b, signed)) {
+                        self.two_words(&a, &b);
+                        self.call_runtime(routine);
+                        return;
+                    }
+                }
+                self.long_call(a, b, "__rt_mul32");
+            },
+            (BinOp::Div { signed }, _) => {
+                self.long_call(a, b, if signed { "__rt_divs32" } else { "__rt_divu32" });
+            },
+            (BinOp::Mod { signed }, _) => {
+                self.long_call(a, b, if signed { "__rt_divs32" } else { "__rt_divu32" });
+                self.ops("ld d,b|ld e,c|push ix|pop hl");
+            },
+            (BinOp::Shl | BinOp::Shr { .. }, Some(count)) => {
+                self.long(a);
+                self.shift_long(op, count);
+            },
+            (BinOp::Shl | BinOp::Shr { .. }, None) => {
+                self.long(a);
+                if direct_byte(b).is_some() {
+                    self.byte(b);
+                }
+                else {
+                    self.push_long();
+                    self.byte(b);
+                    self.ops("pop hl|pop de");
+                }
+                self.call_runtime(shift_routine(op));
+            }
+        }
+    }
+
+    /// The second number goes to BC and IX
+    fn long_call(&mut self, a: &Expr, b: &Expr, routine: &'static str) {
+        self.long(b);
+        self.push_long();
+        self.long(a);
+        self.ops("pop ix|pop bc");
+        self.call_runtime(routine);
+    }
+
+    fn shift_long(&mut self, op: BinOp, count: u32) {
+        let signed = op == BinOp::Shr { signed: true };
+        if count >= 32 && !signed {
+            self.ops("ld hl,0|ld de,0");
+            return;
+        }
+        let count = count.min(31);
+        // whole bytes first: what remains has less registers to shift
+        let (bytes, bits) = (count / 8, count % 8);
+        let steps: &[&str] = if op == BinOp::Shl {
+            self.ops(match bytes {
+                0 => "",
+                1 => "ld d,e|ld e,h|ld h,l|ld l,0",
+                2 => "ex de,hl|ld hl,0",
+                _ => "ld d,l|ld e,0|ld hl,0"
+            });
+            match bytes {
+                0 | 1 => &["add hl,hl", "rl e", "rl d"],
+                2 => &["sla e", "rl d"],
+                _ => &["sla d"]
+            }
+        }
+        else {
+            if signed {
+                // the sign in A
+                self.ops(match bytes {
+                    0 => "",
+                    1 => "ld l,h|ld h,e|ld e,d|ld a,d|add a,a|sbc a,a|ld d,a",
+                    2 => "ex de,hl|ld a,h|add a,a|sbc a,a|ld e,a|ld d,a",
+                    _ => "ld l,d|ld a,d|add a,a|sbc a,a|ld h,a|ld e,a|ld d,a"
+                });
+            }
+            else {
+                self.ops(match bytes {
+                    0 => "",
+                    1 => "ld l,h|ld h,e|ld e,d|ld d,0",
+                    2 => "ex de,hl|ld de,0",
+                    _ => "ld l,d|ld h,0|ld de,0"
+                });
+            }
+            match (bytes, signed) {
+                (0, true) => &["sra d", "rr e", "rr h", "rr l"],
+                (0, false) => &["srl d", "rr e", "rr h", "rr l"],
+                (1, true) => &["sra e", "rr h", "rr l"],
+                (1, false) => &["srl e", "rr h", "rr l"],
+                (2, true) => &["sra h", "rr l"],
+                (2, false) => &["srl h", "rr l"],
+                (_, true) => &["sra l"],
+                (_, false) => &["srl l"]
+            }
+        };
+        if bits as usize * steps.len() > 9 {
+            self.op(format!("ld a,{bits}"));
+            self.call_runtime(shift_routine(op));
+            return;
+        }
+        for _ in 0..bits {
+            for step in steps {
+                self.op(step);
             }
         }
     }
@@ -852,12 +1163,12 @@ impl Generator<'_> {
     }
 
     /// By additions, from the most significant bit
-    fn multiply_word(&mut self, by: u16) {
+    fn multiply_word(&mut self, by: u32) {
         if by == 0 {
             self.op("ld hl,0");
             return;
         }
-        let top = 15 - by.leading_zeros();
+        let top = by.ilog2();
         let odd = by >> by.trailing_zeros();
         if odd.count_ones() > 4 {
             self.op(format!("ld de,{by}"));
@@ -876,7 +1187,7 @@ impl Generator<'_> {
         }
     }
 
-    fn shift_word(&mut self, op: BinOp, count: u16) {
+    fn shift_word(&mut self, op: BinOp, count: u32) {
         let signed = op == BinOp::Shr { signed: true };
         let count = if count >= 16 {
             if !signed {
@@ -1038,7 +1349,7 @@ impl Generator<'_> {
         }
     }
 
-    fn shift_byte(&mut self, op: BinOp, count: u16) {
+    fn shift_byte(&mut self, op: BinOp, count: u32) {
         match op {
             BinOp::Shr { signed: true } => {
                 for _ in 0..count.min(7) {
@@ -1100,12 +1411,13 @@ impl Generator<'_> {
     }
 
     fn assign(&mut self, to: &Expr, value: &Expr, wanted: bool) {
+        if value.width == Width::L {
+            self.assign_long(to, value, wanted);
+            return;
+        }
         if let Some(to) = fixed(to) {
             self.value(value);
-            let reg = match value.width {
-                Width::B => "a",
-                Width::W => "hl"
-            };
+            let reg = if value.width == Width::B { "a" } else { "hl" };
             self.op(format!("ld ({to}),{reg}"));
             return;
         }
@@ -1135,7 +1447,7 @@ impl Generator<'_> {
                 }
                 self.op("ld (hl),a");
             },
-            Width::W => {
+            _ => {
                 if direct_word(value).is_some() {
                     self.word(to);
                     self.word_in_de(value);
@@ -1158,6 +1470,38 @@ impl Generator<'_> {
                     self.op("ex de,hl");
                 }
             }
+        }
+    }
+
+    fn assign_long(&mut self, to: &Expr, value: &Expr, wanted: bool) {
+        if let Some(low) = fixed(to) {
+            let high = bin(BinOp::Add, to.clone(), constant(Width::W, 2));
+            self.long(value);
+            self.op(format!("ld ({low}),hl"));
+            self.op(format!("ld ({}),de", fixed(&high).expect("it is near")));
+            return;
+        }
+        // the low word goes to DE, and the other one to BC
+        if let Some(words) = direct_long(value) {
+            self.word(to);
+            for (pair, word) in ["de", "bc"].iter().zip(words) {
+                self.op(format!("ld {pair},{word}"));
+            }
+        }
+        else if let Some(pointer) = direct_word(to) {
+            self.long(value);
+            self.ops("ld b,d|ld c,e|ex de,hl");
+            self.op(format!("ld hl,{pointer}"));
+        }
+        else {
+            self.long(value);
+            self.push_long();
+            self.word(to);
+            self.ops("pop de|pop bc");
+        }
+        self.ops("ld (hl),e|inc hl|ld (hl),d|inc hl|ld (hl),c|inc hl|ld (hl),b");
+        if wanted {
+            self.ops("ex de,hl|ld d,b|ld e,c");
         }
     }
 
@@ -1218,10 +1562,8 @@ impl Generator<'_> {
     fn test_zero(&mut self, width: Width) {
         match width {
             Width::B => self.op("or a"),
-            Width::W => {
-                self.op("ld a,h");
-                self.op("or l");
-            }
+            Width::W => self.ops("ld a,h|or l"),
+            Width::L => self.ops("ld a,h|or l|or e|or d")
         }
     }
 
@@ -1248,11 +1590,10 @@ impl Generator<'_> {
                 },
                 (CmpOp::Lt | CmpOp::Ge, true) => {
                     self.value(a);
-                    self.op(if width == Width::B {
-                        "bit 7,a"
-                    }
-                    else {
-                        "bit 7,h"
+                    self.op(match width {
+                        Width::B => "bit 7,a",
+                        Width::W => "bit 7,h",
+                        Width::L => "bit 7,d"
                     });
                     self.jump_if(if op == CmpOp::Lt { "nz" } else { "z" }, target);
                     return;
@@ -1263,7 +1604,7 @@ impl Generator<'_> {
         // without the sign, once the order of the two halves is exchanged
         if signed && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
             let flip = |e: &Expr| {
-                let sign = if width == Width::B { 0x80 } else { 0x8000 };
+                let sign = 1 << (width.bits() - 1);
                 bin(BinOp::Xor, e.clone(), constant(width, sign))
             };
             self.compare(op, false, &flip(a), &flip(b), target);
@@ -1272,8 +1613,7 @@ impl Generator<'_> {
         // only < and >= are given by the carry
         match (op, b.as_const()) {
             (CmpOp::Le | CmpOp::Gt, Some(v)) => {
-                let max = if width == Width::B { 0xFF } else { 0xFFFF };
-                if v == max {
+                if v == width.biggest() {
                     self.effects(a);
                     if op == CmpOp::Le {
                         self.jump(target);
@@ -1300,6 +1640,35 @@ impl Generator<'_> {
 
     fn compare_registers(&mut self, op: CmpOp, a: &Expr, b: &Expr, target: Label) {
         match a.width {
+            Width::L => {
+                if let (CmpOp::Lt | CmpOp::Ge, Some(v)) = (op, b.as_const()) {
+                    self.long(a);
+                    let mut name = "sub ";
+                    for (reg, byte) in ["l", "h", "e", "d"].iter().zip(v.to_le_bytes()) {
+                        self.op(format!("ld a,{reg}"));
+                        self.op(format!("{name}{byte}"));
+                        name = "sbc a,";
+                    }
+                }
+                else {
+                    let [low, high] = self.two_longs(a, b);
+                    self.op(low);
+                    self.ops("or a|sbc hl,bc");
+                    self.op(high);
+                    let end = self.label();
+                    match op {
+                        CmpOp::Eq => self.jump_if("nz", end),
+                        CmpOp::Ne => self.jump_if("nz", target),
+                        _ => {}
+                    }
+                    self.ops("ex de,hl|sbc hl,bc");
+                    if op == CmpOp::Eq {
+                        self.jump_if("z", target);
+                        self.place(end);
+                        return;
+                    }
+                }
+            },
             Width::B => {
                 let second = self.two_bytes(a, b);
                 self.op(format!("cp {second}"));
@@ -1413,7 +1782,7 @@ impl Generator<'_> {
     /// The result goes to A or HL
     fn result(&mut self, call: &Call) {
         match call.ret {
-            None | Some(RetLoc::Reg(Reg::A | Reg::HL)) => {},
+            None | Some(RetLoc::Reg(Reg::A | Reg::HL | Reg::DEHL)) => {},
             Some(RetLoc::Reg(Reg::DE)) => self.op("ex de,hl"),
             Some(RetLoc::Reg(reg)) if reg.width() == Width::W => {
                 if matches!(reg, Reg::IX | Reg::IY) {
@@ -1461,7 +1830,8 @@ impl Generator<'_> {
             !has_slots
                 && match e.width {
                     Width::B => direct_byte(e).is_some(),
-                    Width::W => direct_word(e).is_some()
+                    Width::W => direct_word(e).is_some(),
+                    Width::L => direct_long(e).is_some()
                 }
         };
 
@@ -1498,7 +1868,7 @@ impl Generator<'_> {
                 Destination::Arg(ArgLoc::Reg(reg)) if *reg != Reg::A || !needs_a => {
                     self.value(e);
                     match reg {
-                        Reg::A | Reg::HL => {},
+                        Reg::A | Reg::HL | Reg::DEHL => {},
                         Reg::DE => self.op("ex de,hl"),
                         reg if reg.width() == Width::B => {
                             self.op(format!("ld {},a", reg.name()));
@@ -1529,12 +1899,11 @@ impl Generator<'_> {
 
         for (e, _) in &pushed {
             self.value(e);
-            self.op(if e.width == Width::B {
-                "push af"
+            match e.width {
+                Width::B => self.op("push af"),
+                Width::W => self.op("push hl"),
+                Width::L => self.push_long()
             }
-            else {
-                "push hl"
-            });
         }
         let mut a_is_pushed = false;
         for (e, to) in pushed.iter().rev() {
@@ -1555,12 +1924,17 @@ impl Generator<'_> {
                         self.op("pop hl");
                         self.op(format!("ld ({slot}),hl"));
                     }
+                    if e.width == Width::L {
+                        self.op("pop hl");
+                        self.op(format!("ld ({slot}+2),hl"));
+                    }
                 },
                 Destination::Arg(ArgLoc::Reg(Reg::A)) => a_is_pushed = true,
                 Destination::Arg(ArgLoc::Reg(reg)) if e.width == Width::B => {
                     self.op("pop af");
                     self.op(format!("ld {},a", reg.name()));
                 },
+                Destination::Arg(ArgLoc::Reg(Reg::DEHL)) => self.ops("pop hl|pop de"),
                 Destination::Arg(ArgLoc::Reg(reg)) => self.op(format!("pop {}", reg.name()))
             }
         }
@@ -1571,6 +1945,9 @@ impl Generator<'_> {
     }
 
     fn direct_arguments(&mut self, direct: &[(&Expr, Reg)]) {
+        for (e, _) in direct.iter().filter(|(e, _)| e.width == Width::L) {
+            self.long(e);
+        }
         for (e, reg) in direct.iter().filter(|(e, _)| e.width == Width::W) {
             let operand = direct_word(e).expect("checked");
             self.op(format!("ld {},{operand}", reg.name()));
@@ -1590,6 +1967,27 @@ impl Generator<'_> {
         if let Some((e, _)) = direct.iter().find(|(_, reg)| *reg == Reg::A) {
             self.byte(e);
         }
+    }
+}
+
+fn shift_routine(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Shl => "__rt_shl32",
+        BinOp::Shr { signed: true } => "__rt_shrs32",
+        _ => "__rt_shru32"
+    }
+}
+
+/// The word that 32 bits come from
+fn as_word(e: &Expr, signed: bool) -> Option<Expr> {
+    match &e.kind {
+        Const(v) if signed => {
+            (Width::W.signed(*v) == Width::L.signed(*v)).then(|| constant(Width::W, *v as i64))
+        },
+        Const(v) => (*v <= 0xFFFF).then(|| constant(Width::W, *v as i64)),
+        SExt(a) if signed => Some(resize((**a).clone(), Width::W, true)),
+        ZExt(a) if !signed || a.width == Width::B => Some(resize((**a).clone(), Width::W, false)),
+        _ => None
     }
 }
 
@@ -1615,6 +2013,7 @@ fn registers(reg: Reg) -> Regs {
         Reg::DE => machine::D | machine::E,
         Reg::HL => machine::H | machine::L,
         Reg::IX => machine::IX,
-        Reg::IY => machine::IY
+        Reg::IY => machine::IY,
+        Reg::DEHL => machine::D | machine::E | machine::H | machine::L
     }
 }
