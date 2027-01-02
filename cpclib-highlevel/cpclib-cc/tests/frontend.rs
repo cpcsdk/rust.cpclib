@@ -142,3 +142,35 @@ fn declarations_in_a_function() {
         [8, 6, 3, 3, 3]
     );
 }
+
+#[test]
+fn attributes_are_not_ignored() {
+    assert_eq!(
+        values(
+            "void hello(void) { out(1); } void (*vector)(void) __at(0x9000); u16 (sum)(u16 a) { return a + 1; }
+             extern void (output)(u16 v __reg(hl)) __at(0xBE00); __align(256) void (*t[2])(void);
+             typedef void handler(void); handler *p = hello; void (*(*pp))(void) = &p;",
+            "vector = hello; out((u16)&vector); vector(); output(sum(2)); out((u16)t & 255); (*pp)();"
+        ),
+        [0x9000, 1, 3, 0, 1]
+    );
+    for bad in [
+        "__bare int x;",
+        "inline u8 x;",
+        "__firmware void (*p)(void);",
+        "u8 x __clobbers(a);",
+        "struct s { u8 x __at(4); };",
+        "struct s { __align(4) u8 x; };",
+        "void f(u8 x __at(4));",
+        "typedef __align(256) u8 page[256];",
+        "u8 x = sizeof(u8 __at(4));"
+    ] {
+        let message = error(&format!("{bad} void main(void) {{ }}"));
+        assert!(message.contains("attribute is for"), "{bad}: {message}");
+    }
+    // the attribute of the type is the one of the function
+    let message = error(
+        "typedef __bare void effect(void); effect f; void main(void) { f(); } void f(void) { }"
+    );
+    assert!(message.contains("`f` is `__bare`"), "{message}");
+}

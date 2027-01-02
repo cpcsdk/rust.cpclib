@@ -691,7 +691,8 @@ impl<'a> Parser<'a> {
         let mut offset: u32 = 0;
         let mut size: u32 = 0;
         while !self.take("}") {
-            let (_, base) = self.specifiers()?;
+            let (specifiers, base) = self.specifiers()?;
+            self.no_attribute(&specifiers.attributes)?;
             loop {
                 let (member_name, ty, loc) = if self.is(";") {
                     // only the anonymous structs can have no name
@@ -701,7 +702,8 @@ impl<'a> Parser<'a> {
                     ("".into(), base.clone(), self.loc())
                 }
                 else {
-                    let (name, ty, _) = self.declarator(base.clone())?;
+                    let (name, ty, attributes) = self.declarator(base.clone())?;
+                    self.no_attribute(&attributes)?;
                     let Some(name) = name
                     else {
                         return self.error("a name is expected");
@@ -800,12 +802,27 @@ impl<'a> Parser<'a> {
         if nested {
             let inside = self.pos + 1;
             self.skip_parentheses()?;
-            let (ty, attributes) = self.declarator_suffix(ty)?;
+            let (mut ty, mut attributes) = self.declarator_suffix(ty)?;
+            // `void (*vector)(void) __at(0x39)`: this is the place of the pointer
+            if let Type::Func(func) = &ty {
+                let mut func = (**func).clone();
+                attributes.at = func.attributes.at.take();
+                attributes.bank = func.attributes.bank.take();
+                attributes.align = func.attributes.align.take();
+                ty = Type::Func(Rc::new(func));
+            }
             let after = self.pos;
             self.pos = inside;
-            let (name, ty, _) = self.declarator(ty)?;
+            let (name, ty, inner) = self.declarator(ty)?;
             self.expect(")")?;
             self.pos = after;
+            attributes.add(&inner);
+            if let Type::Func(func) = ty {
+                // it was only a function between parentheses
+                let mut func = (*func).clone();
+                func.attributes.add(&attributes);
+                return Ok((name, Type::Func(Rc::new(func)), Attributes::default()));
+            }
             return Ok((name, ty, attributes));
         }
         let name = if !self.at_end()
@@ -955,8 +972,10 @@ impl<'a> Parser<'a> {
                 return self.error("variadic functions are not supported");
             }
             let loc = self.loc();
-            let (_, base) = self.specifiers()?;
-            let (name, ty, _) = self.declarator(base)?;
+            let (specifiers, base) = self.specifiers()?;
+            self.no_attribute(&specifiers.attributes)?;
+            let (name, ty, attributes) = self.declarator(base)?;
+            self.no_attribute(&attributes)?;
             let ty = match ty {
                 Type::Array(of, _) => Type::Ptr(of),
                 Type::Func(_) => ty.ptr(),
@@ -1070,6 +1089,14 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Where an attribute would not change anything
+    fn no_attribute(&self, attributes: &Attributes) -> Result<()> {
+        if *attributes != Attributes::default() {
+            return self.error("an attribute is for a variable or a function: it cannot be here");
+        }
+        Ok(())
+    }
+
     /// What follows `__bank` or `__align`
     fn placement(&mut self, token: &Token, attributes: &mut Attributes) -> Result<()> {
         self.expect("(")?;
@@ -1101,8 +1128,10 @@ impl<'a> Parser<'a> {
     }
 
     fn type_name(&mut self) -> Result<Type> {
-        let (_, base) = self.specifiers()?;
-        let (name, ty, _) = self.declarator(base)?;
+        let (specifiers, base) = self.specifiers()?;
+        self.no_attribute(&specifiers.attributes)?;
+        let (name, ty, attributes) = self.declarator(base)?;
+        self.no_attribute(&attributes)?;
         if let Some(name) = name {
             return self.error_at(name.loc, "only a type is expected");
         }
@@ -1169,24 +1198,35 @@ impl<'a> Parser<'a> {
         attributes: Attributes
     ) -> Result<()> {
         if specifiers.typedef {
+            let ty = match ty {
+                Type::Func(func) => {
+                    let mut func = (*func).clone();
+                    func.attributes.add(&specifiers.attributes);
+                    Type::Func(Rc::new(func))
+                },
+                ty => {
+                    self.no_attribute(&specifiers.attributes)?;
+                    self.no_attribute(&attributes)?;
+                    ty
+                }
+            };
             return self.bind(name, Entity::Typedef(ty));
         }
         if let Type::Func(func) = ty {
             self.declare_function(name, func, specifiers)?;
             return Ok(());
         }
-        if attributes.nops.is_some()
-            || attributes.returns.is_some()
-            || attributes.firmware
-            || attributes.bare
-            || attributes.compile_time
-            || attributes.interrupt
-            || specifiers.attributes.interrupt
-        {
-            return self.error_at(name.loc, "this attribute is for functions");
-        }
         let mut attributes = attributes;
         attributes.add(&specifiers.attributes);
+        let for_functions = Attributes {
+            at: None,
+            bank: None,
+            align: None,
+            ..attributes.clone()
+        };
+        if for_functions != Attributes::default() {
+            return self.error_at(name.loc, "this attribute is for functions");
+        }
         if ty == Type::Void {
             return self.error_at(name.loc, "a variable cannot be `void`");
         }
