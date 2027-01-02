@@ -16,7 +16,7 @@ use cpclib_amsdos::{AmsdosError, AmsdosFileName, AmsdosManagerMut};
 use cpclib_asm::{EnvEventObserver, EnvOptions, assemble_with_options};
 use cpclib_basm::BasmArgs;
 use cpclib_basmopt::OptimizationGoal;
-use cpclib_c_codegen::{Options as CodeOptions, Start, bank_file, generate};
+use cpclib_c_codegen::{Options as CodeOptions, Start, bank_file, generate, path_in_basm};
 use cpclib_c_front::{Front, FrontOptions};
 use cpclib_c_preproc::{Diagnostic, Options as PreprocOptions, Sources, preprocess, to_text};
 use cpclib_disc::disc::Disc;
@@ -298,6 +298,7 @@ pub fn compile(
             "{output}: a .bin has no room for what is in a `__bank`; build a .sna or a .dsk"
         )));
     }
+    let disc = path_in_basm(output.as_str());
     // the firmware has to be there to load the banks
     let last = if bare && (generated.banks.is_empty() || target != Target::Disc) {
         LAST_WITHOUT_FIRMWARE
@@ -319,7 +320,7 @@ pub fn compile(
     out.push_str("    run __start\n");
     if target == Target::Disc {
         out.push_str(&format!(
-            "    save \"{}.BIN\", __start, __program_end-__start, DSK, \"{output}\"\n",
+            "    save \"{}.BIN\", __start, __program_end-__start, DSK, \"{disc}\"\n",
             amsdos_name(output)
         ));
     }
@@ -337,7 +338,7 @@ pub fn compile(
         if target == Target::Disc {
             let file = bank_file(&amsdos_name(output), number);
             out.push_str(&format!(
-                "    save \"{file}\", #4000, __bank_{number:02x}_end-#4000, DSK, \"{output}\"\n"
+                "    save \"{file}\", #4000, __bank_{number:02x}_end-#4000, DSK, \"{disc}\"\n"
             ));
             report.banks.push(file);
         }

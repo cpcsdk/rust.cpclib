@@ -250,7 +250,7 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
         rest.push_str(&function::variables(function));
     }
     for file in &program.asm_files {
-        let _ = writeln!(rest, "    include \"{file}\"");
+        let _ = writeln!(rest, "    include \"{}\"", path_in_basm(file));
     }
     for (name, nops) in &program.durations {
         let _ = writeln!(
@@ -263,5 +263,36 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
         code,
         rest,
         banks: banks.into_values().collect()
+    }
+}
+
+/// A path inside a BASM string, where `\` starts an escape sequence. An absolute path of
+/// Windows is given as `\\?\C:\...`, and `/` is only allowed without this prefix.
+pub fn path_in_basm(path: &str) -> String {
+    path_for(path, cfg!(windows))
+}
+
+fn path_for(path: &str, windows: bool) -> String {
+    if !windows {
+        return path.replace('\\', r"\\").replace('"', "\\\"");
+    }
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+    };
+    path.replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_for;
+
+    #[test]
+    fn paths_of_the_assembly_files() {
+        assert_eq!(path_for(r"\\?\C:\a b\x.asm", true), "C:/a b/x.asm");
+        assert_eq!(path_for(r"D:\x.asm", true), "D:/x.asm");
+        assert_eq!(path_for(r"\\?\UNC\pc\d\x.asm", true), "//pc/d/x.asm");
+        assert_eq!(path_for("/tmp/x.asm", false), "/tmp/x.asm");
+        assert_eq!(path_for(r#"/a\b"c.asm"#, false), r#"/a\\b\"c.asm"#);
     }
 }
