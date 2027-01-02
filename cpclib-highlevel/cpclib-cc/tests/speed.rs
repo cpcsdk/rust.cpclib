@@ -360,3 +360,40 @@ void main(void) {
     let code = function(&asm, "next_line");
     assert!(code[..3] == ["ld a,h", "add a,8", "ld h,a"], "{code:#?}");
 }
+
+/// The source of a sprite is in a register while a line is copied
+#[test]
+fn a_variable_is_in_a_register_during_a_loop() {
+    let source = "
+u8 from[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, to[0x900];
+void copy(u8 *d, const u8 *s) {
+    for (u8 h = 3; h; h--) {
+        u8 *q = d;
+        for (u8 w = 0; w < 4; w++) *q++ = *s++;
+        d += 0x400; if (*s == 99) d += 0x123;
+    }
+}
+u8 until(const u8 *p, u8 a, u8 b) {
+    u8 n = 0;
+    while (*p) { if (*p == a) return n; if (*p == b) break; p++; n++; }
+    return n + *p;
+}
+void (*volatile by_address)(u8 *, const u8 *) = copy;
+u8 (*volatile search)(const u8 *, u8, u8) = until;
+void main(void) {
+    by_address(to, from); out(to[3]); out(to[0x400]); out(to[0x403]); out(to[0x803]); out(to[4]);
+    out(search(from, 5, 9)); out(search(from, 9, 5)); out(search(to, 9, 9));
+}";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [4, 5, 8, 12, 0, 4, 9, 4]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "copy");
+    let end = code.iter().position(|l| l.starts_with("jr nz")).unwrap();
+    let start = code[..end].iter().rposition(|l| l.ends_with(':')).unwrap();
+    assert!(
+        !code[start..end].iter().any(|l| l.contains("(copy.")),
+        "{code:#?}"
+    );
+}

@@ -92,6 +92,9 @@ impl Optimiser {
             }
             self.clean(false);
         }
+        if self.loops_in_registers() {
+            self.clean(false);
+        }
         self.stack_to_registers();
         self.clean(true);
         self.jumps();
@@ -604,6 +607,217 @@ impl Optimiser {
             }
         }
         self.items = items;
+    }
+
+    /// A variable that has no register of its own can have one during a loop that leaves
+    /// it free: it is loaded before, and stored after
+    fn loops_in_registers(&mut self) -> bool {
+        const MAX_WORK: usize = 800_000;
+        let mut loops: Vec<(usize, Label)> = self
+            .items
+            .iter()
+            .filter_map(|item| {
+                match item {
+                    Item::Label(top) => self.region(*top).map(|(a, b)| (b - a, *top)),
+                    _ => None
+                }
+            })
+            .collect();
+        // the inner ones first
+        loops.sort_unstable();
+        let mut work = 0;
+        let mut changed = false;
+        for (_, top) in loops {
+            let Some((start, end)) = self.region(top)
+            else {
+                continue;
+            };
+            // nothing survives this
+            let all = B | C | D | E | H | L;
+            if self.items[start..=end]
+                .iter()
+                .any(|item| effects(item).1 & all == all)
+            {
+                continue;
+            }
+            let mut variables: Vec<usize> = self.items[start..=end]
+                .iter()
+                .filter_map(|item| {
+                    match item {
+                        Item::Op(op) => op.variable().map(|(var, ..)| var),
+                        _ => None
+                    }
+                })
+                .collect();
+            variables.sort_unstable();
+            variables.dedup();
+            for var in variables {
+                work += self.items.len();
+                if work > MAX_WORK {
+                    return changed;
+                }
+                changed |= self.in_register_during(top, var);
+            }
+        }
+        changed
+    }
+
+    /// The registers needed before an item
+    fn needed_before(&self, i: usize, live: &Liveness) -> Regs {
+        let (mut reads, writes) = effects(&self.items[i]);
+        if matches!(&self.items[i], Item::Op(op) if op.op == "ret") {
+            reads |= self.result;
+        }
+        live.regs[i] & !writes | reads
+    }
+
+    /// The first and the last item of the loop that begins at this label
+    fn region(&self, top: Label) -> Option<(usize, usize)> {
+        let start = self.items.iter().position(|i| *i == Item::Label(top))?;
+        let end = self.items.iter().rposition(
+            |item| matches!(item, Item::Op(op) if op.op == "jp" && op.target() == Some(top))
+        )?;
+        (end > start).then_some((start, end))
+    }
+
+    fn in_register_during(&mut self, top: Label, var: usize) -> bool {
+        let Some((start, end)) = self.region(top)
+        else {
+            return false;
+        };
+        let places = labels(&self.items);
+        let inside = |i: usize| (start..=end).contains(&i);
+        let live = self.liveness();
+        let weights = self.weights();
+        let (mut mask, mut is_written, mut before) = (0, false, 0);
+        for (item, weight) in self.items[start..=end].iter().zip(&weights[start..]) {
+            if let Item::Op(op) = item
+                && let Some((_, bytes, written)) = op.variable().filter(|(v, ..)| *v == var)
+            {
+                mask |= bytes;
+                is_written |= written;
+                before += weight * op.nops() as u64;
+            }
+        }
+        // the only way in is before the label, or a jump there to the test of the loop
+        let Some(previous) = (0..start)
+            .rev()
+            .find(|i| !matches!(self.items[*i], Item::Note(_)))
+        else {
+            return false;
+        };
+        let target = |i: usize| {
+            match &self.items[i] {
+                Item::Op(op) => op.target().map(|l| places[&l]),
+                _ => None
+            }
+        };
+        let entry = match &self.items[previous] {
+            Item::Op(op) if op.is_final() => previous,
+            _ => start
+        };
+        let enters = |i: &usize| !inside(*i) && target(*i).is_some_and(inside);
+        let expected = if entry == previous {
+            Some(previous)
+        }
+        else {
+            None
+        };
+        if (0..self.items.len()).find(enters) != expected
+            || (0..self.items.len()).filter(enters).count() > 1
+        {
+            return false;
+        }
+        // what jumps out of it cannot store the variable
+        let is_needed = |i: usize| {
+            live.mask(i, var) != 0
+                || matches!(&self.items[i], Item::Op(op)
+                    if op.variable().is_some_and(|(v, _, written)| v == var && !written))
+        };
+        if is_written
+            && (start..=end).any(|i| target(i).is_some_and(|to| !inside(to) && is_needed(to)))
+        {
+            return false;
+        }
+        let falls = matches!(&self.items[end], Item::Op(op) if !op.is_final());
+        let stores = is_written && falls && end + 1 < self.items.len() && is_needed(end + 1);
+
+        let free = !self.needed_before(entry, &live);
+        let (by, choices): (Arg, Vec<[R8; 2]>) = if mask == 3 {
+            (
+                Pair::HL.into(),
+                [Pair::HL, Pair::DE, Pair::BC]
+                    .map(|p| [p.low(), p.high()])
+                    .to_vec()
+            )
+        }
+        else {
+            // A is needed to read the memory
+            if free & A == 0 || (stores && self.needed_before(end + 1, &live) & A != 0) {
+                return false;
+            }
+            (
+                R8::A.into(),
+                (1..7).map(|r| [R8(r), R8(r)]).collect::<Vec<_>>()
+            )
+        };
+        let new = self.variables.len();
+        for choice in choices {
+            let bits = choice[0].bit() | choice[1].bit();
+            if free & bits != bits {
+                continue;
+            }
+            // a pair is loaded at once
+            let by = if mask == 3 {
+                let pair = [Pair::BC, Pair::DE, Pair::HL]
+                    .into_iter()
+                    .find(|p| p.low() == choice[0]);
+                Arg::P(pair.expect("a pair"))
+            }
+            else {
+                by.clone()
+            };
+            let offset = (mask == 2) as u8;
+            let (old, register) = (Arg::Var(var, offset), Arg::Var(new, offset));
+            let mut items = self.items.clone();
+            for item in &mut items[start..=end] {
+                if let Item::Op(op) = item {
+                    for arg in &mut op.args {
+                        if let Arg::Var(v, _) = arg
+                            && *v == var
+                        {
+                            *v = new;
+                        }
+                    }
+                }
+            }
+            let mut extra = vec![(entry, Insn::ld(by.clone(), old.clone()))];
+            if stores {
+                extra.push((end + 1, Insn::ld(old, by.clone())));
+                items.insert(end + 1, Item::Op(extra[1].1.clone()));
+                items.insert(end + 1, Item::Op(Insn::ld(by.clone(), register.clone())));
+            }
+            items.insert(entry, Item::Op(Insn::ld(register, by)));
+            items.insert(entry, Item::Op(extra[0].1.clone()));
+            let extra: u64 = extra
+                .iter()
+                .map(|(i, op)| weights[*i] * op.nops() as u64)
+                .sum();
+
+            let old_items = std::mem::replace(&mut self.items, items);
+            self.variables.push(Variable {
+                name: self.variables[var].name.clone(),
+                home: new
+            });
+            let cost = self.cost(new, choice, &self.liveness(), &self.weights());
+            if cost.is_some_and(|cost| cost + extra < before) {
+                self.assign(new, choice);
+                return true;
+            }
+            self.items = old_items;
+            self.variables.pop();
+        }
+        false
     }
 
     /// What is only pushed for a while can wait in a register
