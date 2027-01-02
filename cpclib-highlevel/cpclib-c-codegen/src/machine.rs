@@ -250,7 +250,11 @@ impl Insn {
 
     /// Nothing runs after it
     pub fn is_final(&self) -> bool {
-        self.op == "ret" || (self.op == "jp" && self.args.len() == 1)
+        match self.op {
+            "ret" => self.args.is_empty(),
+            "jp" => self.args.len() == 1,
+            _ => false
+        }
     }
 
     /// `ld` to a register other than A, or a computation, with a byte that is in
@@ -308,7 +312,8 @@ impl Insn {
             "rrca" | "rlca" => (A, A | FC),
             "ex" => (D | E | H | L, D | E | H | L),
             "ldi" | "ldir" => (B | C | D | E | H | L, B | C | D | E | H | L),
-            "djnz" => (B, B),
+            // `dec b` and `jp nz` when it is too far
+            "djnz" => (B, B | FZ),
             "jp" => {
                 match self.args.first() {
                     Some(Arg::If("z" | "nz")) => (FZ, 0),
@@ -437,6 +442,7 @@ fn short_jumps(items: &[Item]) -> Vec<bool> {
         for (i, item) in items.iter().enumerate() {
             at.push(position);
             position += match item {
+                Item::Op(op) if op.op == "djnz" => 4 - 2 * short[i] as i64,
                 Item::Op(op) => op.size() as i64 - short[i] as i64,
                 Item::Opaque(_) => 1000,
                 _ => 0
@@ -455,7 +461,7 @@ fn short_jumps(items: &[Item]) -> Vec<bool> {
         let mut changed = false;
         for (i, item) in items.iter().enumerate() {
             if let Item::Op(op) = item
-                && op.op == "jp"
+                && matches!(op.op, "jp" | "djnz")
                 && !short[i]
                 && let Some(to) = op.target().and_then(|l| places.get(&l))
                 && (-120..=120).contains(&(to - at[i]))
@@ -509,7 +515,15 @@ pub(crate) fn write(items: &[Item], names: &impl Names, optimised: bool) -> Stri
             let _ = writeln!(out, "    ld hl,{}", from.trim_matches(['(', ')']));
             *from = "(hl)".into();
         }
-        let op = if short { "jr" } else { insn.op };
+        let op = match insn.op {
+            "jp" if short => "jr",
+            "djnz" if optimised && !short => {
+                args.insert(0, "nz".into());
+                out.push_str("    dec b\n");
+                "jp"
+            },
+            op => op
+        };
         let _ = write!(out, "    {op}");
         if !args.is_empty() {
             let _ = write!(out, " {}", args.join(","));

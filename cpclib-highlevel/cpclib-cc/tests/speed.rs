@@ -222,4 +222,50 @@ void main(void) { pfill(t, 299, 5); t[7] = 9; out(t[298]); out(t[299]); out(by_a
     let asm = assembly(source);
     let code = function(&asm, "all");
     assert!(code.len() <= 11, "{code:#?}");
+    let code = function(&asm, "fill");
+    assert!(!code.iter().any(|l| l.contains("inc hl")), "{code:#?}");
+}
+
+/// Each one is called once more when its counter cannot be replaced
+#[test]
+fn counters_go_down_when_nobody_sees_it() {
+    let source = "
+volatile u8 v;
+void plain(void) { for (u8 i = 0; i < 5; i++) v++; }
+void from_3(void) { for (u8 i = 3; i < 5; i++) v++; }
+void skips(void) { for (u8 i = 0; i < 9; i++) { if (v & 1) { v++; continue; } v += 3; } }
+void none(void) { for (u8 i = 5; i < 5; i++) v++; }
+void again(void) { u8 i = 0; for (u8 j = 0; j < 3; j++) do { v++; i++; } while (i < 4); }
+void stops(void) { u8 i; for (i = 0; i < 7; i++) if (v++ == 12) break; v = i; }
+void twice(void) { u8 i; for (i = 0; i < 7; i++) v++; for (i = 2; i < 7; i++) v++; }
+void nested(void) { for (u8 i = 0; i < 3; i++) for (u8 j = 0; j < 4; j++) v++; }
+void big(void) { for (u8 i = 0; i < 255; i++) v++; }
+void (*volatile tests[9])(void) = {plain, from_3, skips, none, again, stops, twice, nested, big};
+void main(void) { for (u8 i = 0; i < 9; i++) { v = 10; tests[i](); out(v); } }";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [15, 12, 29, 10, 16, 2, 22, 22, 9]
+    );
+    let asm = assembly(source);
+    for name in ["plain", "from_3", "twice", "nested", "big"] {
+        let code = function(&asm, name);
+        assert!(!code.iter().any(|l| l.starts_with("cp ")), "{code:#?}");
+        // the test at the beginning is known
+        assert!(
+            !code
+                .iter()
+                .any(|l| l.starts_with("jr ") && !l.contains(',')),
+            "{code:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_jump_that_is_too_far_for_djnz() {
+    let source = format!(
+        "volatile u8 v; void main(void) {{ u8 n = 3; do {{ {} }} while (--n); out(v); }}",
+        "v += 1; ".repeat(40)
+    );
+    assert_eq!(run(&format!("{OUT}{source}")).values, [120]);
+    assert!(assembly(&source).contains("    dec b\n    jp nz,"));
 }

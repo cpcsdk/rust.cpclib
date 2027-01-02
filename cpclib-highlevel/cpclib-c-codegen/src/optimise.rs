@@ -6,7 +6,7 @@
 //! rest of the memory is never supposed to keep its value, as some assembly, an
 //! interrupt or the hardware may use it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cpclib_c_front::ir::Label;
 
@@ -73,6 +73,7 @@ fn effects(item: &Item) -> (Regs, Regs) {
 impl Optimiser {
     pub fn run(&mut self) {
         self.split_variables();
+        self.count_down();
         self.clean(false);
         for _ in 0..2 {
             self.stack_to_registers();
@@ -87,6 +88,7 @@ impl Optimiser {
         // what a jump has made useless
         self.clean(true);
         self.tail_calls();
+        self.last_forms();
     }
 
     fn clean(&mut self, late: bool) {
@@ -95,6 +97,7 @@ impl Optimiser {
             let mut changed = self.track_values(late);
             changed |= self.remove_useless();
             changed |= self.rewrite(late);
+            changed |= self.remove_labels();
             self.items
                 .retain(|i| !matches!(i, Item::Note(text) if text.is_empty()));
             if !changed {
@@ -285,6 +288,127 @@ impl Optimiser {
         }
     }
 
+    /// A counter that only counts goes down to 0, which needs no comparison. Done on
+    /// the instructions as the generator writes them.
+    fn count_down(&mut self) {
+        let successors = self.successors();
+        let mut places: Vec<Vec<usize>> = vec![Vec::new(); self.variables.len()];
+        for (i, item) in self.items.iter().enumerate() {
+            if let Item::Op(op) = item
+                && let Some((var, ..)) = op.variable()
+            {
+                places[var].push(i);
+            }
+        }
+        let live = self.liveness();
+        for places in places {
+            // the liveness of the others does not change
+            if let Some(changes) = self.counter(&places, &successors, &live) {
+                for (i, insn) in changes {
+                    self.items[i] = Item::Op(insn);
+                }
+            }
+        }
+    }
+
+    /// What to change when all the uses of a variable are `i = constant`, and a single
+    /// `i++` followed by `i < constant`
+    fn counter(
+        &self,
+        places: &[usize],
+        successors: &[[Option<usize>; 2]],
+        live: &Liveness
+    ) -> Option<Vec<(usize, Insn)>> {
+        let op = |i: usize| {
+            match self.items.get(i) {
+                Some(Item::Op(op)) => Some(op),
+                _ => None
+            }
+        };
+        let mut starts = Vec::new();
+        let (mut increment, mut test) = (None, None);
+        for i in places {
+            let it = op(*i)?;
+            match it.args.as_slice() {
+                [Arg::Var(_, 0), Arg::R(R8::A)] => {
+                    let before = op(i.checked_sub(1)?)?;
+                    match (before.op, before.args.as_slice()) {
+                        ("xor", [Arg::R(R8::A)]) => starts.push((i - 1, 0)),
+                        ("ld", [Arg::R(R8::A), Arg::Imm(n)]) => {
+                            starts.push((i - 1, n.parse::<u8>().ok()?));
+                        },
+                        ("inc", [Arg::R(R8::A)]) if increment == Some(i.checked_sub(2)?) => {},
+                        _ => return None
+                    }
+                },
+                [Arg::R(R8::A), Arg::Var(_, 0)] if it.op == "ld" => {
+                    let next = op(i + 1)?;
+                    match (next.op, next.args.as_slice()) {
+                        ("inc", [Arg::R(R8::A)])
+                            if increment.is_none()
+                                && op(i + 2)?.op == "ld"
+                                && op(i + 2)?.args == [it.args[1].clone(), R8::A.into()] =>
+                        {
+                            increment = Some(*i);
+                        },
+                        ("cp", [Arg::Imm(end)]) if test.is_none() => {
+                            let jump = op(i + 2)?;
+                            if jump.op != "jp" || jump.args[0] != Arg::If("c") {
+                                return None;
+                            }
+                            test = Some((*i, end.parse::<u8>().ok()?));
+                        },
+                        _ => return None
+                    }
+                },
+                _ => return None
+            }
+        }
+        let (increment, (test, end)) = (increment?, test?);
+        if test < increment + 3
+            || !self.items[increment + 3..test]
+                .iter()
+                .all(|item| matches!(item, Item::Label(_) | Item::Note(_)))
+            || starts.iter().any(|(_, start)| *start >= end)
+        {
+            return None;
+        }
+        // nothing else uses what the registers and the flags become
+        if [increment + 2, test + 2]
+            .into_iter()
+            .chain(starts.iter().map(|(i, _)| i + 1))
+            .any(|i| live.regs[i] & (A | FLAGS) != 0)
+        {
+            return None;
+        }
+        // once it has ended, it does not go on without a new start
+        let mut seen = vec![false; self.items.len()];
+        let mut queue = vec![test + 3];
+        while let Some(i) = queue.pop() {
+            if i >= seen.len() || std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            if i == increment {
+                return None;
+            }
+            if !starts.iter().any(|(start, _)| start + 1 == i) {
+                queue.extend(successors[i].iter().flatten());
+            }
+        }
+        let mut changes: Vec<(usize, Insn)> = starts
+            .into_iter()
+            .map(|(i, start)| (i, Insn::ld(R8::A, Arg::Imm((end - start).to_string()))))
+            .collect();
+        let mut jump = op(test + 2)?.clone();
+        jump.args[0] = Arg::If("nz");
+        changes.extend([
+            (increment + 1, Insn::new("dec", vec![R8::A.into()])),
+            (test + 1, Insn::new("or", vec![R8::A.into()])),
+            (test + 2, jump)
+        ]);
+        Some(changes)
+    }
+
     /// How often each item runs, more or less
     fn weights(&self) -> Vec<u64> {
         const MAX_DEPTH: u32 = 5;
@@ -320,10 +444,27 @@ impl Optimiser {
         let mut order: Vec<usize> = (0..gains.len()).filter(|v| gains[*v] != 0).collect();
         order.sort_by_key(|v| (std::cmp::Reverse(gains[*v]), *v));
 
+        let counters: HashSet<usize> = self
+            .items
+            .windows(3)
+            .filter_map(|items| {
+                match items {
+                    [Item::Op(dec), Item::Op(store), Item::Op(jump)]
+                        if dec.op == "dec" && jump.op == "jp" && jump.args[0] == Arg::If("nz") =>
+                    {
+                        store.variable().map(|(var, ..)| var)
+                    },
+                    _ => None
+                }
+            })
+            .collect();
+
         let mut changed = false;
         let mut live = self.liveness();
         for var in order {
             let choices: Vec<[R8; 2]> = match masks[var] {
+                // for `djnz`
+                1 if counters.contains(&var) => [1, 2, 4, 3, 6, 5].map(|r| [R8(r), R8(r)]).to_vec(),
                 1 => [2, 1, 4, 3, 6, 5].map(|r| [R8(r), R8(r)]).to_vec(),
                 2 => [1, 2, 3, 4, 5, 6].map(|r| [R8(r), R8(r)]).to_vec(),
                 _ => {
@@ -565,7 +706,19 @@ impl Optimiser {
             ..Default::default()
         };
         let mut changed = false;
+        let places = labels(&self.items);
         for i in 0..self.items.len() {
+            if let Item::Op(op) = &self.items[i]
+                && op.op == "jp"
+                && op.args.len() == 1
+                && let Some(to) = op.target()
+                && let Some(label) = self.known_branch(&values, places[&to], &places, &live)
+                && label != to
+            {
+                self.items[i] = Item::Op(Insn::new("jp", vec![Arg::To(label)]));
+                changed = true;
+                continue;
+            }
             let Item::Op(op) = &self.items[i]
             else {
                 if matches!(self.items[i], Item::Label(_) | Item::Opaque(_)) {
@@ -607,6 +760,114 @@ impl Optimiser {
             self.items.insert(at, Item::Op(insn));
         }
         changed
+    }
+
+    /// Where the test that starts at the item `i` jumps, when it is already known: most
+    /// of the loops run at least once
+    fn known_branch(
+        &self,
+        values: &Values,
+        i: usize,
+        places: &HashMap<Label, usize>,
+        live: &Liveness
+    ) -> Option<Label> {
+        let number = |value: Option<&Value>| {
+            match value {
+                Some(Value::Number(n)) => Some(*n),
+                _ => None
+            }
+        };
+        let mut regs: [Option<u8>; 7] = std::array::from_fn(|r| number(values.regs[r].as_ref()));
+        let (mut zero, mut carry) = (None, None);
+        let mut written = 0;
+        for item in &self.items[i..] {
+            let op = match item {
+                Item::Op(op) => op,
+                Item::Label(_) | Item::Note(_) => continue,
+                _ => return None
+            };
+            if op.keep || op.through_hl() {
+                return None;
+            }
+            written |= op.effects().1;
+            let get = |arg: &Arg, byte: u8| {
+                match arg {
+                    Arg::R(r) => regs[r.index()],
+                    Arg::Imm(text) => Some((text.parse::<i32>().ok()? >> (8 * byte)) as u8),
+                    Arg::Var(v, offset) => number(values.bytes.get(&(*v, offset + byte))),
+                    _ => None
+                }
+            };
+            match (op.op, op.args.as_slice()) {
+                ("ld", [Arg::R(r), from]) => regs[r.index()] = Some(get(from, 0)?),
+                ("ld", [Arg::P(p), from]) if p.has_halves() => {
+                    let (low, high) = (get(from, 0)?, get(from, 1)?);
+                    (regs[p.low().index()], regs[p.high().index()]) = (Some(low), Some(high));
+                },
+                ("or", [from]) => {
+                    let result = regs[0]? | get(from, 0)?;
+                    (regs[0], zero, carry) = (Some(result), Some(result == 0), Some(false));
+                },
+                ("cp", [from]) => {
+                    let (a, b) = (regs[0]?, get(from, 0)?);
+                    (zero, carry) = (Some(a == b), Some(a < b));
+                },
+                ("sub", [from]) => {
+                    let (a, b) = (regs[0]?, get(from, 0)?);
+                    (regs[0], zero, carry) = (Some(a.wrapping_sub(b)), Some(a == b), Some(a < b));
+                },
+                ("sbc", [Arg::R(R8::A), from @ Arg::Imm(_)]) => {
+                    let (a, b) = (regs[0]? as i32, get(from, 0)? as i32 + carry? as i32);
+                    let result = (a - b) as u8;
+                    (regs[0], zero, carry) = (Some(result), Some(result == 0), Some(a < b));
+                },
+                ("jp", [Arg::If(condition), Arg::To(to)]) => {
+                    let taken = match *condition {
+                        "z" => zero?,
+                        "nz" => !zero?,
+                        "c" => carry?,
+                        _ => !carry?
+                    };
+                    return (taken && live.regs[places[to]] & written == 0).then_some(*to);
+                },
+                _ => return None
+            }
+        }
+        None
+    }
+
+    /// The labels nothing uses stop the other steps, and so do the jumps to what follows
+    fn remove_labels(&mut self) -> bool {
+        let is_next = |i: usize, label: Label| {
+            self.items[i + 1..]
+                .iter()
+                .take_while(|item| matches!(item, Item::Label(_) | Item::Note(_)))
+                .any(|item| *item == Item::Label(label))
+        };
+        let mut used = HashSet::new();
+        let mut useless = HashSet::new();
+        for (i, item) in self.items.iter().enumerate() {
+            if let Item::Op(op) = item
+                && let Some(to) = op.target()
+            {
+                if op.op == "jp" && is_next(i, to) {
+                    useless.insert(i);
+                }
+                else {
+                    used.insert(to);
+                }
+            }
+        }
+        let before = self.items.len();
+        let mut i = 0;
+        self.items.retain(|item| {
+            i += 1;
+            match item {
+                Item::Label(l) => used.contains(l),
+                _ => !useless.contains(&(i - 1))
+            }
+        });
+        self.items.len() != before
     }
 
     /// Forget what computes something nobody needs
@@ -714,7 +975,7 @@ impl Optimiser {
                 };
             }
             // what nothing reaches
-            let used: std::collections::HashSet<Label> = self
+            let used: HashSet<Label> = self
                 .items
                 .iter()
                 .filter_map(|item| {
@@ -770,6 +1031,45 @@ impl Optimiser {
             call.op = "jp";
             self.items[i] = Item::Note(String::new());
         }
+        self.items
+            .retain(|i| !matches!(i, Item::Note(text) if text.is_empty()));
+    }
+}
+
+impl Optimiser {
+    /// `djnz`, and the returns that depend on a condition. They come last: the other
+    /// steps do not know them.
+    fn last_forms(&mut self) {
+        let live = self.liveness();
+        let places = labels(&self.items);
+        for i in 0..self.items.len() {
+            let Item::Op(op) = &self.items[i]
+            else {
+                continue;
+            };
+            let Some(to) = op.target().filter(|_| op.op == "jp" && op.args.len() == 2)
+            else {
+                continue;
+            };
+            let returns = self.items[places[&to]..]
+                .iter()
+                .find(|item| !matches!(item, Item::Label(_) | Item::Note(_)))
+                .is_some_and(|item| matches!(item, Item::Op(op) if op.op == "ret"));
+            if returns {
+                self.items[i] = Item::Op(Insn::new("ret", vec![op.args[0].clone()]));
+                continue;
+            }
+            let is_dec_b = |item: &Item| matches!(item, Item::Op(op) if op.op == "dec" && op.args == [Arg::R(R8(1))]);
+            if op.args[0] == Arg::If("nz")
+                && i > 0
+                && is_dec_b(&self.items[i - 1])
+                && live.regs[i] & FZ == 0
+            {
+                self.items[i] = Item::Op(Insn::new("djnz", vec![Arg::To(to)]));
+                self.items[i - 1] = Item::Note(String::new());
+            }
+        }
+        self.remove_labels();
         self.items
             .retain(|i| !matches!(i, Item::Note(text) if text.is_empty()));
     }
@@ -1462,9 +1762,8 @@ impl Window<'_> {
             return Some((3, new));
         }
         if let Some((to, from)) = pair_copy(first, second) {
-            // the same for a pair, that may be used once before
-            let mut n = 2;
-            let between = op(2).and_then(|between| {
+            // the same for a pair, that may be used before
+            let adapt = |between: &Insn| {
                 let (reads, writes) = between.effects();
                 let pointer = Arg::Ind(to);
                 let mut between = between.clone();
@@ -1483,11 +1782,10 @@ impl Window<'_> {
                 let arg = between.args.iter_mut().find(|a| **a == pointer)?;
                 *arg = Arg::Ind(from);
                 through_a.then_some(between)
-            });
-            if between.is_some() {
-                n += 1;
-            }
-            let start = n;
+            };
+            let between: Vec<Insn> = (2..4).map_while(|i| op(i).and_then(adapt)).collect();
+            let start = 2 + between.len();
+            let mut n = start;
             while let Some(op) = op(n)
                 && matches!(on_pair(op, "inc").or(on_pair(op, "dec")), Some(p) if p == to)
             {
@@ -1497,7 +1795,7 @@ impl Window<'_> {
                 && let (Some(a), Some(b)) = (op(n), op(n + 1))
                 && pair_copy(a, b) == Some((from, to))
             {
-                let mut new: Vec<Insn> = between.into_iter().collect();
+                let mut new = between;
                 new.extend((start..n).map(|i| Insn::new(op(i).unwrap().op, vec![from.into()])));
                 if !dead(to.bits(), n + 2) {
                     new.extend(copies(to, from));
