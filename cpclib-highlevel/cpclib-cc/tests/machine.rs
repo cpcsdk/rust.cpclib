@@ -332,30 +332,40 @@ fn files_banks_and_interrupts_in_an_emulator() {
     }
 }
 
-/// `c/arkos.c`: files are loaded without the firmware by FDCTools, of Targhan/Arkos.
-/// Its `ReadAmsdos.asm` is given by `CPCLIB_FDCTOOLS`, as we do not distribute it:
-/// http://www.julien-nevo.com/arkos/wp-content/uploads/FDCToolsV1_2.zip
+/// The same program loads its files with AMSDOS, then with FDC Tools, of Targhan/Arkos:
+/// only its build changes. A third one does it while the firmware never runs.
 #[test]
-fn files_are_loaded_by_the_arkos_library() {
-    let Ok(library) = std::env::var("CPCLIB_FDCTOOLS")
-    else {
-        eprintln!("skipped: CPCLIB_FDCTOOLS does not give the path of ReadAmsdos.asm");
-        return;
-    };
+fn files_are_loaded_with_and_without_the_firmware() {
     let dir = tempdir().unwrap();
     let path = |name: &str| -> Utf8PathBuf { dir.path().join(name) };
-    // as it is
-    fs_err::copy(library, path("ReadAmsdos.asm")).unwrap();
-    fs_err::write(path("arkos.c"), include_str!("c/arkos.c")).unwrap();
-    let (input, output) = (path("arkos.c"), path("arkos.sna"));
-    with_stack(move || {
+    let here = Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
+    let loader = "fdctools/loader.c";
+    let programs = [
+        ("amsdos.sna", vec!["tests/c/loading.c"]),
+        ("fdctools.sna", vec!["tests/c/loading.c", loader]),
+        ("bare.sna", vec!["tests/c/arkos.c", loader])
+    ];
+    for (output, inputs) in &programs {
+        let output = path(output);
         let options = Options {
-            inputs: vec![input],
+            inputs: inputs.iter().map(|i| here.join(i)).collect(),
+            defines: (inputs.len() > 1)
+                .then(|| "OWN_LOADER".into())
+                .into_iter()
+                .collect(),
             org: 0x8000,
             ..Default::default()
         };
-        build(&options, &output).unwrap_or_else(|e| panic!("{e}"));
-    });
+        with_stack(move || {
+            build(&options, &output).unwrap_or_else(|e| panic!("{e}"));
+        });
+    }
+    // only one of the two loaders is there
+    for (source, amsdos) in [("amsdos.asm", true), ("fdctools.asm", false)] {
+        let asm = fs_err::read_to_string(path(source)).unwrap();
+        assert_eq!(asm.contains("__rt_load:"), amsdos, "{source}");
+        assert_eq!(asm.contains("ReadAmsdos.asm"), !amsdos, "{source}");
+    }
 
     // the second one needs two entries of the directory
     let small: Vec<u8> = (0..700u32).map(|i| (i * 7 + 3) as u8).collect();
@@ -381,26 +391,31 @@ fn files_are_loaded_by_the_arkos_library() {
         eprintln!("skipped: CPCLIB_BEMU does not give the path of bemu");
         return;
     };
-    let end = path("end.sna");
-    let sna = path("arkos.sna");
-    let mut run = emulator(&bemu, &["--sna", sna.as_str()], &dsk, "20", &end);
-    assert!(run.wait().unwrap().success());
     let sum = |data: &[u8]| {
         data.iter()
             .fold(0u16, |sum, b| sum.wrapping_mul(3).wrapping_add(*b as u16)) as i16
     };
-    assert_eq!(
-        results(&end)[..7],
-        [
-            700,
-            sum(&small),
-            20_000,
-            sum(&big),
-            // nothing is written after the end
-            0xA5,
-            0,
-            700
-        ]
-    );
-    assert_eq!(results(&end)[15], 0x1234, "the firmware is back");
+    let expected = [
+        700,
+        sum(&small),
+        20_000,
+        sum(&big),
+        // nothing is written after the end
+        0xA5,
+        // a missing file changes nothing
+        0,
+        sum(&big),
+        700
+    ];
+    let mut runs = programs.map(|(sna, _)| {
+        let end = path(&format!("end-{sna}"));
+        let run = emulator(&bemu, &["--sna", path(sna).as_str()], &dsk, "20", &end);
+        (sna, run, end)
+    });
+    for (name, run, end) in &mut runs {
+        assert!(run.wait().unwrap().success());
+        let results = results(end);
+        assert_eq!(results[..8], expected, "{name}");
+        assert_eq!(results[15], 0x1234, "{name} has not ended");
+    }
 }

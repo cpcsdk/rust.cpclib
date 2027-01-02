@@ -395,9 +395,20 @@ fn erase_from_disc(output: &Utf8Path, banks: &[String]) -> Result<(), Error> {
     disc.save(output).map_err(on_disc)
 }
 
+/// BASM decides by itself whether its messages have colours
+fn without_colours(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let mut result = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        result.push_str(part.split_once('m').map_or(part, |(_, rest)| rest));
+    }
+    result
+}
+
 /// Say in terms of C what BASM has not found
 fn explain(error: Error, report: &Report) -> Error {
     if let Error::Assembler { message, .. } = &error {
+        let message = without_colours(message);
         for (name, explanation) in &report.expected {
             if message
                 .lines()
@@ -460,4 +471,25 @@ fn build_here(options: &Options, output: &Utf8Path) -> Result<Report, Error> {
         }
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_function_is_explained_with_colours_too() {
+        let report = Report {
+            banks: Vec::new(),
+            warnings: Vec::new(),
+            expected: vec![("load_file".into(), "in C".into())]
+        };
+        // as BASM writes it on a terminal
+        let message = "\x1b[0m\x1b[1m\x1b[38;5;9merror\x1b[0m\x1b[1m: Unknown symbol: load_file\x1b[0m\n  ...";
+        let error = Error::Assembler {
+            asm: "out.asm".into(),
+            message: message.into()
+        };
+        assert!(matches!(explain(error, &report), Error::Source(text) if text == "in C"));
+    }
 }
