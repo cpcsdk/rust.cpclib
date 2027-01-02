@@ -269,3 +269,26 @@ fn a_jump_that_is_too_far_for_djnz() {
     assert_eq!(run(&format!("{OUT}{source}")).values, [120]);
     assert!(assembly(&source).contains("    dec b\n    jp nz,"));
 }
+
+#[test]
+fn the_members_of_a_structure_are_near() {
+    let source = "
+struct thing { u8 x, y, dx, dy, life; unsigned frame; } things[2] = {{1, 2, 3, 4, 5, 6}, {250, 190, 9, 8, 7, 6}};
+void move(struct thing *t) {
+    if (t->x > 100) t->dx = -t->dx;
+    if (t->y > 100) t->dy = -t->dy;
+    t->x += t->dx; t->frame++; t->life--;
+}
+void (*volatile by_address)(struct thing *) = move;
+void main(void) {
+    by_address(things); by_address(things + 1);
+    for (u8 i = 0; i < 2; i++) { out(things[i].x); out(things[i].dx); out(things[i].dy); out(things[i].life); out(things[i].frame); }
+}";
+    assert_eq!(
+        run(&format!("{OUT}{source}")).values,
+        [4, 3, 4, 4, 7, 241, 247, 248, 6, 7]
+    );
+    let asm = assembly(source);
+    let code = function(&asm, "user_move");
+    assert!(code.len() < 48, "{code:#?}");
+}

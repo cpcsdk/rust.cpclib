@@ -257,11 +257,12 @@ impl Insn {
         }
     }
 
-    /// `ld` to a register other than A, or a computation, with a byte that is in
+    /// `ld` to a register other than A, `inc`, `dec`, or a computation, with a byte that is in
     /// memory: HL is needed to do it
     pub fn through_hl(&self) -> bool {
         match (self.op, self.args.as_slice()) {
             ("ld", [Arg::R(r), from]) => *r != R8::A && from.is_memory(),
+            ("inc" | "dec", [at]) => at.is_memory(),
             ("add" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {
                 args.last().is_some_and(Arg::is_memory)
             },
@@ -375,7 +376,7 @@ impl Insn {
             ("ld", _) => 2,
             ("push", _) => 4,
             ("inc" | "dec", [Arg::P(_)]) => 2,
-            ("inc" | "dec", [Arg::Ind(_)]) => 3,
+            ("inc" | "dec", [at]) if !at.is_reg() => 3,
             ("add", [Arg::P(_), _]) => 3,
             ("sbc", [Arg::P(_), _]) => 4,
             ("add" | "sub" | "sbc" | "and" | "or" | "xor" | "cp", args) => {

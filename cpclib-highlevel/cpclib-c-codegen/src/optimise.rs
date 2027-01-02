@@ -707,7 +707,28 @@ impl Optimiser {
         };
         let mut changed = false;
         let places = labels(&self.items);
+        let mut done = 0;
         for i in 0..self.items.len() {
+            if i < done {
+                continue;
+            }
+            if late && let Some((end, steps)) = self.near(i, &mut values, &live) {
+                changed = true;
+                steps.iter().for_each(|insn| values.execute(insn));
+                let mut steps = steps.into_iter();
+                for item in &mut self.items[i..end] {
+                    // the comments stay
+                    if matches!(item, Item::Op(_)) {
+                        *item = match steps.next() {
+                            Some(insn) => Item::Op(insn),
+                            None => Item::Note(String::new())
+                        };
+                    }
+                }
+                self.pending.extend(steps.map(|insn| (end, insn)));
+                done = end;
+                continue;
+            }
             if let Item::Op(op) = &self.items[i]
                 && op.op == "jp"
                 && op.args.len() == 1
@@ -760,6 +781,77 @@ impl Optimiser {
             self.items.insert(at, Item::Op(insn));
         }
         changed
+    }
+
+    /// A pair receives an address, such as the one of a member of a structure, when it
+    /// has one that is near: how to go there, and the end of what this replaces
+    fn near(&self, i: usize, values: &mut Values, live: &Liveness) -> Option<(usize, Vec<Insn>)> {
+        let mut next = i;
+        // the next instruction, and the place after it
+        let mut take = || {
+            loop {
+                match self.items.get(next)? {
+                    Item::Op(op) if !op.keep => {
+                        next += 1;
+                        return Some((next, op));
+                    },
+                    Item::Note(_) if next > i => next += 1,
+                    _ => return None
+                }
+            }
+        };
+        let (mut end, first) = take()?;
+        if first.op != "ld" {
+            return None;
+        }
+        let (pair, wanted, mut cost) = match first.args.as_slice() {
+            [Arg::P(p), Arg::Var(v, 0)] if p.has_halves() => {
+                let bytes = [values.byte(*v, 1), values.byte(*v, 0)];
+                (*p, values.word(bytes), first.nops())
+            },
+            [Arg::R(_), Arg::R(_)] => {
+                let (place, second) = take()?;
+                let (to, from) = pair_copy(first, second)?;
+                end = place;
+                (to, values.word_of(from), first.nops() + second.nops())
+            },
+            _ => return None
+        };
+        let here = values.word_of(pair);
+        if here.0 != wanted.0 {
+            return None;
+        }
+        let mut by = wanted.1.wrapping_sub(here.1);
+        // what is added next
+        while let Some((place, op)) = take() {
+            cost += op.nops();
+            if on_pair(op, "inc") == Some(pair) {
+                by = by.wrapping_add(1);
+            }
+            else if on_pair(op, "dec") == Some(pair) {
+                by = by.wrapping_sub(1);
+            }
+            else if let ("ld", [Arg::P(Pair::DE), Arg::Imm(n)]) = (op.op, op.args.as_slice())
+                && let Ok(n) = n.parse::<i32>()
+                && let Some((place, add)) = take()
+                && pair == Pair::HL
+                && *add == Insn::new("add", vec![Pair::HL.into(), Pair::DE.into()])
+                && live.regs[place - 1] & (D | E | FC) == 0
+            {
+                by = by.wrapping_add(n as i16);
+                cost += add.nops();
+                end = place;
+                break;
+            }
+            else {
+                cost -= op.nops();
+                break;
+            }
+            end = place;
+        }
+        let count = by.unsigned_abs() as usize;
+        let step = Insn::new(if by > 0 { "inc" } else { "dec" }, vec![pair.into()]);
+        (count * step.nops() < cost).then(|| (end, vec![step; count]))
     }
 
     /// Where the test that starts at the item `i` jumps, when it is already known: most
@@ -1037,7 +1129,7 @@ impl Optimiser {
 }
 
 impl Optimiser {
-    /// `djnz`, and the returns that depend on a condition. They come last: the other
+    /// `djnz`, `inc (hl)`, and the returns that depend on a condition. They come last: the other
     /// steps do not know them.
     fn last_forms(&mut self) {
         let live = self.liveness();
@@ -1069,6 +1161,24 @@ impl Optimiser {
                 self.items[i - 1] = Item::Note(String::new());
             }
         }
+        // a counter that stays in memory
+        for i in 2..self.items.len() {
+            if let [Item::Op(load), Item::Op(step), Item::Op(store)] = &self.items[i - 2..=i]
+                && matches!(step.op, "inc" | "dec")
+                && step.args == [Arg::R(R8::A)]
+                && load.op == "ld"
+                && load.args[0] == Arg::R(R8::A)
+                && load.args[1].is_memory()
+                && store.op == "ld"
+                && store.args == [load.args[1].clone(), R8::A.into()]
+                && live.regs[i] & (A | H | L) == 0
+            {
+                let step = Insn::new(step.op, vec![load.args[1].clone()]);
+                self.items[i - 2] = Item::Op(step);
+                self.items[i - 1] = Item::Note(String::new());
+                self.items[i] = Item::Note(String::new());
+            }
+        }
         self.remove_labels();
         self.items
             .retain(|i| !matches!(i, Item::Note(text) if text.is_empty()));
@@ -1096,12 +1206,18 @@ fn other_bytes(op: &Insn, mask: u8) -> [Option<R8>; 2] {
 // ---------------------------------------------------------------- values
 
 /// What is in a byte
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Value {
     Number(u8),
     /// A byte of an address
     Low(String),
     High(String),
+    /// A byte of a word, see [`Values::words`], after an addition
+    Moved {
+        word: usize,
+        by: i16,
+        high: bool
+    },
     /// Something else, that has this number
     Unknown(usize)
 }
@@ -1119,6 +1235,8 @@ struct Values {
     stack: Vec<[Option<Value>; 2]>,
     /// The [`Variable::home`] of each variable
     homes: Vec<usize>,
+    /// Those something was added to: their high byte, and their low one
+    words: Vec<[Value; 2]>,
     count: usize
 }
 
@@ -1174,6 +1292,55 @@ impl Values {
                 *copy = None;
             }
         }
+    }
+
+    /// A word, from its high byte and its low one, and what was added to it
+    fn word(&mut self, bytes: [Value; 2]) -> (usize, i16) {
+        if let [
+            Value::Moved {
+                word,
+                by,
+                high: true
+            },
+            low
+        ] = &bytes
+            && *low
+                == (Value::Moved {
+                    word: *word,
+                    by: *by,
+                    high: false
+                })
+        {
+            return (*word, *by);
+        }
+        let word = self.words.iter().position(|w| *w == bytes);
+        let word = word.unwrap_or_else(|| {
+            self.words.push(bytes);
+            self.words.len() - 1
+        });
+        (word, 0)
+    }
+
+    fn word_of(&mut self, p: Pair) -> (usize, i16) {
+        let bytes = [self.reg(p.high()), self.reg(p.low())];
+        self.word(bytes)
+    }
+
+    fn add(&mut self, p: Pair, n: i16) {
+        let (word, by) = self.word_of(p);
+        let by = by.wrapping_add(n);
+        let [high, low] = match &self.words[word] {
+            [Value::Number(high), Value::Number(low)] => {
+                u16::from_be_bytes([*high, *low])
+                    .wrapping_add(by as u16)
+                    .to_be_bytes()
+                    .map(Value::Number)
+            },
+            original if by == 0 => original.clone(),
+            _ => [true, false].map(|high| Value::Moved { word, by, high })
+        };
+        self.set(p.high(), Some(high));
+        self.set(p.low(), Some(low));
     }
 
     /// Those that have the same place in memory lose their value
@@ -1369,6 +1536,17 @@ impl Values {
                     },
                     _ => {}
                 }
+                return;
+            },
+            ("inc" | "dec", [Arg::P(p)]) if p.has_halves() => {
+                self.add(*p, if op.op == "inc" { 1 } else { -1 });
+                return;
+            },
+            ("add", [Arg::P(Pair::HL), Arg::P(p)])
+                if let (Some(Value::Number(high)), Some(Value::Number(low))) =
+                    (&self.regs[p.high().index()], &self.regs[p.low().index()]) =>
+            {
+                self.add(Pair::HL, i16::from_be_bytes([*high, *low]));
                 return;
             },
             ("ex", _) => {
