@@ -329,6 +329,56 @@ fn library() {
 }
 
 #[test]
+fn copies_of_a_known_size() {
+    assert_eq!(
+        values(
+            "#include <string.h>
+             u8 a[6] = \"abcde\", b[6], c[300]; u8 *p = b; u8 made[6];
+             __compile_time void make(void) { memcpy(made, a + 1, 3); }
+             static void copy(u8 *to, u8 size) { memcpy(to, a, size); }",
+            "out((u8 *)memcpy(p + 1, a, 4) - b); out(b[0]); out(b[4]); out(b[5]);
+             p = memcpy(c, b, 2); out(*++p); copy(c + 9, 2); out(c[10]); out(c[11]);
+             memcpy(c + 1, c, sizeof c - 1); out(c[299]); out(made[2]);"
+        ),
+        [1, 0, 100, 0, 97, 98, 0, 0, 100]
+    );
+    assert_eq!(
+        values(
+            "#include <cpc/hardware.h>
+             u8 a[6] = \"abcde\", b[6]; volatile u16 size = 3;",
+            "fast_copy(b, a, 5); out(b[4]); fast_copy(b + 1, a, size); out(b[3]); out(b[4]);"
+        ),
+        [101, 99, 101]
+    );
+    // the one of the user is respected
+    let run = run_files(&[
+        (
+            "main.c",
+            "#include <cpc/types.h>\n#include <string.h>\n#include_asm \"my.asm\"
+             extern void out(u16 value __reg(hl)) __at(0xBE00);
+             u8 t[3]; void main(void) { memcpy(t, t, 2); out(t[0]); }"
+        ),
+        ("my.asm", "memcpy:\n ld (hl),77\n ret\n")
+    ]);
+    assert_eq!(run.values, [77]);
+}
+
+#[test]
+fn files_as_numbers() {
+    let run = run_files(&[
+        (
+            "main.c",
+            "#include <cpc/types.h>
+             extern void out(u16 value __reg(hl)) __at(0xBE00);
+             const u8 t[] = {\n#embed \"data.bin\"\n, 7};
+             void main(void) { out(sizeof t); out(t[0]); out(t[2]); out(t[3]); }"
+        ),
+        ("data.bin", "A\n~")
+    ]);
+    assert_eq!(run.values, [4, 65, 126, 7]);
+}
+
+#[test]
 fn files_made_on_windows() {
     let run = run_files(&[
         (

@@ -20,7 +20,10 @@ pub enum Type {
     Func(Rc<FuncType>),
     /// Each access has to be done: never around an array, `void`, or a function.
     /// It is the same type as what is inside.
-    Volatile(Rc<Type>)
+    Volatile(Rc<Type>),
+    /// What the program does not modify: around [`Type::Volatile`] when there are both,
+    /// and never around an array or a function. It is the same type as what is inside.
+    Const(Rc<Type>)
 }
 
 impl PartialEq for Type {
@@ -181,22 +184,50 @@ impl Type {
         Self::Ptr(Rc::new(self))
     }
 
-    /// Without `volatile`
+    /// Without `const` and `volatile`
     pub fn plain(&self) -> &Self {
         match self {
-            Self::Volatile(inside) => inside.plain(),
+            Self::Volatile(inside) | Self::Const(inside) => inside.plain(),
             other => other
         }
     }
 
     pub fn is_volatile(&self) -> bool {
-        matches!(self, Self::Volatile(_))
+        match self {
+            Self::Const(inside) => inside.is_volatile(),
+            other => matches!(other, Self::Volatile(_))
+        }
+    }
+
+    /// An array is when its elements are
+    pub fn is_const(&self) -> bool {
+        match self {
+            Self::Array(of, _) => of.is_const(),
+            other => matches!(other, Self::Const(_))
+        }
+    }
+
+    /// Neither the program nor the machine modifies it
+    pub fn never_changes(&self) -> bool {
+        match self {
+            Self::Array(of, _) => of.never_changes(),
+            other => other.is_const() && !other.is_volatile()
+        }
+    }
+
+    pub fn constant(self) -> Self {
+        match self {
+            Self::Array(of, len) => Self::Array(Rc::new((*of).clone().constant()), len),
+            Self::Func(_) | Self::Const(_) => self,
+            other => Self::Const(Rc::new(other))
+        }
     }
 
     pub fn volatile(self) -> Self {
         match self {
             Self::Array(of, len) => Self::Array(Rc::new((*of).clone().volatile()), len),
             Self::Void | Self::Func(_) | Self::Volatile(_) => self,
+            Self::Const(inside) => (*inside).clone().volatile().constant(),
             other => Self::Volatile(Rc::new(other))
         }
     }
@@ -247,7 +278,7 @@ impl Structs {
     /// `None` when the type is not complete, or too big for the memory
     pub fn size_of(&self, ty: &Type) -> Option<u16> {
         match ty {
-            Type::Volatile(inside) => self.size_of(inside),
+            Type::Volatile(inside) | Type::Const(inside) => self.size_of(inside),
             Type::Void | Type::Func(_) => None,
             Type::Bool => Some(1),
             Type::Int { bytes, .. } => Some(*bytes as u16),
@@ -280,6 +311,10 @@ impl Structs {
     pub fn show(&self, ty: &Type) -> String {
         match ty {
             Type::Volatile(inside) => format!("volatile {}", self.show(inside)),
+            Type::Const(inside) if matches!(inside.plain(), Type::Ptr(_)) => {
+                format!("{}const", self.show(inside))
+            },
+            Type::Const(inside) => format!("const {}", self.show(inside)),
             Type::Void => "void".into(),
             Type::Bool => "_Bool".into(),
             Type::Int { bytes, signed } => {

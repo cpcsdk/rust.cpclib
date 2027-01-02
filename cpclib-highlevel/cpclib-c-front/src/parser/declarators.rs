@@ -21,6 +21,7 @@ impl Parser<'_> {
                 | "union"
                 | "enum"
                 | "const"
+                | "constexpr"
                 | "volatile"
                 | "restrict"
                 | "typedef"
@@ -36,7 +37,10 @@ impl Parser<'_> {
                 | "__bank"
                 | "__align"
         ) || UNSUPPORTED_TYPES.contains(&&*token.text)
-            || matches!(self.lookup(&token.text), Some(Entity::Typedef(_)))
+            || match self.lookup(&token.text) {
+                Some(entity) => matches!(entity, Entity::Typedef(_)),
+                None => token.is("bool")
+            }
     }
 
     pub(super) fn specifiers(&mut self) -> Result<(Specifiers, Type)> {
@@ -46,12 +50,14 @@ impl Parser<'_> {
         let mut signed: Option<bool> = None;
         // int, short and char
         let (mut int, mut short, mut char, mut long) = (false, false, false, false);
-        let mut volatile = false;
+        let (mut volatile, mut constant) = (false, false);
         while !self.at_end() && self.starts_type(&self.peek().clone()) {
             let token = self.peek().clone();
             let is_base = signed.is_some() || int || short || char || ty.is_some();
             match &*token.text {
-                "const" | "restrict" | "register" | "auto" => {},
+                "restrict" | "register" | "auto" => {},
+                "const" => constant = true,
+                "constexpr" => specifiers.constexpr = Some(token.loc),
                 "volatile" => volatile = true,
                 "inline" => specifiers.attributes.inline = true,
                 "typedef" => specifiers.typedef = true,
@@ -80,6 +86,7 @@ impl Parser<'_> {
                 },
                 "void" if !is_base => ty = Some(Type::Void),
                 "_Bool" if !is_base => ty = Some(Type::Bool),
+                "bool" if !is_base && self.lookup("bool").is_none() => ty = Some(Type::Bool),
                 "struct" | "union" if !is_base => {
                     self.pos += 1;
                     ty = Some(self.struct_type(&token)?);
@@ -93,8 +100,12 @@ impl Parser<'_> {
                 },
                 name => {
                     if is_base {
-                        // `T T;` declares a variable named as a type
-                        if matches!(self.lookup(name), Some(Entity::Typedef(_))) {
+                        // `T T;` declares a variable named as a type, and older programs have
+                        // their own `typedef unsigned char bool;`
+                        let known = self.lookup(name);
+                        if matches!(known, Some(Entity::Typedef(_)))
+                            || (name == "bool" && known.is_none())
+                        {
                             break;
                         }
                         return self.error("there is already a type before");
@@ -131,7 +142,17 @@ impl Parser<'_> {
                 }
             },
         };
-        Ok((specifiers, if volatile { ty.volatile() } else { ty }))
+        if let Some(loc) = specifiers.constexpr {
+            if specifiers.typedef || specifiers.is_extern || volatile {
+                return self.error_at(
+                    loc,
+                    "`constexpr` does not go with `typedef`, `extern` or `volatile`"
+                );
+            }
+            specifiers.is_static = true;
+        }
+        let ty = if volatile { ty.volatile() } else { ty };
+        Ok((specifiers, if constant { ty.constant() } else { ty }))
     }
 
     fn struct_type(&mut self, keyword: &Token) -> Result<Type> {
@@ -190,7 +211,7 @@ impl Parser<'_> {
         let mut size: u32 = 0;
         while !self.take("}") {
             let (specifiers, base) = self.specifiers()?;
-            self.no_attribute(&specifiers.attributes)?;
+            self.no_specifier(&specifiers)?;
             loop {
                 let (member_name, ty, loc) = if self.is(";") {
                     // only the anonymous structs can have no name
@@ -288,7 +309,10 @@ impl Parser<'_> {
             else if self.take("volatile") {
                 ty = ty.volatile();
             }
-            else if !self.take("const") && !self.take("restrict") {
+            else if self.take("const") {
+                ty = ty.constant();
+            }
+            else if !self.take("restrict") {
                 break;
             }
         }
@@ -372,7 +396,7 @@ impl Parser<'_> {
             };
             self.expect("]")?;
             let (of, attributes) = self.declarator_suffix(ty)?;
-            if matches!(of, Type::Func(_) | Type::Void) {
+            if matches!(of.plain(), Type::Func(_) | Type::Void) {
                 return self.error_at(loc, format!("no array of `{}` can exist", self.show(&of)));
             }
             return Ok((Type::Array(Rc::new(of), len), attributes));
@@ -384,7 +408,7 @@ impl Parser<'_> {
                 return self.error_at(loc, "a function cannot return this");
             }
             let ty = ty.plain().clone();
-            if matches!(ty, Type::Struct(_)) {
+            if matches!(ty.plain(), Type::Struct(_)) {
                 return self.error_at(
                     loc,
                     "a function cannot return a struct yet: give it a pointer to fill"
@@ -471,7 +495,7 @@ impl Parser<'_> {
             }
             let loc = self.loc();
             let (specifiers, base) = self.specifiers()?;
-            self.no_attribute(&specifiers.attributes)?;
+            self.no_specifier(&specifiers)?;
             let (name, ty, attributes) = self.declarator(base)?;
             self.no_attribute(&attributes)?;
             let ty = match ty {
@@ -481,7 +505,9 @@ impl Parser<'_> {
                     return self
                         .error_at(loc, "a struct cannot be an argument yet: give its address");
                 },
-                Type::Void => return self.error_at(loc, "an argument cannot be `void`"),
+                ref ty if *ty == Type::Void => {
+                    return self.error_at(loc, "an argument cannot be `void`");
+                },
                 ty => ty
             };
             let mut reg = None;
@@ -587,6 +613,14 @@ impl Parser<'_> {
         }
     }
 
+    /// The same for what comes before the type
+    fn no_specifier(&self, specifiers: &Specifiers) -> Result<()> {
+        if let Some(loc) = specifiers.constexpr {
+            return self.error_at(loc, "`constexpr` is for a variable or a function");
+        }
+        self.no_attribute(&specifiers.attributes)
+    }
+
     /// Where an attribute would not change anything
     pub(super) fn no_attribute(&self, attributes: &Attributes) -> Result<()> {
         if *attributes != Attributes::default() {
@@ -627,7 +661,7 @@ impl Parser<'_> {
 
     pub(super) fn type_name(&mut self) -> Result<Type> {
         let (specifiers, base) = self.specifiers()?;
-        self.no_attribute(&specifiers.attributes)?;
+        self.no_specifier(&specifiers)?;
         let (name, ty, attributes) = self.declarator(base)?;
         self.no_attribute(&attributes)?;
         if let Some(name) = name {

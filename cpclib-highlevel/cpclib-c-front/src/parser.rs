@@ -15,6 +15,7 @@ use std::rc::Rc;
 use cpclib_c_preproc::{Diagnostic, Kind, Loc, Token, decode_char, decode_string, number};
 
 use crate::build::*;
+use crate::eval::{Access, Evaluator, replace_known};
 use crate::ir::{
     ArgLoc, BinOp, Call, Callee, Cell, CmpOp, Data, Expr, ExprKind, External, Function, Label,
     Local, Param, Program, Reg, RetLoc, Stmt, Sym, Timer, Width, slot_name
@@ -43,7 +44,15 @@ impl std::fmt::Debug for FrontOptions {
 enum Entity {
     Typedef(Type),
     Constant(i64),
-    Variable { address: Expr, ty: Type },
+    /// A `constexpr` number, that is nowhere in memory
+    Number {
+        value: Expr,
+        ty: Type
+    },
+    Variable {
+        address: Expr,
+        ty: Type
+    },
     Function(Sym)
 }
 
@@ -72,6 +81,20 @@ struct Global {
     cells: Option<Vec<Cell>>
 }
 
+impl Global {
+    fn data(&self, sym: &Sym, size: u16) -> Data {
+        Data {
+            sym: sym.clone(),
+            c_name: Some(self.c_name.clone()),
+            cells: self.cells.clone(),
+            size,
+            constant: self.ty.never_changes(),
+            align: self.align,
+            bank: self.bank
+        }
+    }
+}
+
 /// An expression, as C sees it
 #[derive(Clone, Debug)]
 struct Value {
@@ -80,6 +103,8 @@ struct Value {
     expr: Expr,
     lvalue: bool,
     volatile: bool,
+    /// It is `const`
+    constant: bool,
     /// The constant 0 is also a null pointer
     zero: bool
 }
@@ -91,18 +116,26 @@ impl Value {
             ty: ty.plain().clone(),
             expr,
             lvalue: false,
-            volatile: false
+            volatile: false,
+            constant: false
         }
     }
 
     fn lvalue(ty: Type, address: Expr) -> Self {
         Self {
             volatile: ty.is_volatile(),
+            constant: ty.is_const(),
             ty: ty.plain().clone(),
             expr: address,
             lvalue: true,
             zero: false
         }
+    }
+
+    /// The type of a part of it, which is `const` and `volatile` when the whole is
+    fn qualified(&self, ty: Type) -> Type {
+        let ty = if self.volatile { ty.volatile() } else { ty };
+        if self.constant { ty.constant() } else { ty }
     }
 }
 
@@ -136,6 +169,8 @@ enum BlockKind {
 /// The function being read
 struct Current {
     name: Sym,
+    /// It runs while compiling, when what is `const` has no value yet
+    compile_time: bool,
     ret: Type,
     body: Vec<Stmt>,
     locals: Vec<Local>,
@@ -303,15 +338,7 @@ impl Front {
                     format!("the size of `{}` is not known", global.c_name)
                 )
             })?;
-            self.data.push(Data {
-                sym: sym.clone(),
-                c_name: Some(global.c_name.clone()),
-                cells: global.cells.clone(),
-                size,
-                constant: false,
-                align: global.align,
-                bank: global.bank
-            });
+            self.data.push(global.data(sym, size));
         }
         Whole {
             functions: self.functions,
@@ -335,6 +362,8 @@ struct Specifiers {
     typedef: bool,
     is_static: bool,
     is_extern: bool,
+    /// Where it is written
+    constexpr: Option<Loc>,
     attributes: Attributes
 }
 
@@ -554,6 +583,7 @@ fn is_keyword(name: &str) -> bool {
             | "case"
             | "char"
             | "const"
+            | "constexpr"
             | "continue"
             | "default"
             | "do"

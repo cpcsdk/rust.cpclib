@@ -8,11 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `cpcc` `constexpr`, `bool`, `true`, `false` and `static_assert` are known without a header. A `constexpr` number is in no memory, and a constant may be the result of a function
+- `cpcc` `<cpc/hardware.h>` names the colours of the Gate Array (`GA_RED`) and the layout of the screen; `fast_copy` copies with an `ldi` for each byte
+- `cpcc` `#embed`, the Gate Array, the CRTC and the sound chip in `<cpc/hardware.h>`, `memcpy` in `__exact`, a warning when constants overflow
+- `cpcc` example: the first demo of Logon System, written again in C, with its original music
 - `cpcc` the lines of C are in the snapshots and, with `--sourcemap`, in the debugger
 - `cpclib-lsp` the errors and the warnings of the C files that a build file gives to `cpcc`
 - `cpclib-lsp` the symbols of the workspace (`workspace/symbol`), under the full names `basm` exports. The server announced them and answered "Method not found"
 
 ### Fixed
+- `cpcc` `const` is enforced: writing to what is `const` is an error, and losing it in a conversion a warning
+- `cpcc` the snapshot of a program under `0x4000` (`--org 0x1000`) starts: the lower ROM was in its place
 - `cpcc` a hand-written routine with a loop or a call can no longer have a wrong `__nops`: with `.end` it is refused, without it is trusted
 - `basm` `crunch` a file is no longer taken for one with an AMSDOS header when only its length agrees: the checksum is verified too. A source could be refused by chance, and 128 null bytes included with `INCBIN` disappeared
 - `cpclib-lsp` the definition of a full name (`draw.loop`, `gfx.pen`, `gfx.pen.wait`) and of a label made by a macro is found, also in a file included from a `MODULE`

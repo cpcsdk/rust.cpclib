@@ -310,6 +310,30 @@ fn functions_and_assembly() {
 }
 
 #[test]
+fn the_library() {
+    check(
+        "#include <cpc/hardware.h>
+         #include <string.h>
+         u8 from[62], to[62], *volatile p = to; volatile u8 colour;
+         void main(void) {
+            colour = input();
+            mark();
+            __exact(420) { memcpy(p, from, sizeof from); }
+            mark();
+            __exact(64) { set_background(colour); }
+            mark();
+            __exact(150) { set_ink(BORDER, colour); set_ink(3, 0x54); write_crtc(12, 0x30); }
+            mark();
+            __exact(90) { write_psg(8, colour); }
+            mark();
+            __exact(330) { fast_copy(p, from, sizeof from); }
+            mark();
+         }",
+        &[420, 64, 150, 90, 330]
+    );
+}
+
+#[test]
 fn routines_with_loops() {
     let program = |nops: u32, end: &str| {
         (

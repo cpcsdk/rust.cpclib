@@ -511,6 +511,8 @@ impl Generator<'_> {
         let text = sources.line_text(loc);
         let name = &sources.get(loc.file).name;
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        // `<cpc/hardware.h>` is the name of a header of the compiler
+        let name = name.trim_end_matches('>');
         self.items
             .push(Item::Note(format!("{name}:{}: {text}", sources.line(loc))));
     }
@@ -662,7 +664,12 @@ impl Generator<'_> {
             _ if e.is_pure() => {},
             Volatile(_) => self.value(e),
             Assign(to, value) => self.assign(to, value, false),
-            Copy { to, from, len } => self.copy(to, from, *len, false),
+            Copy {
+                to,
+                from,
+                len,
+                fast
+            } => self.copy(to, from, (*len, *fast), false),
             Comma(a, b) => {
                 self.effects(a);
                 self.effects(b);
@@ -808,7 +815,12 @@ impl Generator<'_> {
             },
             Cond(c, a, b) => self.conditional(c, a, b),
             Assign(to, value) => self.assign(to, value, true),
-            Copy { to, from, len } => self.copy(to, from, *len, true),
+            Copy {
+                to,
+                from,
+                len,
+                fast
+            } => self.copy(to, from, (*len, *fast), true),
             Call(call) => self.call(call, true),
             Comma(a, b) => {
                 self.effects(a);
@@ -1484,15 +1496,15 @@ impl Generator<'_> {
     // ------------------------------------------------------- assignments
 
     /// The result is the address of the copy
-    fn copy(&mut self, to: &Expr, from: &Expr, len: u16, wanted: bool) {
-        /// Up to there, `ldi` is not longer than `ldir` and its counter
-        const MAX_UNROLLED: u16 = 3;
+    fn copy(&mut self, to: &Expr, from: &Expr, (len, fast): (u16, bool), wanted: bool) {
+        // up to 3, `ldi` is not longer than `ldir` and its counter
+        let max_unrolled = if fast { 256 } else { 3 };
         self.two_words(from, to);
         let known = fixed(to);
         if wanted && known.is_none() {
             self.op("push de");
         }
-        if len <= MAX_UNROLLED {
+        if len <= max_unrolled {
             for _ in 0..len {
                 self.op("ldi");
             }

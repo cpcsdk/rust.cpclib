@@ -264,7 +264,9 @@ pub enum ExprKind {
     Copy {
         to: Box<Expr>,
         from: Box<Expr>,
-        len: u16
+        len: u16,
+        /// An instruction for each byte, instead of one for all
+        fast: bool
     },
     Call(Box<Call>),
     /// The first one is only evaluated for its effects
