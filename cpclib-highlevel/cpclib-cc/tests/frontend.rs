@@ -318,3 +318,14 @@ fn what_is_surely_a_mistake() {
     );
     assert_eq!(said, "");
 }
+
+#[test]
+fn extern_after_static() {
+    assert_eq!(
+        values(
+            "static u8 x; extern u8 x; static u8 x = 5; u8 get(void) { extern u8 x; return x; }",
+            "x++; out(get());"
+        ),
+        [6]
+    );
+}

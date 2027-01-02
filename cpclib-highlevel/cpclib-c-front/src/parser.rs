@@ -1271,7 +1271,17 @@ impl<'a> Parser<'a> {
         attributes: &Attributes
     ) -> Result<()> {
         let at = attributes.at;
-        let sym = self.global_name(&name.text, specifiers.is_static);
+        // after `static u8 x;`, `extern u8 x;` is the same one
+        let known = match self.scopes[0].names.get(&name.text) {
+            Some(Entity::Variable { address, .. }) if specifiers.is_extern => {
+                match &address.kind {
+                    ExprKind::Addr(sym, 0) => Some(sym.clone()),
+                    _ => None
+                }
+            },
+            _ => None
+        };
+        let sym = known.unwrap_or_else(|| self.global_name(&name.text, specifiers.is_static));
         if self.front.function_index.contains_key(&sym) {
             return self.error_at(name.loc, format!("`{}` is already a function", name.text));
         }
