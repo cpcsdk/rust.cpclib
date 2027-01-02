@@ -1,0 +1,17 @@
+[package]
+name = "cpclib-c-codegen"
+version.workspace = true
+description = "Z80 code generator of the cpclib C compiler: BASM source is produced"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+include = ["/src"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+cpclib-c-front.workspace = true
+cpclib-c-preproc.workspace = true

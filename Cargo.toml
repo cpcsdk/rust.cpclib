@@ -37,6 +37,10 @@ members = [
   "cpclib-parados",
   "cpclib-emucontrol",
   "cpclib-files",
+  "cpclib-highlevel/cpclib-c-preproc",
+  "cpclib-highlevel/cpclib-c-front",
+  "cpclib-highlevel/cpclib-c-codegen",
+  "cpclib-highlevel/cpclib-cc",
   "cpclib-image",
   "cpclib-imgconverter",
   "cpclib-locomotive",
@@ -94,6 +98,10 @@ default-members = [
   "cpclib-parados",
   "cpclib-emucontrol",
   "cpclib-files",
+  "cpclib-highlevel/cpclib-c-preproc",
+  "cpclib-highlevel/cpclib-c-front",
+  "cpclib-highlevel/cpclib-c-codegen",
+  "cpclib-highlevel/cpclib-cc",
   "cpclib-image",
   "cpclib-imgconverter",
   "cpclib-locomotive",
@@ -150,6 +158,10 @@ cpclib-common = { version = "0.15.1", path = "cpclib-common", default-features =
 cpclib-project = { version = "0.15.1", path = "cpclib-project", default-features = false }
 cpclib-dap = { version = "0.15.1", path = "cpclib-dap", default-features = false }
 cpclib-bemu-api = { version = "0.15.1", path = "cpclib-bemu-api" }
+cpclib-c-preproc = { version = "0.15.1", path = "cpclib-highlevel/cpclib-c-preproc", default-features = false }
+cpclib-c-front = { version = "0.15.1", path = "cpclib-highlevel/cpclib-c-front", default-features = false }
+cpclib-c-codegen = { version = "0.15.1", path = "cpclib-highlevel/cpclib-c-codegen", default-features = false }
+cpclib-cc = { version = "0.15.1", path = "cpclib-highlevel/cpclib-cc", default-features = false }
 cpclib-chunks = { version = "0.15.1", path = "cpclib-chunks", default-features = false }
 cpclib-amstrad-database = { version = "0.15.1", path = "cpclib-amstrad-database" }
 cpclib-ocr = { version = "0.15.1", path = "cpclib-ocr" }
@@ -409,6 +421,10 @@ cpclib-bndbuild = { path = "./cpclib-bndbuild/" }
 cpclib-bndbuild-tauri = { path = "./cpclib-bndbuild-tauri/src-tauri" }
 cpclib-catart = { path = "./cpclib-catart/" }
 cpclib-catalog = { path = "./cpclib-catalog/" }
+cpclib-c-preproc = { path = "./cpclib-highlevel/cpclib-c-preproc/" }
+cpclib-c-front = { path = "./cpclib-highlevel/cpclib-c-front/" }
+cpclib-c-codegen = { path = "./cpclib-highlevel/cpclib-c-codegen/" }
+cpclib-cc = { path = "./cpclib-highlevel/cpclib-cc/" }
 cpclib-common = { path = "./cpclib-common/" }
 cpclib-cpr = { path = "./cpclib-cpr/" }
 cpclib-crunch = { path = "./cpclib-crunch/" }

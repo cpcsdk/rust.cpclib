@@ -539,3 +539,34 @@ fn a_second_pass_catches_an_opportunity_the_first_pass_exposed() {
         )
     });
 }
+
+/// `table` is at #4040 here, but not any more once something before it is
+/// shortened: its low byte is not a constant that `add a,e` can use.
+#[test]
+fn the_address_of_a_label_is_not_a_constant() {
+    for goal in [OptimizationGoal::Neutral, OptimizationGoal::Size] {
+        let dir = camino_tempfile::tempdir().unwrap();
+        let options = Options {
+            goal,
+            ..Default::default()
+        };
+        let uses_e = |operand: &str| {
+            let path = write(
+                &dir,
+                "test.asm",
+                &format!(
+                    " org #4000\nstart:\n ld de,{operand}\n add hl,de\n ld a,(hl)\n add a,64\n ld \
+                     (hl),a\n jp start\n defs #4040-$\ntable: db 1\n"
+                )
+            );
+            analyze(&path, &options).1.iter().any(|s| {
+                s.replacement
+                    .iter()
+                    .any(|l| l.contains("add a,e") || l.contains("add a, e"))
+            })
+        };
+        assert!(!uses_e("table"));
+        // a real constant can still be used
+        assert!(uses_e("#4040"));
+    }
+}
