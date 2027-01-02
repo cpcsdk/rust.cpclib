@@ -55,6 +55,10 @@ fn nops(memory: &mut PlainMachine, pc: u16, jumps: bool) -> u64 {
         },
         (0xDD | 0xFD, 0x21 | 0xE1) => 4,
         (0xDD | 0xFD, 0xE5 | 0x22 | 0x2A) => 5 + (next != 0xE5) as u8,
+        // the halves of IX and IY: `inc`, `dec`, `ld` and the computations
+        (0xDD | 0xFD, 0x24 | 0x25 | 0x2C | 0x2D) => 2,
+        (0xDD | 0xFD, 0x26 | 0x2E) => 3,
+        (0xDD | 0xFD, 0x40..0xC0) if next & 7 != 6 && !(0x70..0x78).contains(&next) => 2,
         (0xDD | 0xFD | 0xED, _) => panic!("{code:02x} {next:02x} has no duration here"),
         (..0x40, _) => FIRST[code as usize],
         (0x40..0xC0, _) => {
@@ -331,6 +335,61 @@ fn the_library() {
          }",
         &[420, 64, 150, 90, 330]
     );
+}
+
+/// What an effect does in each line: aligned tables, pointers that move, and more variables
+/// than the registers have room for
+#[test]
+fn an_effect() {
+    let source = format!(
+        "{PRELUDE}{TOOLS}
+         #include <cpc/hardware.h>
+         __align(256) static u8 curve[256], next[256];
+         static u8 row[64]; u8 *moving; volatile u8 start;
+         static const u8 picture[4] = {{1, 2, 3, 4}};
+         void main(void) {{
+            for (u16 i = 0; i < 256; i++) {{ curve[i] = i & 15; next[i] = i + 3; }}
+            start = input();
+            u8 first = start, second = start + 64, colour = 0x40;
+            moving = row + 8;
+            mark();
+            __exact(160) for (u8 y = 20; y; y--) {{
+                u8 *p = row + curve[first] + curve[second];
+                *p++ = picture[0]; *p++ = picture[1]; *p = picture[2];
+                first++; second += 2;
+                gate_array(colour);
+            }}
+            mark();
+            __exact(200) {{
+                u8 *q = &curve[start];
+                *q = next[*q];
+                *--moving = first; *--moving = second; *++moving = colour;
+            }}
+            mark();
+            for (u8 i = 0; i < 40; i++) out(row[i]);
+            out(first); out(second); out(moving - row); out(curve[start]);
+         }}"
+    );
+    for optimise in [false, true] {
+        let source = source.clone();
+        let (code, asm) = with_stack(move || {
+            compile(&[("test.c", &source)], optimise, optimise).unwrap_or_else(|e| panic!("{e}"))
+        });
+        for start in [0, 7, 200, 255] {
+            let mut row = [0; 40];
+            for y in 0..20 {
+                let place = (start + y) % 256 % 16 + (start + 64 + 2 * y) % 256 % 16;
+                row[place..place + 3].copy_from_slice(&[1, 2, 3]);
+            }
+            let (first, second) = ((start + 20) as u8 as u16, (start + 104) as u8 as u16);
+            (row[7], row[6]) = (0x40, second);
+            let mut expected = row.to_vec();
+            expected.extend([first, second, 7, start as u16 % 16 + 3]);
+            let (marks, values) = execute(&code, &[start as u8]);
+            assert_eq!(values, expected, "{start} optimised: {optimise}\n{asm}");
+            assert_eq!(marks[2] - marks[1], 200 + 8, "{asm}");
+        }
+    }
 }
 
 #[test]

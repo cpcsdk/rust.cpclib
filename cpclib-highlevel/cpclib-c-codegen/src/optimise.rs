@@ -25,6 +25,8 @@ pub(crate) struct Optimiser {
     pub variables: Vec<Variable>,
     /// Where the result is when the function ends
     pub result: Regs,
+    /// IX and IY can be used
+    pub uses_index: bool,
     /// What has to be inserted once a walk is finished
     pub pending: Vec<(usize, Insn)>
 }
@@ -100,6 +102,9 @@ impl Optimiser {
         self.jumps();
         // what a jump has made useless
         self.clean(true);
+        if self.uses_index {
+            self.bytes_in_index();
+        }
         self.tail_calls();
         self.last_forms();
     }
@@ -660,6 +665,112 @@ impl Optimiser {
             }
         }
         changed
+    }
+
+    /// The bytes that are still in memory go to the halves of IX and IY, slower than the other
+    /// registers but faster than the memory
+    fn bytes_in_index(&mut self) {
+        let weights = self.weights();
+        let live = self.liveness();
+        let mut gains: HashMap<usize, u64> = HashMap::new();
+        for (item, weight) in self.items.iter().zip(&weights) {
+            if let Item::Op(op) = item
+                && let Some((var, ..)) = op.variable()
+            {
+                *gains.entry(var).or_default() += weight * op.nops() as u64;
+            }
+        }
+        let mut order: Vec<(usize, u64)> = gains.into_iter().collect();
+        order.sort_by_key(|(var, gain)| (std::cmp::Reverse(*gain), *var));
+        let is_needed = |i: usize, var: usize| live.mask(i, var) != 0;
+        let mut halves: Vec<Half> = (0..Half::COUNT)
+            .map(Half)
+            .filter(|half| {
+                // nothing else waits for it
+                !self
+                    .items
+                    .iter()
+                    .any(|item| effects(item).0 & half.bits() != 0)
+            })
+            .collect();
+        // `ld h,ixl` does not exist: what it can go through
+        let between = |i: usize| (0..5).map(R8).find(|r| live.regs[i] & r.bit() == 0);
+        let mut chosen: HashMap<usize, Half> = HashMap::new();
+        for (var, _) in order {
+            let fits = |i: usize, item: &Item| {
+                match item {
+                    Item::Op(op) if op.variable().is_some_and(|(v, ..)| v == var) => {
+                        match (op.op, op.args.as_slice()) {
+                            ("ld", args) if args.iter().any(|a| matches!(a, Arg::P(_))) => false,
+                            ("ld", [Arg::R(R8(5 | 6)), _]) => between(i).is_some(),
+                            ("ld", [_, Arg::R(R8(5 | 6))]) => false,
+                            _ => true
+                        }
+                    },
+                    _ => true
+                }
+            };
+            if !self.items.iter().enumerate().all(|(i, item)| fits(i, item)) {
+                continue;
+            }
+            let free = halves.iter().position(|half| {
+                !self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .any(|(i, item)| effects(item).1 & half.bits() != 0 && is_needed(i, var))
+            });
+            if let Some(free) = free {
+                chosen.insert(var, halves.remove(free));
+            }
+        }
+        let mut items = Vec::with_capacity(self.items.len());
+        for (i, item) in std::mem::take(&mut self.items).into_iter().enumerate() {
+            let Item::Op(mut op) = item
+            else {
+                items.push((i, item));
+                continue;
+            };
+            let half = op.variable().and_then(|(var, ..)| chosen.get(&var));
+            if let Some(half) = half {
+                for arg in &mut op.args {
+                    if matches!(arg, Arg::Var(..)) {
+                        *arg = Arg::X(*half);
+                    }
+                }
+                if let ("ld", [Arg::R(to @ R8(5 | 6)), from]) = (op.op, op.args.as_slice()) {
+                    let by = between(i).expect("it has been verified");
+                    items.push((i, Item::Op(Insn::ld(by, from.clone()))));
+                    op = Insn::ld(*to, by);
+                }
+            }
+            items.push((i, Item::Op(op)));
+        }
+        // `inc` and `dec` can be done there
+        for k in 2..items.len() {
+            if let [
+                (_, Item::Op(load)),
+                (_, Item::Op(step)),
+                (i, Item::Op(store))
+            ] = &items[k - 2..=k]
+                && matches!(step.op, "inc" | "dec")
+                && step.args == [Arg::R(R8::A)]
+                && let ("ld", [Arg::R(R8::A), from @ Arg::X(_)]) = (load.op, load.args.as_slice())
+                && store.op == "ld"
+                && store.args == [from.clone(), R8::A.into()]
+                && live.regs[*i] & A == 0
+            {
+                let step = Insn::new(step.op, vec![from.clone()]);
+                items[k].1 = Item::Op(step);
+                items[k - 1].1 = Item::Note(String::new());
+                items[k - 2].1 = Item::Note(String::new());
+            }
+        }
+        self.items = items
+            .into_iter()
+            .map(|(_, item)| item)
+            .filter(|item| !matches!(item, Item::Note(text) if text.is_empty()))
+            .collect();
     }
 
     /// The registers needed before an item
@@ -1487,6 +1598,9 @@ fn immediate(text: &str) -> [Value; 2] {
 }
 
 fn immediate_byte(text: &str) -> Option<Value> {
+    if let Some(address) = text.strip_prefix("high(") {
+        return Some(Value::High(address.trim_end_matches(')').to_owned()));
+    }
     text.parse::<i32>().ok().map(|n| Value::Number(n as u8))
 }
 
@@ -1664,6 +1778,7 @@ impl Values {
             ("ld", [Arg::R(_) | Arg::Ind(Pair::HL), Arg::R(r)]) => {
                 new.args[1] = original(*r)?.into();
             },
+            ("out", [_, Arg::R(r)]) => new.args[1] = original(*r)?.into(),
             ("ld", [Arg::R(R8::A), Arg::Ind(p)]) => new.args[1] = Arg::Ind(pair(*p)?),
             ("ld", [Arg::Mem(_), Arg::P(p)]) if *p != Pair::HL => {
                 new.args[1] = pair(*p)?.into();
@@ -1910,7 +2025,7 @@ impl Optimiser {
                 match item {
                     Item::Op(op) => {
                         window.ops.push((j, op));
-                        if window.ops.len() == 8 {
+                        if window.ops.len() == 10 {
                             break;
                         }
                     },
@@ -2197,6 +2312,118 @@ impl Window<'_> {
                 new.push(Insn::ld(R8::A, from));
             }
             return Some((3, new));
+        }
+        // the same, with something that uses neither of them between
+        if let (Some((R8::A, from)), Some(third), Some(fourth)) = (copy(first), op(2), op(3))
+            && matches!(third.op, "inc" | "dec")
+            && r(third, 0) == Some(R8::A)
+            && copy(fourth) == Some((from, R8::A))
+            && second.target().is_none()
+            && !matches!(second.op, "call" | "ret")
+            && let (reads, writes) = second.effects()
+            && (reads | writes) & A == 0
+            && writes & from.bit() == 0
+        {
+            let step = Insn::new(third.op, vec![from.into()]);
+            let mut new = vec![second.clone(), step];
+            if !dead(A, 4) {
+                new.push(first.clone());
+            }
+            return Some((4, new));
+        }
+        // 2 or 3 steps are faster than an addition
+        if let (Some((R8::A, from)), Some(third)) = (copy(first), op(2))
+            && second.op == "add"
+            && let [Arg::R(R8::A), Arg::Imm(n)] = second.args.as_slice()
+            && let Ok(n) = n.parse::<u8>()
+            && matches!(n as i8, -3..=-2 | 2..=3)
+            && copy(third) == Some((from, R8::A))
+            && dead(A | FLAGS, 3)
+        {
+            let n = n as i8;
+            let step = Insn::new(if n > 0 { "inc" } else { "dec" }, vec![from.into()]);
+            return Some((3, vec![step; n.unsigned_abs() as usize]));
+        }
+        let parity = |i: usize| {
+            let (load, and, jump) = (op(i)?, op(i + 1)?, op(i + 2)?);
+            let (_, from) = copy(load).filter(|(to, _)| *to == R8::A)?;
+            let Some(Arg::Imm(mask)) = and.args.first().filter(|_| and.op == "and")
+            else {
+                return None;
+            };
+            let mask = mask.parse::<u8>().ok().filter(|m| m.is_power_of_two())?;
+            let condition = match jump.args.first() {
+                Some(Arg::If(c @ ("z" | "nz"))) if jump.op == "jp" => *c,
+                _ => return None
+            };
+            dead(A | FLAGS, i + 3).then_some((from, mask, condition, jump))
+        };
+        // half of a byte, then its parity, which is already in the carry
+        if late
+            && let (Some((R8::A, from)), Some(third)) = (copy(first), op(2))
+            && second.op == "srl"
+            && r(second, 0) == Some(R8::A)
+            && let Some((to, R8::A)) = copy(third)
+            && to != from
+            && let Some((tested, 1, condition, jump)) = parity(3)
+            && tested == from
+        {
+            let mut jump = jump.clone();
+            jump.args[0] = Arg::If(if condition == "z" { "nc" } else { "c" });
+            return Some((6, vec![first.clone(), second.clone(), third.clone(), jump]));
+        }
+        // the same when the copy was made before
+        if late
+            && let Some((from, R8::A)) = copy(first)
+            && let Some(half) = (1..self.ops.len()).find(|i| {
+                let (_, writes) = self.ops[*i].1.effects();
+                writes & (A | from.bit()) != 0 || self.ops[*i].1.target().is_some()
+            })
+            && self.ops[half].1.op == "srl"
+            && r(self.ops[half].1, 0) == Some(R8::A)
+            && let Some((to, R8::A)) = op(half + 1).and_then(copy)
+            && to != from
+        {
+            // what is between keeps the carry and the copy
+            let test = (half + 2..self.ops.len())
+                .find(|i| {
+                    let op = self.ops[*i].1;
+                    op.op == "bit"
+                        || copy(op) == Some((R8::A, from))
+                        || op.target().is_some()
+                        || op.effects().1 & (FC | from.bit()) != 0
+                })
+                .unwrap_or(self.ops.len());
+            let (found, end) = match (parity(test), op(test), op(test + 1)) {
+                (Some((tested, 1, condition, jump)), ..) if tested == from => {
+                    (Some((condition, jump)), test + 3)
+                },
+                (_, Some(bit), Some(jump))
+                    if *bit == Insn::new("bit", vec![Arg::Imm("0".into()), from.into()])
+                        && dead(FLAGS, test + 2) =>
+                {
+                    let condition = match jump.args.first() {
+                        Some(Arg::If(c @ ("z" | "nz"))) if jump.op == "jp" => Some(*c),
+                        _ => None
+                    };
+                    (condition.map(|c| (c, jump)), test + 2)
+                },
+                _ => (None, 0)
+            };
+            if let Some((condition, jump)) = found {
+                let mut jump = jump.clone();
+                jump.args[0] = Arg::If(if condition == "z" { "nc" } else { "c" });
+                let before = self.ops[..test].iter().map(|(_, op)| (*op).clone());
+                return Some((end, before.chain([jump]).collect()));
+            }
+        }
+        // one bit of a register
+        if late && let Some((from, mask, _, jump)) = parity(0) {
+            let bit = Arg::Imm(mask.trailing_zeros().to_string());
+            return Some((
+                3,
+                vec![Insn::new("bit", vec![bit, from.into()]), jump.clone()]
+            ));
         }
         if let Some((to, from)) = pair_copy(first, second) {
             // the same for a pair, that may be used before

@@ -21,6 +21,13 @@ constexpr u8 *screen_address(u8 x, u8 y)
 #define MODE0_LEFT 0xAA
 #define MODE0_RIGHT 0x55
 
+/* The byte of two pixels in mode 0, from their pens. With numbers, it is done when compiling. */
+constexpr u8 mode0_pixels(u8 left, u8 right)
+{
+    return (left & 1) << 7 | (left & 2) << 2 | (left & 4) << 3 | (left & 8) >> 2
+         | (right & 1) << 6 | (right & 2) << 1 | (right & 4) << 2 | (right & 8) >> 3;
+}
+
 /* Wait for the next vertical synchronisation. Works with and without the
    firmware. */
 extern void wait_vsync(void) __clobbers(af, bc);
@@ -72,6 +79,9 @@ extern void set_ink(u8 pen __reg(c), u8 colour __reg(a)) __clobbers(bc);
 /* The border, then the pen 0 ten microseconds later: a line of colour when it is called
    during the horizontal retrace */
 extern void set_background(u8 colour __reg(a)) __clobbers(bc);
+/* Send a byte to the Gate Array: a pen from 0 to 15, BORDER, then the colour of the pen that is
+   selected. It is done in place, in 6 nops with the value in a register. */
+extern void gate_array(u8 value __reg(a)) __clobbers(bc);
 /* 0, 1 or 2, from the next line of the screen. The ROMs are disconnected. */
 extern void set_mode(u8 mode __reg(a)) __bare __clobbers(af, bc);
 

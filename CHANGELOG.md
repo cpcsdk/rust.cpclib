@@ -12,11 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cpcc` `<cpc/hardware.h>` names the colours of the Gate Array (`GA_RED`) and the layout of the screen; `fast_copy` copies with an `ldi` for each byte
 - `cpcc` `#embed`, the Gate Array, the CRTC and the sound chip in `<cpc/hardware.h>`, `memcpy` in `__exact`, a warning when constants overflow
 - `cpcc` example: the first demo of Logon System, written again in C, with its original music
+- `cpcc` example: Wunderbar, the 4K demo of Benediction and Arkos, written again in C
+- `cpcc` `gate_array` and `mode0_pixels` in `<cpc/hardware.h>`, and more functions of the firmware in `<cpc/firmware.h>`
+- `cpcc` the code of `__exact` is faster: variables in the halves of IX and IY, tables of 256 bytes that are aligned, pointers that move while they are used
 - `cpcc` the lines of C are in the snapshots and, with `--sourcemap`, in the debugger
 - `cpclib-lsp` the errors and the warnings of the C files that a build file gives to `cpcc`
 - `cpclib-lsp` the symbols of the workspace (`workspace/symbol`), under the full names `basm` exports. The server announced them and answered "Method not found"
 
 ### Fixed
+- `cpcc` a function called before or after an exact part, but not in it, is no longer as slow as its longest path
 - `cpcc` `const` is enforced: writing to what is `const` is an error, and losing it in a conversion a warning
 - `cpcc` the snapshot of a program under `0x4000` (`--org 0x1000`) starts: the lower ROM was in its place
 - `cpcc` a hand-written routine with a loop or a call can no longer have a wrong `__nops`: with `.end` it is refused, without it is trusted

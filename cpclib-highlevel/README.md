@@ -14,12 +14,15 @@ In a `bndbuild` project, it is a task: `cmd: cpcc main.c -o demo.sna`.
 The assembly source has the name of the output with `.asm`: a file of yours is never
 overwritten, and a disc that exists keeps its other files.
 
-`PLAN.md` explains the design and what comes next. Two complete programs:
+`PLAN.md` explains the design and what comes next. Three complete programs:
 
 - [`cpclib-cc/examples/mixed`](cpclib-cc/examples/mixed): the firmware prints, a
   raster in assembly runs without it, and the firmware prints again.
 - [`cpclib-cc/examples/logon`](cpclib-cc/examples/logon): the first demo of Logon System (1988),
   in one file of C, with its original music. `bndbuild` converts the images and builds the disc.
+- [`cpclib-cc/examples/wunderbar`](cpclib-cc/examples/wunderbar): a demo of Benediction and Arkos
+  (2017). Its bars are drawn in a single line of pixels while the screen shows it, and `halt` starts
+  each frame at the same place.
 
 ## Assembly
 
@@ -143,9 +146,13 @@ for (;;) {
 `__exact`. The colours are named as the Gate Array knows them, `GA_BLACK` to `GA_BRIGHT_WHITE`,
 which is also what `img2cpc` writes in its palettes.
 
-`screen_address(x, y)` is the place of a byte of the screen, and `SCREEN_WIDTH`, `ROW_HEIGHT` and
-`NEXT_LINE` are what it is computed from. `fast_copy` is a `memcpy` that takes 5 nops for each byte
-instead of 6, and 2 bytes of program.
+`gate_array(value)` sends one byte to the Gate Array, in 6 nops and without a call: select a pen
+once, then change its colour as often as needed.
+
+`mode0_pixels(left, right)` is the byte of two pixels in mode 0. `screen_address(x, y)` is the
+place of a byte of the screen, and `SCREEN_WIDTH`, `ROW_HEIGHT` and `NEXT_LINE` are what it is
+computed from. `fast_copy` is a `memcpy` that takes 5 nops for each byte instead of 6, and 2 bytes
+of program.
 
 ### Interrupts
 
@@ -160,8 +167,8 @@ __bare_metal {
 }                                               // the firmware has its own again
 ```
 
-IX and IY are also saved when the function runs some assembly, or multiplies or divides
-`long` numbers. The other registers
+IX and IY are also saved when the function runs some assembly, multiplies or divides
+`long` numbers, or has something exact (`__exact`, `__wait`). The other registers
 (`AF'`, `BC'`, `DE'`, `HL'`) never are: C does not use them, your assembly may. As
 variables are static, a function used both by an interrupt and by the rest of the
 program is refused, when it has variables or calls by pointer something that receives
@@ -283,7 +290,8 @@ it where you need it. Some rules of C are easy to forget:
 From assembly, a `long` is in DE (high word) and HL (low word), with `__reg(dehl)` and
 `__returns(dehl)`. The first `long` argument is there when HL and DE are free. Another
 one is in the variable of the parameter, so a function that has two cannot be called by
-address. Multiplying or dividing them modifies IX, that C never touches otherwise.
+address. Multiplying or dividing them modifies IX. Otherwise, C only
+touches IX and IY in the functions that have something exact, to keep more variables in registers.
 
 ## Registers and inlining
 

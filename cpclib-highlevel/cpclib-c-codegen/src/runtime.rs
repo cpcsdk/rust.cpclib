@@ -906,6 +906,18 @@ set_ink:
 "
     },
     Routine {
+        name: "gate_array",
+        firmware: false,
+        needs: &[],
+        source: "\
+; the Gate Array receives a
+gate_array:
+    ld b,#7f
+    out (c),a
+    ret
+"
+    },
+    Routine {
         name: "set_background",
         firmware: false,
         needs: &[],

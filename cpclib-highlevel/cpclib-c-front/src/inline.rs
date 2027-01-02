@@ -35,7 +35,7 @@ const SMALL: usize = 12;
 /// For what is called once
 const SINGLE: usize = 80;
 /// For what the user asks for
-const WANTED: usize = 400;
+const WANTED: usize = 1000;
 /// What a function can become
 const MAX_RESULT: usize = 3000;
 

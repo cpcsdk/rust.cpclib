@@ -1039,7 +1039,12 @@ impl Whole {
                 let f = &self.functions[*i];
                 let clobbers = &f.ty.attributes.clobbers;
                 match &f.body {
-                    Some(body) => body.body.iter().any(uses_index),
+                    Some(body) => {
+                        // the optimiser uses them in what has an exact duration
+                        body.body
+                            .iter()
+                            .any(|s| uses_index(s) || matches!(s, Stmt::Timer(_)))
+                    },
                     None => {
                         clobbers.is_empty()
                             || clobbers

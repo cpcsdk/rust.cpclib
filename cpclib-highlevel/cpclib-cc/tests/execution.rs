@@ -329,6 +329,33 @@ fn library() {
 }
 
 #[test]
+fn pointers_that_move_and_aligned_tables() {
+    assert_eq!(
+        values(
+            "__align(256) u8 next[256]; u8 area[8]; u8 *p = area; u8 *t[1];
+             u8 follow(u8 i) { u8 *q = next + i; *q = next[*q]; return *q; }",
+            "for (u16 i = 0; i < 256; i++) next[i] = i * 3 + 1;
+             out(follow(10)); out(next[10]); out(follow(85));
+             *p++ = 5; *p++ = 6; *p = 7; out(p - area); out(*--p); out(*--p); out(*++p);
+             t[0] = area + 2; out(*--t[0]); out(t[0] - area); out(*p--); out(p - area);"
+        ),
+        [94, 94, 1, 2, 6, 5, 6, 6, 1, 6, 0]
+    );
+}
+
+#[test]
+fn bytes_of_the_mode_0() {
+    assert_eq!(
+        values(
+            "#include <cpc/hardware.h>
+             u8 left = 5; static const u8 both = mode0_pixels(15, 15);",
+            "out(mode0_pixels(1, 0)); out(mode0_pixels(0, 2)); out(both); out(mode0_pixels(left, 8));"
+        ),
+        [0x80, 0x04, 0xFF, 0xA1]
+    );
+}
+
+#[test]
 fn copies_of_a_known_size() {
     assert_eq!(
         values(
