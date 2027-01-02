@@ -59,6 +59,13 @@ fn read_source(path: &Utf8Path) -> std::io::Result<String> {
     })
 }
 
+/// `a/../b.h` and `b.h` are the same file
+fn real_name(name: &str) -> String {
+    Utf8Path::new(name)
+        .canonicalize_utf8()
+        .map_or_else(|_| name.to_owned(), Utf8PathBuf::into_string)
+}
+
 /// Preprocess one C file. Gives its tokens, and the `#warning`s.
 pub fn preprocess(
     path: &Utf8Path,
@@ -233,7 +240,7 @@ impl Preprocessor<'_> {
             "pragma" => {
                 if rest.first().is_some_and(|t| t.is("once")) {
                     self.once
-                        .insert(self.sources.get(name.loc.file).name.clone());
+                        .insert(real_name(&self.sources.get(name.loc.file).name));
                 }
                 else {
                     self.warnings
@@ -367,7 +374,7 @@ impl Preprocessor<'_> {
         };
         let (name, text) = match self.search(&wanted, loc, quoted) {
             Some(path) => {
-                if self.once.contains(path.as_str()) {
+                if self.once.contains(&real_name(path.as_str())) {
                     return Ok(());
                 }
                 let text = read_source(&path).map_err(|e| Diagnostic::new(loc, e.to_string()))?;
@@ -894,6 +901,37 @@ mod tests {
         assert_eq!(text("#define f() x\nf() f ()\nf"), "x x f");
         assert!(with("#define f(a, b) a\nf(1)", &Options::default()).is_err());
         assert!(with("#define f(a) a\nf(1", &Options::default()).is_err());
+    }
+
+    #[test]
+    fn pragma_once_knows_the_file_and_not_its_path() {
+        let dir = Utf8PathBuf::from_path_buf(std::env::temp_dir())
+            .unwrap()
+            .join(format!("cpcc-once-{}", std::process::id()));
+        fs_err::create_dir_all(dir.join("sub")).unwrap();
+        for (name, content) in [
+            ("x.h", "#pragma once\nx"),
+            ("sub/y.h", "#include \"../x.h\"\ny"),
+            (
+                "main.c",
+                "#include \"x.h\"\n#include \"sub/y.h\"\n#include \"sub/../x.h\"\nmain"
+            )
+        ] {
+            fs_err::write(dir.join(name), content).unwrap();
+        }
+        let result = preprocess(
+            &dir.join("main.c"),
+            &mut Sources::default(),
+            &Options::default()
+        );
+        fs_err::remove_dir_all(&dir).unwrap();
+        let words: Vec<String> = result
+            .unwrap()
+            .0
+            .iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert_eq!(words, ["x", "y", "main"]);
     }
 
     #[test]
