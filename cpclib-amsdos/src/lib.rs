@@ -2026,6 +2026,16 @@ impl AmsdosHeader {
         self.is_checksum_valid() && self.checksum() != 0 && self.amsdos_filename().is_ok()
     }
 
+    /// Checks if it is really the header of a file of `file_size` bytes, header included: its
+    /// checksum and its length are right. The name is not checked, because Orgams writes anything
+    /// there.
+    pub fn is_header_of(&self, file_size: usize) -> bool {
+        // 128 null bytes have a right checksum
+        self.is_checksum_valid()
+            && self.checksum() != 0
+            && usize::from(self.file_length()) + Self::HEADER_SIZE == file_size
+    }
+
     pub fn as_bytes(&self) -> &[u8; 128] {
         &self.content
     }
