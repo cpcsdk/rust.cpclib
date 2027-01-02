@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `cpcc` `#embed`, the Gate Array, the CRTC and the sound chip in `<cpc/hardware.h>`, `memcpy` in `__exact`, a warning when constants overflow
+- `cpcc` example: the first demo of Logon System, written again in C without assembly
 - `cpcc` the lines of C are in the snapshots and, with `--sourcemap`, in the debugger
 - `cpclib-lsp` the errors and the warnings of the C files that a build file gives to `cpcc`
 - `cpclib-lsp` the symbols of the workspace (`workspace/symbol`), under the full names `basm` exports. The server announced them and answered "Method not found"

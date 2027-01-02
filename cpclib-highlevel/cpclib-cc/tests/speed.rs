@@ -210,6 +210,17 @@ void main(void) {
 }
 
 #[test]
+fn no_division_routine_for_bytes() {
+    let asm = assembly(
+        "
+u8 a, b; unsigned w;
+void next(void) { a = (a + 1) % 64; b = (a * 3 + b) / 4; w = (a + b + 1) >> 1; }
+void main(void) { next(); next(); }"
+    );
+    assert!(!asm.contains("__rt_"), "{asm}");
+}
+
+#[test]
 fn the_sequences_of_a_loop() {
     let source = "
 u8 all(const u8 *p, u8 n) { u8 s = 0; do s ^= *p++; while (--n); return s; }

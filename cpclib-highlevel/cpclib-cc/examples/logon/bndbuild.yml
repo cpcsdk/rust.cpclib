@@ -1,0 +1,29 @@
+# The colours are given to have the same pens in the eyes and in the letters
+{% set eyes = "0,1,2,3,6,10,11,13,14,15,16,20,25,26" %}
+
+- tgt: logon.dsk
+  dep: logon.c logo.bin logo.pal eyes.bin eyes.pal font.bin
+  help: Build the disc, for RUN"LOGON
+  cmd: cpcc logon.c -o logon.dsk
+
+- tgt: logon.sna
+  dep: logon.c logo.bin logo.pal eyes.bin eyes.pal font.bin
+  help: Build the snapshot
+  cmd: cpcc logon.c -o logon.sna
+
+- tgt: logo.bin logo.pal
+  dep: assets/logo.png
+  cmd: img2cpc --mode 1 --pens 0,26,20,11 assets/logo.png sprite -o logo.bin -p logo.pal
+
+- tgt: eyes.bin eyes.pal
+  dep: assets/eyes.png
+  cmd: img2cpc --mode 0 --pens {{ eyes }} assets/eyes.png sprite -o eyes.bin -p eyes.pal
+
+- tgt: font.bin
+  dep: assets/font.png
+  cmd: img2cpc --mode 0 --pens {{ eyes }} assets/font.png sprite -o font.bin
+
+- tgt: clean
+  phony: true
+  help: Remove what has been built
+  cmd: -rm logon.dsk logon.sna logon.asm logo.bin logo.pal eyes.bin eyes.pal font.bin

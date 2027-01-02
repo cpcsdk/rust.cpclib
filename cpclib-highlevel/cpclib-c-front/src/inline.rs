@@ -49,7 +49,7 @@ pub(crate) fn expressions(stmt: &Stmt) -> Option<&Expr> {
     }
 }
 
-fn expressions_mut(stmt: &mut Stmt) -> Option<&mut Expr> {
+pub(crate) fn expressions_mut(stmt: &mut Stmt) -> Option<&mut Expr> {
     match stmt {
         Stmt::Expr(e)
         | Stmt::Branch { cond: e, .. }

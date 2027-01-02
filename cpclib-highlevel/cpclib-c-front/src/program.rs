@@ -8,7 +8,7 @@ use cpclib_c_preproc::{Diagnostic, Loc};
 
 use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
-use crate::inline::{Hints, inline_calls};
+use crate::inline::{Hints, expressions_mut, inline_calls};
 use crate::ir::{
     ArgLoc, BinOp, Call, Callee, Cell, Data, Duration, Expr, ExprKind, External, Function,
     Interrupt, Label, Local, Program, Stmt, Sym, Width
@@ -347,6 +347,26 @@ pub(crate) struct Whole {
     pub warnings: Vec<Diagnostic>
 }
 
+fn copies_in(e: &mut Expr) {
+    e.children_mut().into_iter().for_each(copies_in);
+    let ExprKind::Call(call) = &mut e.kind
+    else {
+        return;
+    };
+    if !matches!(&call.callee, Callee::Sym(name) if &**name == "memcpy") {
+        return;
+    }
+    if let [(to, _), (from, _), (size, _)] = call.args.as_mut_slice()
+        && let ExprKind::Const(len @ 1..=0xFFFF) = size.kind
+    {
+        e.kind = ExprKind::Copy {
+            to: Box::new(to.clone()),
+            from: Box::new(from.clone()),
+            len: len as u16
+        };
+    }
+}
+
 impl Whole {
     fn index(&self) -> HashMap<Sym, usize> {
         self.functions
@@ -495,6 +515,7 @@ impl Whole {
             }
         }
         self.warn_without_return();
+        self.copy_in_place();
         let targets = self.targets(&index);
         self.check_machine(&targets)?;
         self.check_recursion(&targets)?;
@@ -510,6 +531,7 @@ impl Whole {
         if evaluate {
             self.inline();
         }
+        self.copy_in_place();
         for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
             remove_unreachable(&mut body.body);
             arguments_before_saving(body);
@@ -517,6 +539,24 @@ impl Whole {
         self.keep_named_variables();
         let warnings = std::mem::take(&mut self.warnings);
         Ok((self.keep_used(&index), warnings))
+    }
+
+    /// A `memcpy` whose size is known is an instruction of the processor, and has a known
+    /// duration. Unless it is a function of the user.
+    fn copy_in_place(&mut self) {
+        let is_theirs = self
+            .functions
+            .iter()
+            .any(|f| &*f.name == "memcpy" && f.body.is_some())
+            || self.asm_texts.iter().any(|text| defines(text, "memcpy"));
+        if is_theirs {
+            return;
+        }
+        for body in self.functions.iter_mut().filter_map(|f| f.body.as_mut()) {
+            for e in body.body.iter_mut().filter_map(expressions_mut) {
+                copies_in(e);
+            }
+        }
     }
 
     /// The variables that some assembly names stay in memory

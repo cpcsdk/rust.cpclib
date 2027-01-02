@@ -291,7 +291,16 @@ fn what_is_surely_a_mistake() {
             "u8 f(u8 x) { switch (x) { case 1: return 1; } }",
             "`f` may end"
         ),
-        ("u8 f(u8 x) { while (1) { if (x) break; } }", "`f` may end")
+        ("u8 f(u8 x) { while (1) { if (x) break; } }", "`f` may end"),
+        (
+            "i32 x = 89 * 4096;",
+            "364544 does not fit in 16 bits: write `L`"
+        ),
+        ("int x = -30000 - 3000;", "-33000 does not fit in 16 bits"),
+        (
+            "i32 x = 2000000000 + 2000000000;",
+            "4000000000 does not fit in 32 bits"
+        )
     ] {
         let said = warnings(&format!("{source} void main(void) {{ }}"));
         assert!(said.contains(expected), "{source}: {said}");
@@ -303,6 +312,7 @@ fn what_is_surely_a_mistake() {
          u8 cases(u8 x) { switch (x) { case 1: return 1; default: return 2; } }
          u8 both(u8 x) { if (x) return 1; else return 2; }
          _Bool close(u8 x, i8 y) { return x >= 0 || x < 256u - 1 || y == -128 || y < 200u || x + 1 == 256; }
+         i32 big = 89L * 4096; u16 turn = 0xFFFF + 1; int last = 181 * 181;
          int main(void) { a += 300; a = a + 1000; }"
     );
     assert_eq!(said, "");

@@ -442,7 +442,38 @@ impl Parser<'_> {
             "|" => BinOp::Or,
             _ => BinOp::Xor
         };
+        if signed {
+            self.warn_overflow(op, &x, &y, loc);
+        }
         Ok(Value::new(ty, bin(op, x, y)))
+    }
+
+    /// `100 * 4096` has 16 bits, even when it goes in a `long`
+    fn warn_overflow(&mut self, op: BinOp, x: &Expr, y: &Expr, loc: Loc) {
+        let (Some(a), Some(b)) = (x.as_const(), y.as_const())
+        else {
+            return;
+        };
+        let (a, b) = (x.width.signed(a), x.width.signed(b));
+        let exact = match op {
+            BinOp::Add => a + b,
+            BinOp::Sub => a - b,
+            BinOp::Mul => a * b,
+            _ => return
+        };
+        let bits = x.width.bits();
+        if x.width.signed(exact as u32) != exact {
+            let advice = if bits == 16 {
+                ": write `L` after a number to have 32 bits"
+            }
+            else {
+                ""
+            };
+            self.front.warnings.push(Diagnostic::new(
+                loc,
+                format!("{exact} does not fit in {bits} bits{advice}")
+            ));
+        }
     }
 
     /// `i < 300` never ends a loop when `i` is a byte

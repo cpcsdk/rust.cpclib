@@ -161,6 +161,37 @@ pub(crate) fn fits(e: &Expr, to: Width) -> bool {
     }
 }
 
+/// A number that the value, without its sign, never exceeds
+fn most(e: &Expr) -> u64 {
+    let any = e.width.biggest() as u64;
+    let half = any / 2;
+    let computed = match &e.kind {
+        Const(v) => *v as u64,
+        ZExt(a) => most(a),
+        Cmp { .. } | And(..) | Or(..) | LNot(_) => 1,
+        Cond(_, a, b) => most(a).max(most(b)),
+        Bin(BinOp::Add, a, b) => most(a) + most(b),
+        Bin(BinOp::Mul, a, b) => most(a).saturating_mul(most(b)),
+        Bin(BinOp::And, a, b) => most(a).min(most(b)),
+        Bin(BinOp::Or | BinOp::Xor, a, b) => (most(a).max(most(b)) + 1).next_power_of_two() - 1,
+        Bin(BinOp::Div { signed }, a, b) if !signed || most(a).max(most(b)) <= half => {
+            most(a) / b.as_const().map_or(1, |b| b.max(1) as u64)
+        },
+        Bin(BinOp::Mod { signed }, a, b) if !signed || most(a).max(most(b)) <= half => {
+            match b.as_const() {
+                Some(b) if b != 0 => most(a).min(b as u64 - 1),
+                _ => most(a)
+            }
+        },
+        Bin(BinOp::Shr { signed }, a, count) if !signed || most(a) <= half => {
+            most(a) >> count.as_const().unwrap_or(0).min(63)
+        },
+        _ => any
+    };
+    // what overflows may be anything
+    if computed > any { any } else { computed }
+}
+
 /// Whether a shift to the right only leaves what `to` can hold
 fn drops(e: &Expr, count: &Expr, to: Width) -> bool {
     count
@@ -328,13 +359,7 @@ pub fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
     let width = a.width;
     let ones = constant(width, -1).as_const().unwrap();
     // without a sign when there cannot be one
-    let positive = |e: &Expr| {
-        match width {
-            Width::B => false,
-            Width::W => fits(e, Width::B),
-            Width::L => fits(e, Width::W)
-        }
-    };
+    let positive = |e: &Expr| most(e) <= width.biggest() as u64 / 2;
     let op = match op {
         Div { signed: true } if positive(&a) && positive(&b) => Div { signed: false },
         Mod { signed: true } if positive(&a) && positive(&b) => Mod { signed: false },
