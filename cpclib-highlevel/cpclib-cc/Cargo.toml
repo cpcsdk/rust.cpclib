@@ -20,6 +20,8 @@ cpclib-disc.workspace = true
 cpclib-c-codegen.workspace = true
 cpclib-c-front.workspace = true
 cpclib-c-preproc.workspace = true
+cpclib-tokens.workspace = true
+cpclib-z80flow.workspace = true
 camino.workspace = true
 clap = { workspace = true, features = ["derive"] }
 codespan-reporting.workspace = true

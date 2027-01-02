@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 use crate::build;
 use crate::eval::simplify;
 use crate::ir::{
-    ArgLoc, Call, Callee, Expr, ExprKind, Function, Label, Local, Reg, RetLoc, Stmt, Sym, Width
+    ArgLoc, Call, Callee, Expr, ExprKind, Function, Label, Local, Reg, RetLoc, Stmt, Sym, Timer,
+    Width
 };
 
 /// A function that can be copied
@@ -73,7 +74,8 @@ fn size_of(body: &[Stmt]) -> usize {
     size
 }
 
-pub(crate) fn called(body: &[Stmt]) -> Vec<Sym> {
+/// The functions that some statements call by their names
+pub fn called(body: &[Stmt]) -> Vec<Sym> {
     let mut names = Vec::new();
     for e in body.iter().filter_map(expressions) {
         e.visit(&mut |e| {
@@ -155,6 +157,7 @@ pub(crate) fn inline_calls(functions: &mut [Function], hints: &[Hints]) {
             && !has_assembly
             && !is_recursive(f)
             && f.interrupt.is_none()
+            && f.nops.is_none()
             && f.locals.iter().all(|l| l.size <= 32)
         {
             let mut calls = false;
@@ -417,7 +420,11 @@ impl Inliner<'_> {
         };
         for stmt in &mut callee.body {
             match stmt {
-                Stmt::Label(l) | Stmt::Jump(l) | Stmt::Branch { target: l, .. } => place(l),
+                Stmt::Label(l)
+                | Stmt::Jump(l)
+                | Stmt::TimerEnd(l)
+                | Stmt::Timer(Timer { id: l, .. })
+                | Stmt::Branch { target: l, .. } => place(l),
                 Stmt::Switch { cases, default, .. } => {
                     cases.iter_mut().for_each(|(_, l)| place(l));
                     place(default);

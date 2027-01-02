@@ -13,6 +13,7 @@ use crate::emit::address;
 use crate::machine::{self, ALL, Arg, Insn, Item, Names, Regs};
 use crate::optimise::{Optimiser, Variable};
 use crate::runtime;
+use crate::timing::{self, Durations, Problem};
 
 struct Generator<'a> {
     function: &'a Function,
@@ -26,13 +27,22 @@ struct Generator<'a> {
     calls_by_pointer: usize
 }
 
+/// What a program that has exact durations needs
+pub(crate) struct Clock<'a> {
+    pub durations: &'a dyn Durations,
+    /// Something that has an exact duration calls the function
+    pub steady: bool
+}
+
 /// A function, once written
 pub(crate) struct Written {
     pub text: String,
     /// The registers it modifies
     pub clobbers: Regs,
     /// Its variables that are not in memory
-    pub gone: HashSet<Sym>
+    pub gone: HashSet<Sym>,
+    /// When it is known, and always the same
+    pub nops: Option<u32>
 }
 
 struct FunctionNames<'a> {
@@ -58,8 +68,9 @@ pub(crate) fn generate(
     sources: &Sources,
     runtime: &mut BTreeSet<&'static str>,
     clobbers: &HashMap<Sym, Regs>,
-    optimised: bool
-) -> Written {
+    optimised: bool,
+    clock: Option<Clock>
+) -> Result<Written, Problem> {
     let mut generator = Generator {
         function,
         neighbours,
@@ -70,14 +81,17 @@ pub(crate) fn generate(
         calls_by_pointer: 0
     };
     generator.function(sources);
+    let mut nb_labels = generator.nb_labels;
     let mut items = generator.items;
     let mut names = FunctionNames {
         function: &function.name,
         variables: Vec::new()
     };
     let mut gone = HashSet::new();
-    if optimised {
+    if optimised || clock.is_some() {
         names.variables = private_variables(function, &mut items);
+    }
+    if optimised {
         let all = names.variables.len();
         let mut optimiser = Optimiser {
             items,
@@ -112,27 +126,36 @@ pub(crate) fn generate(
             .map(|v| Sym::from(&*v.name))
             .collect();
     }
-    let clobbers = items
-        .iter()
-        .map(|item| {
-            match item {
-                Item::Op(op) => op.effects().1,
-                Item::Opaque(_) => ALL,
-                _ => 0
-            }
-        })
-        .fold(0, |all, one| all | one);
+    let mut exact = function.nops.is_some() || items.iter().any(|i| matches!(i, Item::Timer(_)));
+    let mut nops = None;
+    if let Some(Clock { durations, steady }) = clock {
+        timing::adjust(&mut items, function.nops, &mut nb_labels, durations)?;
+        nops = timing::measure(&items, optimised, exact, durations);
+        if steady
+            && nops.is_none()
+            && let Some(same) = timing::steady(&items, &mut nb_labels, durations)
+        {
+            items = same;
+            exact = true;
+            nops = timing::measure(&items, optimised, exact, durations);
+        }
+    }
+    let clobbers = timing::clobbers(&items);
     let name = if function.bank.is_some() {
         banked_name(&function.name)
     }
     else {
         function.name.to_string()
     };
-    Written {
-        text: format!("\n{name}:\n{}", machine::write(&items, &names, optimised)),
+    Ok(Written {
+        text: format!(
+            "\n{name}:\n{}",
+            machine::write(&items, &names, optimised, exact)
+        ),
         clobbers,
-        gone
-    }
+        gone,
+        nops
+    })
 }
 
 /// What is added to the name of a variable of 32 bits for its second word
@@ -571,6 +594,9 @@ impl Generator<'_> {
             },
             Stmt::Takeover => self.call_runtime("__rt_takeover"),
             Stmt::Release => self.call_runtime("__rt_release"),
+            Stmt::Wait(nops) => self.items.push(Item::Wait(*nops)),
+            Stmt::Timer(timer) => self.items.push(Item::Timer(*timer)),
+            Stmt::TimerEnd(id) => self.items.push(Item::TimerEnd(*id)),
             Stmt::Line(_) | Stmt::Label(_) => {}
         }
     }

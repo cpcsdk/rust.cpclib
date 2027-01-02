@@ -76,6 +76,11 @@ impl Parser<'_> {
     }
 
     fn loop_body(&mut self, break_to: Label, continue_to: Label) -> Result<()> {
+        let outside = self.cur().block;
+        if let Some(timer) = self.cur().turn.take() {
+            self.emit(Stmt::Timer(timer));
+            self.enter(BlockKind::Exact);
+        }
         let block = self.cur().block;
         self.cur().loops.push(Loop {
             break_to,
@@ -84,6 +89,70 @@ impl Parser<'_> {
         });
         self.sub_statement()?;
         self.cur().loops.pop();
+        self.cur().block = outside;
+        Ok(())
+    }
+
+    fn enter(&mut self, kind: BlockKind) {
+        let current = self.cur();
+        current.blocks.push(kind);
+        current.block = current.blocks.len();
+    }
+
+    /// Why a jump cannot go from a block to another
+    fn bad_jump(&mut self, from: usize, to: usize) -> &'static str {
+        let blocks = &self.cur().blocks;
+        // the numbers are in the order of the source, so the biggest is the deepest
+        match blocks[from.max(to) - 1] {
+            BlockKind::Exact if from > to => {
+                "this leaves an `__exact` block, whose duration would not be the one given"
+            },
+            BlockKind::Exact => "this enters an `__exact` block after its beginning",
+            BlockKind::Bare if from > to => {
+                "this leaves a `__bare_metal` block without giving the machine back"
+            },
+            BlockKind::Bare => "this enters a `__bare_metal` block without taking the machine"
+        }
+    }
+
+    /// The `(n)` of `__exact` and `__wait`
+    fn duration(&mut self) -> Result<u32> {
+        self.expect("(")?;
+        let loc = self.loc();
+        let nops = self.constant_expression()?;
+        self.expect(")")?;
+        // about 13 frames
+        if !(1..=0x40000).contains(&nops) {
+            return self.error_at(loc, "a duration is a number of nops, from 1 to 262144");
+        }
+        Ok(nops as u32)
+    }
+
+    fn exact(&mut self, loc: Loc) -> Result<()> {
+        let nops = self.duration()?;
+        let id = self.new_label();
+        let turn = ["for", "while", "do"].iter().any(|word| self.is(word));
+        let timer = Timer {
+            id,
+            nops,
+            turn,
+            loc
+        };
+        if turn {
+            self.cur().turn = Some(timer);
+            self.sub_statement()?;
+        }
+        else if self.is("{") {
+            self.emit(Stmt::Timer(timer));
+            let outside = self.cur().block;
+            self.enter(BlockKind::Exact);
+            self.sub_statement()?;
+            self.cur().block = outside;
+        }
+        else {
+            return self.error("`{` or a loop is expected");
+        }
+        self.emit(Stmt::TimerEnd(id));
         Ok(())
     }
 
@@ -202,10 +271,8 @@ impl Parser<'_> {
                     return self.error_at(loc, "there is no loop here");
                 };
                 if target_block != block {
-                    return self.error_at(
-                        loc,
-                        "this leaves a `__bare_metal` block without giving the machine back"
-                    );
+                    let message = self.bad_jump(block, target_block);
+                    return self.error_at(loc, message);
                 }
                 self.emit(Stmt::Jump(target));
             },
@@ -216,11 +283,10 @@ impl Parser<'_> {
                 self.emit(Stmt::Jump(label));
             },
             "return" if token.kind == Kind::Ident => {
-                if self.cur().block != 0 {
-                    return self.error_at(
-                        loc,
-                        "this leaves a `__bare_metal` block without giving the machine back"
-                    );
+                let block = self.cur().block;
+                if block != 0 {
+                    let message = self.bad_jump(block, 0);
+                    return self.error_at(loc, message);
                 }
                 let ret = self.cur().ret.clone();
                 if self.take(";") {
@@ -241,12 +307,13 @@ impl Parser<'_> {
                 }
             },
             "__bare_metal" if token.kind == Kind::Ident => {
-                if self.cur().block != 0 {
+                if self.cur().bare {
                     return self.error_at(loc, "the machine is already yours here");
                 }
+                let outside = self.cur().block;
+                self.enter(BlockKind::Bare);
                 let current = self.cur();
-                current.nb_blocks += 1;
-                current.block = current.nb_blocks;
+                current.bare = true;
                 current.first_block.get_or_insert(loc);
                 self.emit(Stmt::Takeover);
                 if !self.is("{") {
@@ -254,7 +321,15 @@ impl Parser<'_> {
                 }
                 self.sub_statement()?;
                 self.emit(Stmt::Release);
-                self.cur().block = 0;
+                let current = self.cur();
+                current.bare = false;
+                current.block = outside;
+            },
+            "__exact" if token.kind == Kind::Ident => self.exact(loc)?,
+            "__wait" if token.kind == Kind::Ident => {
+                let nops = self.duration()?;
+                self.expect(";")?;
+                self.emit(Stmt::Wait(nops));
             },
             _ => {
                 self.pos -= 1;
@@ -396,12 +471,12 @@ impl Parser<'_> {
         else {
             return self.error_at(token.loc, "there is no `switch` here");
         };
-        if switch.block != block {
-            return self.error_at(
-                token.loc,
-                "this enters a `__bare_metal` block without taking the machine"
-            );
+        let of_switch = switch.block;
+        if of_switch != block {
+            let message = self.bad_jump(of_switch, block);
+            return self.error_at(token.loc, message);
         }
+        let switch = self.cur().switches.last_mut().expect("it was there");
         match value {
             Some((value, loc)) => {
                 let width = switch.ty.width();
@@ -449,12 +524,18 @@ impl Parser<'_> {
                 block,
                 loc: name.loc
             });
-        let (label, already, other_block) = (known.label, known.defined, known.block != block);
+        let (label, already, known_block) = (known.label, known.defined, known.block);
+        let other_block = known_block != block;
         known.defined |= defines;
         if other_block {
+            let deepest = self.cur().blocks[block.max(known_block) - 1];
+            let kind = match deepest {
+                BlockKind::Bare => "a `__bare_metal`",
+                BlockKind::Exact => "an `__exact`"
+            };
             return self.error_at(
                 name.loc,
-                "a `goto` cannot enter or leave a `__bare_metal` block"
+                format!("a `goto` cannot enter or leave {kind} block")
             );
         }
         if defines && already {

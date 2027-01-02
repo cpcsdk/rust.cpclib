@@ -1,7 +1,7 @@
 //! Programs the code generator or the optimiser got wrong, one test for each
 
 mod common;
-use common::{PRELUDE, compile, error, execute_with, run_files, values, with_stack};
+use common::{PRELUDE, compile, error, execute_with, run, run_files, values, with_stack};
 
 /// The assembly source of a program, optimised
 fn assembly(source: &str) -> String {
@@ -189,4 +189,12 @@ mix: push ix : pop bc : ld a,c : xor l : ld c,a : ret\n"
         )
     ]);
     assert_eq!(run.values, [7, 4879]);
+}
+
+#[test]
+fn names_of_registers() {
+    let source = "volatile u8 b = 3; u8 c[3] = {1, 2, 3}; u16 h[2] = {400, 500}, hl = 9, sp = 7;
+        void main(void) { h[b & 1] += c[b - 1] + hl; out(h[1]); out(sp); }";
+    assert!(assembly(source).contains("user_h:"));
+    assert_eq!(run(source).values, [512, 7]);
 }

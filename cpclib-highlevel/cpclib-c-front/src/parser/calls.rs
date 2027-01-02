@@ -93,7 +93,7 @@ impl Parser<'_> {
                 Target::Pointer(func.clone())
             }
         };
-        let in_block = self.cur().block != 0;
+        let in_block = self.cur().bare;
         let site = self.cur().calls.len();
         self.cur().calls.push(CallSite {
             target,

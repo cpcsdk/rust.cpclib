@@ -17,7 +17,7 @@ use cpclib_c_preproc::{Diagnostic, Kind, Loc, Token, decode_char, decode_string,
 use crate::build::*;
 use crate::ir::{
     ArgLoc, BinOp, Call, Callee, Cell, CmpOp, Data, Expr, ExprKind, External, Function, Label,
-    Local, Param, Program, Reg, RetLoc, Stmt, Sym, Width, slot_name
+    Local, Param, Program, Reg, RetLoc, Stmt, Sym, Timer, Width, slot_name
 };
 use crate::program::{CallSite, FuncInfo, Target, Whole};
 use crate::types::*;
@@ -126,6 +126,13 @@ struct NamedLabel {
     loc: Loc
 }
 
+/// What a jump cannot enter or leave
+#[derive(Clone, Copy, PartialEq)]
+enum BlockKind {
+    Bare,
+    Exact
+}
+
 /// The function being read
 struct Current {
     name: Sym,
@@ -137,9 +144,14 @@ struct Current {
     switches: Vec<SwitchCases>,
     labels: HashMap<Rc<str>, NamedLabel>,
     calls: Vec<CallSite>,
-    /// The `__bare_metal` block we are in, 0 for none
+    /// The `__bare_metal` or `__exact` block we are in, 0 for none
     block: usize,
-    nb_blocks: usize,
+    /// All of them, by number
+    blocks: Vec<BlockKind>,
+    /// In a `__bare_metal` block
+    bare: bool,
+    /// The duration of each turn of the loop that comes
+    turn: Option<Timer>,
     first_block: Option<Loc>,
     /// Temporaries used by the current statement
     temporaries: usize,
@@ -577,10 +589,12 @@ fn is_keyword(name: &str) -> bool {
             | "__bare_metal"
             | "__clobbers"
             | "__compile_time"
+            | "__exact"
             | "__firmware"
             | "__interrupt"
             | "__nops"
             | "__reg"
             | "__returns"
+            | "__wait"
     ) || UNSUPPORTED_TYPES.contains(&name)
 }

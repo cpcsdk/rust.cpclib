@@ -3,7 +3,7 @@
 
 pub mod build;
 mod eval;
-mod inline;
+pub mod inline;
 pub mod ir;
 mod parser;
 pub mod program;

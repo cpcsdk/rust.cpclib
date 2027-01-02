@@ -299,7 +299,25 @@ pub enum Stmt {
     Asm(Rc<str>),
     /// The machine is taken from the firmware, and given back
     Takeover,
-    Release
+    Release,
+    /// This number of nops, and nothing else
+    Wait(u32),
+    /// What follows has an exact duration
+    Timer(Timer),
+    /// The end of the [`Timer`] of this name
+    TimerEnd(Label)
+}
+
+/// A part of a function whose duration is given
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timer {
+    /// Its name, among the labels of the function
+    pub id: Label,
+    pub nops: u32,
+    /// The duration of each turn of a loop, which comes back here. Otherwise, the one of
+    /// what is before the end.
+    pub turn: bool,
+    pub loc: Loc
 }
 
 /// A byte of an initialised variable
@@ -363,7 +381,9 @@ pub struct Function {
     pub reenters_by_pointer: bool,
     /// The bank of the extended memory it is in
     pub bank: Option<u8>,
-    pub interrupt: Option<Interrupt>
+    pub interrupt: Option<Interrupt>,
+    /// How long it lasts, without its `ret`
+    pub nops: Option<u32>
 }
 
 impl Function {
@@ -386,8 +406,9 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub data: Vec<Data>,
     pub asm_files: Vec<Rc<str>>,
-    /// Functions whose duration has to be checked
-    pub durations: Vec<(Sym, u32)>,
+    /// The functions written in assembly whose duration is given, and their address when
+    /// they are already in memory
+    pub durations: Vec<(Sym, Option<u16>, u32)>,
     /// What is used but defined nowhere in the C files
     pub externals: Vec<External>
 }

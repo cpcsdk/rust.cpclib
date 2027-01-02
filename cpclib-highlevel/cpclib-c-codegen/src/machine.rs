@@ -3,7 +3,9 @@
 
 use std::fmt::Write;
 
-use cpclib_c_front::ir::Label;
+use cpclib_c_front::ir::{Label, Timer};
+
+use crate::timing;
 
 /// A set of registers
 pub(crate) type Regs = u16;
@@ -152,7 +154,12 @@ pub(crate) enum Item {
     /// A line for the assembler, that changes nothing
     Mark(String),
     /// What we know nothing of
-    Opaque(String)
+    Opaque(String),
+    /// A number of nops, during which nothing changes
+    Wait(u32),
+    /// What is between them has a duration
+    Timer(Timer),
+    TimerEnd(Label)
 }
 
 const OPS: &[&str] = &[
@@ -376,6 +383,8 @@ impl Insn {
             ("ld", [to, _]) if to.is_memory() => 6,
             ("ld", [_, Arg::Imm(_)]) => 3,
             ("ld", _) => 2,
+            ("push", [Arg::P(Pair::IX | Pair::IY)]) => 5,
+            ("pop", [Arg::P(Pair::IX | Pair::IY)]) => 4,
             ("push", _) => 4,
             ("inc" | "dec", [Arg::P(_)]) => 2,
             ("inc" | "dec", [at]) if !at.is_reg() => 3,
@@ -436,7 +445,7 @@ fn show(arg: &Arg, names: &impl Names) -> String {
 }
 
 /// The jumps that are near enough for `jr`, which is never slower on a CPC
-fn short_jumps(items: &[Item]) -> Vec<bool> {
+pub(crate) fn short_jumps(items: &[Item]) -> Vec<bool> {
     let mut short = vec![false; items.len()];
     loop {
         // what we know nothing of is too long for any `jr`
@@ -448,6 +457,7 @@ fn short_jumps(items: &[Item]) -> Vec<bool> {
                 Item::Op(op) if op.op == "djnz" => 4 - 2 * short[i] as i64,
                 Item::Op(op) => op.size() as i64 - short[i] as i64,
                 Item::Opaque(_) => 1000,
+                Item::Wait(nops) => timing::wait(*nops).1 as i64,
                 _ => 0
             };
         }
@@ -479,15 +489,21 @@ fn short_jumps(items: &[Item]) -> Vec<bool> {
     }
 }
 
-/// The BASM source
-pub(crate) fn write(items: &[Item], names: &impl Names, optimised: bool) -> String {
+/// The BASM source. In a function that is `exact`, a conditional jump has to last the same
+/// when it jumps and when it does not: this is `jp`.
+pub(crate) fn write(items: &[Item], names: &impl Names, optimised: bool, exact: bool) -> String {
     let mut out = String::new();
-    let short = if optimised {
+    let mut short = if optimised {
         short_jumps(items)
     }
     else {
         vec![false; items.len()]
     };
+    if exact {
+        for (item, short) in items.iter().zip(&mut short) {
+            *short &= matches!(item, Item::Op(op) if op.is_final());
+        }
+    }
     let mut note = None;
     for (item, short) in items.iter().zip(short) {
         let insn = match item {
@@ -510,6 +526,19 @@ pub(crate) fn write(items: &[Item], names: &impl Names, optimised: bool) -> Stri
                 out.push_str(text);
                 continue;
             },
+            Item::Wait(nops) => {
+                let _ = writeln!(out, "    ; wait {nops} nops");
+                for line in timing::wait(*nops).0 {
+                    let _ = writeln!(out, "    {line}");
+                }
+                continue;
+            },
+            Item::Timer(timer) => {
+                let what = if timer.turn { "each turn: " } else { "" };
+                let _ = writeln!(out, "    ; {what}{} nops", timer.nops);
+                continue;
+            },
+            Item::TimerEnd(_) => continue,
             Item::Op(insn) => insn
         };
         let mut args: Vec<String> = insn.args.iter().map(|a| show(a, names)).collect();

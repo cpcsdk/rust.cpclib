@@ -869,6 +869,8 @@ impl Whole {
                 references(std::slice::from_ref(stmt), &mut used);
                 for name in used {
                     if let Some(other) = data.get(name.as_str()).filter(|other| **other != bank) {
+                        // the name it has in C
+                        let name = name.strip_prefix("user_").unwrap_or(&name);
                         return Err(Diagnostic::new(
                             line,
                             format!(
@@ -1061,8 +1063,13 @@ impl Whole {
         let durations = self
             .functions
             .iter()
-            .filter(|f| used.contains(&*f.name))
-            .filter_map(|f| f.ty.attributes.nops.map(|n| (f.name.clone(), n)))
+            .filter(|f| f.body.is_none())
+            // nothing refers to the name of what is at an address
+            .filter(|f| used.contains(&*f.name) || f.ty.attributes.at.is_some())
+            .filter_map(|f| {
+                let attributes = &f.ty.attributes;
+                attributes.nops.map(|n| (f.name.clone(), attributes.at, n))
+            })
             .collect();
         Program {
             functions: self
