@@ -37,6 +37,7 @@ const ALL_COMMANDS: &[&[&str]] = &[
     task::FANTAMS_CMDS,
     task::ASMFMT_CMDS,
     task::BASMOPT_CMDS,
+    task::CPCC_CMDS,
     task::BASM_CMDS,
     task::ORGAMS_CMDS,
     task::RASM_CMDS,

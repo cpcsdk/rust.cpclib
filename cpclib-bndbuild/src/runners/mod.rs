@@ -12,6 +12,7 @@ pub mod ay;
 pub mod basmdoc;
 pub mod basmopt;
 pub mod bndbuild;
+pub mod cpcc;
 
 #[cfg(feature = "tape")]
 pub mod cdt;
@@ -20,7 +21,6 @@ pub mod cprcli;
 pub mod crocli;
 pub mod crunch;
 pub mod csl;
-pub mod zik2cpc;
 pub mod disassembler;
 pub mod disc;
 pub mod echo;
@@ -35,3 +35,4 @@ pub mod locomotive;
 pub mod snapshot;
 pub mod tracker;
 pub mod xfer;
+pub mod zik2cpc;

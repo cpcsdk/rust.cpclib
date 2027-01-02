@@ -8,10 +8,10 @@ mod emit;
 mod function;
 pub mod runtime;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
-use cpclib_c_front::ir::{Cell, Data, Program};
+use cpclib_c_front::ir::{Cell, Data, Function, Program};
 use cpclib_c_preproc::Sources;
 use emit::Emitter;
 
@@ -27,7 +27,26 @@ pub enum Start {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub org: u16,
-    pub start: Start
+    pub start: Start,
+    /// The firmware is in the middle of something: give the program the ROMs as
+    /// `RUN"` does
+    pub disconnect_roms: bool,
+    /// The program has to load its banks: their files are this name and the number
+    /// of the bank
+    pub bank_files: Option<String>
+}
+
+/// The name of the file of a bank
+pub fn bank_file(name: &str, bank: u8) -> String {
+    format!("{name}.{bank:02X}")
+}
+
+/// What goes in a bank of the extended memory, seen in #4000-#7fff
+#[derive(Clone, Debug)]
+pub struct Bank {
+    pub number: u8,
+    pub code: String,
+    pub data: String
 }
 
 /// The source, cut where the peephole optimiser has to stop
@@ -36,7 +55,8 @@ pub struct Output {
     /// Code that comes from C
     pub code: String,
     /// Runtime, data and the files of the user
-    pub rest: String
+    pub rest: String,
+    pub banks: Vec<Bank>
 }
 
 fn label(data: &Data) -> String {
@@ -44,6 +64,9 @@ fn label(data: &Data) -> String {
 }
 
 fn write_data(out: &mut String, data: &Data) {
+    if let Some(align) = data.align {
+        let _ = writeln!(out, "    align {align}");
+    }
     out.push_str(&label(data));
     let Some(cells) = &data.cells
     else {
@@ -83,6 +106,47 @@ fn write_data(out: &mut String, data: &Data) {
     }
 }
 
+/// The aligned ones come last, the biggest first, to lose less memory
+fn write_all_data<'a>(out: &mut String, data: impl Iterator<Item = &'a Data>) {
+    let mut data: Vec<&Data> = data.collect();
+    data.sort_by_key(|d| {
+        match d.align {
+            None => (0, 0),
+            Some(align) => (1, u16::MAX - align)
+        }
+    });
+    for data in data {
+        write_data(out, data);
+    }
+}
+
+/// What the rest of the program calls instead of a function that is in a bank. The
+/// arguments and the result are kept.
+fn write_bank_switch(out: &mut String, function: &Function, bank: u8) {
+    let name = &function.name;
+    let _ = write!(
+        out,
+        "{name}:
+    ld ({name}.__keep),a
+    ld a,(__rt_bank)
+    push af
+    push bc
+    ld a,#{bank:02x}
+    call __rt_set_bank
+    pop bc
+    ld a,({name}.__keep)
+    call {}
+    ld ({name}.__keep),a
+    pop af
+    call __rt_set_bank
+    ld a,({name}.__keep)
+    ret
+{name}.__keep: db 0
+",
+        function::banked_name(name)
+    );
+}
+
 /// Write the whole program
 pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Output {
     let mut runtime: BTreeSet<&'static str> = BTreeSet::new();
@@ -95,6 +159,45 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
         .iter()
         .any(|f| &*f.name == "main" && f.bare);
     start.raw("__start:");
+    let mut banks: BTreeMap<u8, Bank> = BTreeMap::new();
+    for number in program
+        .functions
+        .iter()
+        .filter_map(|f| f.bank)
+        .chain(program.data.iter().filter_map(|d| d.bank))
+    {
+        banks.entry(number).or_insert_with(|| {
+            Bank {
+                number,
+                code: String::new(),
+                data: String::new()
+            }
+        });
+    }
+    if options.disconnect_roms {
+        start.op("call #b903 ; KL_U_ROM_DISABLE");
+        start.op("call #b909 ; KL_L_ROM_DISABLE");
+    }
+    let mut names = String::new();
+    if let Some(name) = &options.bank_files
+        && !banks.is_empty()
+    {
+        runtime.extend(["__rt_set_bank", "__rt_load", "__rt_missing"]);
+        for number in banks.keys() {
+            start.op(format!("ld a,#{number:02x}"));
+            start.op("call __rt_set_bank");
+            start.op(format!("ld hl,__rt_bank_{number:02x}"));
+            start.op("ld de,#4000");
+            start.op("call __rt_load");
+            start.op("ld a,h");
+            start.op("or l");
+            start.op("jp z,__rt_missing");
+            let file = bank_file(name, *number);
+            let _ = writeln!(names, "__rt_bank_{number:02x}: db \"{file}\", 0");
+        }
+        start.op("ld a,#c0");
+        start.op("call __rt_set_bank");
+    }
     if main_is_bare {
         start.op("call __rt_own_machine");
         runtime.insert("__rt_own_machine");
@@ -110,18 +213,38 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
     code.push_str(&start.text);
 
     for function in &program.functions {
-        code.push_str(&function::generate(function, sources, &mut runtime));
+        let neighbours: HashSet<_> = program
+            .functions
+            .iter()
+            .filter(|f| f.bank.is_some() && f.bank == function.bank)
+            .map(|f| f.name.clone())
+            .collect();
+        let text = function::generate(function, &neighbours, sources, &mut runtime);
+        match function.bank {
+            Some(bank) => banks.get_mut(&bank).unwrap().code.push_str(&text),
+            None => code.push_str(&text)
+        }
     }
 
-    let mut rest = String::new();
+    let mut rest = names;
+    for function in &program.functions {
+        if let Some(bank) = function.bank {
+            runtime.insert("__rt_set_bank");
+            write_bank_switch(&mut rest, function, bank);
+        }
+    }
     for external in &program.externals {
-        if let Some(routine) = runtime::get(&external.name) {
+        if let Some(routine) = runtime::get(&external.name)
+            && (external.firmware || !routine.firmware)
+        {
             runtime.insert(routine.name);
         }
     }
     rest.push_str(&runtime::source(&runtime));
-    for data in &program.data {
-        write_data(&mut rest, data);
+    write_all_data(&mut rest, program.data.iter().filter(|d| d.bank.is_none()));
+    for bank in banks.values_mut() {
+        let data = program.data.iter().filter(|d| d.bank == Some(bank.number));
+        write_all_data(&mut bank.data, data);
     }
     for function in &program.functions {
         rest.push_str(&function::variables(function));
@@ -136,5 +259,9 @@ pub fn generate(program: &Program, sources: &Sources, options: &Options) -> Outp
              nops as its declaration says\""
         );
     }
-    Output { code, rest }
+    Output {
+        code,
+        rest,
+        banks: banks.into_values().collect()
+    }
 }

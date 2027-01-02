@@ -9,8 +9,8 @@ use cpclib_c_preproc::{Diagnostic, Loc};
 use crate::build;
 use crate::eval::{Access, Evaluator, replace_calls};
 use crate::ir::{
-    BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Label, Local, Program,
-    Stmt, Sym, Width
+    BinOp, Call, Callee, Cell, Data, Expr, ExprKind, External, Function, Interrupt, Label, Local,
+    Program, Stmt, Sym, Width
 };
 use crate::types::FuncType;
 
@@ -144,6 +144,7 @@ fn escaping_local(function: &Function) -> Option<(Loc, String)> {
             ExprKind::Addr(sym, _) => sym.strip_prefix(prefix).map(str::to_owned),
             ExprKind::Load(a) => place(a, prefix),
             ExprKind::Assign(to, v) => place(to, prefix).or_else(|| value(v, prefix)),
+            ExprKind::Copy { to, from, .. } => place(to, prefix).or_else(|| place(from, prefix)),
             ExprKind::Neg(a)
             | ExprKind::Not(a)
             | ExprKind::SExt(a)
@@ -446,6 +447,8 @@ impl Whole {
         let targets = self.targets(&index);
         self.check_machine(&targets)?;
         self.check_recursion(&targets)?;
+        self.check_banks(&targets)?;
+        self.check_interrupts(&targets, &index)?;
         self.run_compile_time()?;
         if evaluate {
             self.evaluate_calls();
@@ -688,6 +691,173 @@ impl Whole {
         Ok(())
     }
 
+    /// A bank is only there when it is connected
+    fn check_banks(&mut self, targets: &[Vec<Vec<usize>>]) -> Result<()> {
+        let data: HashMap<Sym, u8> = self
+            .data
+            .iter()
+            .filter_map(|d| d.bank.map(|bank| (d.sym.clone(), bank)))
+            .collect();
+        for (i, f) in self.functions.iter().enumerate() {
+            let bank = f.ty.attributes.bank;
+            for (call, callees) in f.calls.iter().zip(&targets[i]) {
+                for callee in callees.iter().map(|c| &self.functions[*c]) {
+                    if callee.body.is_some() {
+                        continue;
+                    }
+                    if callee.ty.attributes.bank.is_some() {
+                        return Err(Diagnostic::new(
+                            call.loc,
+                            format!(
+                                "`{}` is not written in C: `__bank` cannot place it",
+                                callee.c_name
+                            )
+                        )
+                        .note(callee.loc, "here"));
+                    }
+                    if bank.is_some() && &*callee.c_name == "set_bank" {
+                        return Err(Diagnostic::new(
+                            call.loc,
+                            format!("`{}` is in a bank: it would remove itself", f.c_name)
+                        ));
+                    }
+                }
+            }
+            let (Some(bank), Some(body)) = (bank, &f.body)
+            else {
+                continue;
+            };
+            let mut line = f.loc;
+            for stmt in &body.body {
+                if let Stmt::Line(loc) = stmt {
+                    line = *loc;
+                }
+                let mut used = Vec::new();
+                references(std::slice::from_ref(stmt), &mut used);
+                for name in used {
+                    if let Some(other) = data.get(name.as_str()).filter(|other| **other != bank) {
+                        return Err(Diagnostic::new(
+                            line,
+                            format!(
+                                "`{name}` is in the bank 0x{other:02X}, and `{}` in the bank \
+                                 0x{bank:02X}: only one of them can be there",
+                                f.c_name
+                            )
+                        ));
+                    }
+                }
+            }
+        }
+        for f in &mut self.functions {
+            if let Some(body) = &mut f.body {
+                body.bank = f.ty.attributes.bank;
+            }
+        }
+        Ok(())
+    }
+
+    /// The variables of a function are static: an interrupt must not use a function
+    /// that it may have interrupted
+    fn check_interrupts(
+        &mut self,
+        targets: &[Vec<Vec<usize>>],
+        index: &HashMap<Sym, usize>
+    ) -> Result<()> {
+        // the functions whose name is in some assembly
+        let named = |text: &str| -> Vec<usize> {
+            words(text)
+                .filter_map(|w| index.get(w).copied())
+                .filter(|i| !self.functions[*i].ty.attributes.interrupt)
+                .collect()
+        };
+        // what is reached, and the place that does it
+        let reach = |roots: Vec<usize>| -> HashMap<usize, Loc> {
+            let mut reached: HashMap<usize, Loc> = HashMap::new();
+            let mut queue: VecDeque<(usize, Loc)> = roots
+                .into_iter()
+                .map(|i| (i, self.functions[i].loc))
+                .collect();
+            while let Some((i, loc)) = queue.pop_front() {
+                if reached.contains_key(&i) {
+                    continue;
+                }
+                reached.insert(i, loc);
+                let f = &self.functions[i];
+                for (call, callees) in f.calls.iter().zip(&targets[i]) {
+                    queue.extend(callees.iter().map(|c| (*c, call.loc)));
+                }
+                for stmt in f.body.iter().flat_map(|b| &b.body) {
+                    if let Stmt::Asm(text) = stmt {
+                        queue.extend(named(text).into_iter().map(|c| (c, f.loc)));
+                    }
+                }
+            }
+            reached
+        };
+        let handlers: Vec<usize> = (0..self.functions.len())
+            .filter(|i| {
+                let f = &self.functions[*i];
+                f.ty.attributes.interrupt && f.body.is_some()
+            })
+            .collect();
+        if handlers.is_empty() {
+            return Ok(());
+        }
+        let mut roots = vec![index["main"]];
+        for text in &self.asm_texts {
+            roots.extend(named(text));
+        }
+        let normal = reach(roots);
+        let mut found = Vec::new();
+        for handler in handlers {
+            let reached = reach(vec![handler]);
+            let mut shared: Vec<usize> = reached
+                .keys()
+                .copied()
+                .filter(|i| normal.contains_key(i))
+                .filter(|i| {
+                    let f = &self.functions[*i];
+                    f.body
+                        .as_ref()
+                        .is_some_and(|b| !b.locals.is_empty() || b.bank.is_some())
+                })
+                .collect();
+            shared.sort_unstable();
+            if let Some(i) = shared.first() {
+                let name = &self.functions[*i].c_name;
+                return Err(Diagnostic::new(
+                    reached[i],
+                    format!(
+                        "`{name}` is used by the interrupt `{}` and by the rest of the program",
+                        self.functions[handler].c_name
+                    )
+                )
+                .note(
+                    normal[i],
+                    format!("its variables are static: an interrupt of `{name}` would change them")
+                ));
+            }
+            let saves_index = reached.keys().any(|i| {
+                let f = &self.functions[*i];
+                let clobbers = &f.ty.attributes.clobbers;
+                match &f.body {
+                    Some(body) => body.body.iter().any(|s| matches!(s, Stmt::Asm(_))),
+                    None => {
+                        clobbers.is_empty()
+                            || clobbers
+                                .iter()
+                                .any(|r| r.to_ascii_lowercase().starts_with('i'))
+                    },
+                }
+            });
+            found.push((handler, Interrupt { saves_index }));
+        }
+        for (i, interrupt) in found {
+            self.functions[i].body.as_mut().unwrap().interrupt = Some(interrupt);
+        }
+        Ok(())
+    }
+
     /// Only what `main` or the assembly may reach
     fn keep_used(self, index: &HashMap<Sym, usize>) -> Program {
         let data_index: HashMap<Sym, usize> = self
@@ -716,7 +886,8 @@ impl Whole {
                         externals.push(External {
                             name: f.name.clone(),
                             c_name: f.c_name.clone(),
-                            loc: f.loc
+                            loc: f.loc,
+                            firmware: f.ty.attributes.firmware
                         });
                     }
                 }

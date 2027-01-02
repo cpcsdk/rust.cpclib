@@ -2377,6 +2377,7 @@ dependencies = [
  "cpclib-basmopt",
  "cpclib-bdasm",
  "cpclib-catalog",
+ "cpclib-cc",
  "cpclib-common",
  "cpclib-cpr",
  "cpclib-cprcli",

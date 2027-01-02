@@ -51,7 +51,15 @@ fn parse_address(text: &str) -> Result<u16, String> {
     .map_err(|_| "this is not a 16-bit address".to_owned())
 }
 
-pub fn run(args: Args) -> Result<(), Error> {
+/// What a command has to say
+#[derive(Debug, Default)]
+pub struct Said {
+    pub output: String,
+    pub warnings: Vec<String>
+}
+
+/// Do what the command line asks, without printing anything
+pub fn execute(args: Args, colour: bool) -> Result<Said, Error> {
     let options = Options {
         inputs: args.inputs,
         include_dirs: args.include_dirs,
@@ -59,15 +67,25 @@ pub fn run(args: Args) -> Result<(), Error> {
         org: args.org,
         optimise: !args.no_opt,
         evaluate: !args.no_opt,
-        colour: std::io::stderr().is_terminal()
+        colour
     };
     if args.preprocess {
-        print!("{}", preprocess_only(&options)?);
-        return Ok(());
+        return Ok(Said {
+            output: preprocess_only(&options)?,
+            warnings: Vec::new()
+        });
     }
     let output = args.output.expect("clap has checked it");
-    let report = build(&options, &output)?;
-    for warning in report.warnings {
+    Ok(Said {
+        output: String::new(),
+        warnings: build(&options, &output)?.warnings
+    })
+}
+
+pub fn run(args: Args) -> Result<(), Error> {
+    let said = execute(args, std::io::stderr().is_terminal())?;
+    print!("{}", said.output);
+    for warning in said.warnings {
         eprint!("{warning}");
     }
     Ok(())

@@ -48,10 +48,29 @@ pub struct Attributes {
     pub bare: bool,
     /// Run while compiling
     pub compile_time: bool,
+    /// Called by the interrupts, and by nothing else
+    pub interrupt: bool,
+    /// In the extended memory
+    pub bank: Option<u8>,
+    pub align: Option<u16>,
     pub at: Option<u16>,
     pub nops: Option<u32>,
     pub returns: Option<RetLoc>,
     pub clobbers: Vec<Rc<str>>
+}
+
+impl Attributes {
+    /// What is said in two places about the same thing
+    pub fn add(&mut self, other: &Self) {
+        self.firmware |= other.firmware;
+        self.bare |= other.bare;
+        self.compile_time |= other.compile_time;
+        self.interrupt |= other.interrupt;
+        self.bank = self.bank.or(other.bank);
+        self.align = self.align.max(other.align);
+        self.at = self.at.or(other.at);
+        self.nops = self.nops.or(other.nops);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +91,7 @@ impl PartialEq for FuncType {
                 .zip(&other.params)
                 .all(|(a, b)| a.ty == b.ty && a.reg == b.reg)
             && self.return_location() == other.return_location()
+            && self.attributes.interrupt == other.attributes.interrupt
     }
 }
 

@@ -9,6 +9,8 @@ the lines of C as comments, and C and assembly use each other's labels.
 cargo run -p cpclib-cc -- main.c other.c -o demo.sna     # or .dsk, .bin, .asm
 ```
 
+In a `bndbuild` project, it is a task: `cmd: cpcc main.c -o demo.sna`.
+
 The assembly source has the name of the output with `.asm`: a file of yours is never
 overwritten, and a disc that exists keeps its other files.
 
@@ -63,6 +65,61 @@ compilation error that shows the chain of calls. So is calling a `__bare`
 function while it runs. Assembly routines are trusted: declare them `__firmware`
 or `__bare` when they need one or the other.
 
+### Interrupts
+
+```c
+#include <cpc/hardware.h>
+
+__interrupt void tick(void) { ticks++; }        // saves AF, BC, DE and HL
+
+__bare_metal {
+    set_interrupt(tick);                        // 300 times per second
+    effect();
+}                                               // the firmware has its own again
+```
+
+IX and IY are also saved when the function runs some assembly. The other registers
+(`AF'`, `BC'`, `DE'`, `HL'`) never are: C does not use them, your assembly may. As
+variables are static, a function used both by an interrupt and by the rest of the
+program is refused, when it has variables. What an assembly file calls by itself during
+an interrupt is not seen.
+
+## Files
+
+```c
+#include <cpc/files.h>
+
+u16 size = load_file("LEVEL1.BIN", buffer);     // 0 when it is not possible
+bool done = save_file("SCORES.DAT", scores, sizeof scores);
+```
+
+AMSDOS does it, so the firmware has to be there; it is initialised again when `RUN"` has
+removed it. A file to load needs its AMSDOS header, which gives its size: the files made
+by BASM have one.
+
+With `-D OWN_LOADER`, the same two functions are yours, in C or in assembly, and can be
+called without the firmware. The build fails if you have not written one that is used.
+
+## Extended memory, alignment
+
+```c
+__align(256) static u8 sinus[256];
+
+__bank(0xC4) static const u8 map[8192] = {...};
+__bank(0xC4) void draw_map(u8 x) { ... map[i] ... }
+```
+
+What is in a `__bank` (`0xC4` to `0xC7` on a 6128) is at `0x4000`-`0x7FFF` when this bank
+is connected. Calling a function connects its bank, and puts the previous one back:
+`draw_map(3)` can be called from anywhere. To use the variables of a bank from a function
+that is not in it, connect the bank with `set_bank(0xC4)`, and give back the value it
+returns when you have finished.
+
+The rest of the program must not be in `0x4000`-`0x7FFF`: compile with `--org 0x8000`, or
+let it end before `0x4000`; BASM verifies it. A snapshot contains the banks. On a disc,
+they are files beside the program (`GAME.C4`) that it loads when it starts. Local variables
+and strings always stay in the central memory.
+
 ## What goes in the program
 
 Functions, variables, strings and runtime routines that nothing reaches from
@@ -98,15 +155,13 @@ the evaluation of ordinary calls, not these functions.
 ## What is not supported
 
 `long`, floating-point numbers, bit-fields, variadic functions, and structures
-given, returned or assigned by value (give their address). `int` has 16 bits and
-`char` has no sign. Loading and saving files from C comes with the next milestone;
-until then, call your assembly routine.
+given to a function or returned by value (give their address). `int` has 16 bits and
+`char` has no sign.
 
 - Local variables have fixed addresses, which is fast on a Z80. Recursion works
   (they are saved around the calls), except when the address of a local variable
-  is taken: this is refused. A C function must not be called by an interrupt, nor by
-  an assembly routine that it has called, while it is already running: the compiler
-  does not see that.
+  is taken: this is refused. A C function must not be called by an assembly routine
+  that it has called, while it is already running: the compiler does not see that.
 - `const` is not enforced, and `volatile` is ignored: every access written in C is
   done, except a value that is read and not used.
 - The compiler stops at the first error.
@@ -115,6 +170,6 @@ until then, call your assembly routine.
 
 ```sh
 cargo test -p cpclib-cc                          # run on a simulated Z80
-CPCLIB_BEMU=/path/to/bemu cargo test -p cpclib-cc --test examples
+CPCLIB_BEMU=/path/to/bemu cargo test -p cpclib-cc --test examples --test machine
 CPCC_SEEDS=20 cargo test -p cpclib-cc --test differential   # more random programs
 ```

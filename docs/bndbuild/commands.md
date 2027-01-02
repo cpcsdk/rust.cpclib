@@ -299,6 +299,19 @@ asm -a rasm main.asm -o main.bin -I src -D DEBUG --sym main.sym
 asm main.asm -o main.sna --snapshot -- --case-insensitive
 ```
 
+### C compiler (cpcc)
+
+Compiles C files, and the assembly files they include, to a snapshot, a disc, a
+binary or a BASM source: the extension of the output says which one.
+
+```yaml
+- tgt: game.sna
+  dep: game.c music.asm
+  cmd: cpcc game.c -o game.sna
+```
+
+See `cpclib-highlevel/README.md` for the language.
+
 ### Assembler: BASM (basm)
 
 **Standalone:** Available as `basm` binary. For complete documentation, see [BASM Documentation](../../basm).

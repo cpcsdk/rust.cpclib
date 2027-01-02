@@ -8,12 +8,16 @@ use std::collections::BTreeSet;
 pub struct Routine {
     pub name: &'static str,
     pub needs: &'static [&'static str],
+    /// Only for what is declared `__firmware`: the same name without it is another
+    /// routine, that the user gives
+    pub firmware: bool,
     pub source: &'static str
 }
 
 const ROUTINES: &[Routine] = &[
     Routine {
         name: "__rt_takeover",
+        firmware: false,
         needs: &["__rt_own_machine"],
         source: "\
 ; Takes the machine from the firmware. What it cannot live without is kept: its
@@ -40,6 +44,7 @@ __rt_fw_af: defs 2
     },
     Routine {
         name: "__rt_release",
+        firmware: false,
         needs: &["__rt_takeover"],
         source: "\
 ; Gives the machine back to the firmware
@@ -65,12 +70,20 @@ __rt_release:
     },
     Routine {
         name: "__rt_own_machine",
+        firmware: false,
         needs: &[],
         source: "\
-; An interrupt does nothing but return
+; An interrupt does nothing but return. The ROMs are disconnected: the interrupts
+; would be those of the lower one.
 __rt_own_machine:
     di
     im 1
+    exx
+    ld a,c ; the mode and the ROMs the firmware has chosen
+    exx
+    or #0c
+    ld b,#7f
+    out (c),a
     ld hl,#c9fb
     ld (#0038),hl
     ei
@@ -79,6 +92,7 @@ __rt_own_machine:
     },
     Routine {
         name: "__rt_mul16",
+        firmware: false,
         needs: &[],
         source: "\
 ; hl = hl * de, whatever the signs
@@ -101,6 +115,7 @@ __rt_mul16:
     },
     Routine {
         name: "__rt_mul8",
+        firmware: false,
         needs: &[],
         source: "\
 ; a = a * c
@@ -120,6 +135,7 @@ __rt_mul8:
     },
     Routine {
         name: "__rt_divu16",
+        firmware: false,
         needs: &[],
         source: "\
 ; hl = hl / de, de = hl % de
@@ -153,6 +169,7 @@ __rt_divu16:
     },
     Routine {
         name: "__rt_divs16",
+        firmware: false,
         needs: &["__rt_divu16", "__rt_neg16"],
         source: "\
 ; hl = hl / de, de = hl % de, the remainder having the sign of hl
@@ -182,6 +199,7 @@ __rt_divs16:
     },
     Routine {
         name: "__rt_neg16",
+        firmware: false,
         needs: &[],
         source: "\
 ; hl = -hl
@@ -197,6 +215,7 @@ __rt_neg16:
     },
     Routine {
         name: "__rt_divu8",
+        firmware: false,
         needs: &[],
         source: "\
 ; a = a / c, b = a % c
@@ -222,6 +241,7 @@ __rt_divu8:
     },
     Routine {
         name: "__rt_shl16",
+        firmware: false,
         needs: &[],
         source: "\
 ; hl = hl << a
@@ -237,6 +257,7 @@ __rt_shl16:
     },
     Routine {
         name: "__rt_shru16",
+        firmware: false,
         needs: &[],
         source: "\
 ; hl = hl >> a, without sign
@@ -253,6 +274,7 @@ __rt_shru16:
     },
     Routine {
         name: "__rt_shrs16",
+        firmware: false,
         needs: &[],
         source: "\
 ; hl = hl >> a, with its sign
@@ -269,6 +291,7 @@ __rt_shrs16:
     },
     Routine {
         name: "__rt_putchar",
+        firmware: true,
         needs: &[],
         source: "\
 ; a = the character, also returned in hl
@@ -285,11 +308,13 @@ __rt_putchar:
     },
     Routine {
         name: "putchar",
+        firmware: true,
         needs: &["__rt_putchar"],
         source: "putchar equ __rt_putchar\n"
     },
     Routine {
         name: "puts",
+        firmware: true,
         needs: &["__rt_putchar"],
         source: "\
 ; hl = a string that ends by 0
@@ -308,7 +333,224 @@ puts:
 "
     },
     Routine {
+        name: "set_interrupt",
+        firmware: false,
+        needs: &[],
+        source: "\
+; hl = what the interrupts call, or 0 when they have nothing to do
+set_interrupt:
+    di
+    ld a,h
+    or l
+    jr nz,.handler
+    ld hl,#c9fb
+    ld (#0038),hl
+    ei
+    ret
+.handler:
+    ld a,#c3
+    ld (#0038),a
+    ld (#0039),hl
+    ei
+    ret
+"
+    },
+    Routine {
+        name: "wait_interrupt",
+        firmware: false,
+        needs: &[],
+        source: "\
+wait_interrupt:
+    halt
+    ret
+"
+    },
+    Routine {
+        name: "disable_interrupts",
+        firmware: false,
+        needs: &[],
+        source: "\
+disable_interrupts:
+    di
+    ret
+"
+    },
+    Routine {
+        name: "enable_interrupts",
+        firmware: false,
+        needs: &[],
+        source: "\
+enable_interrupts:
+    ei
+    ret
+"
+    },
+    Routine {
+        name: "__rt_set_bank",
+        firmware: false,
+        needs: &[],
+        source: "\
+; connects the bank a to #4000-#7fff. a = the previous one
+__rt_set_bank:
+    ld c,a
+    ld a,(__rt_bank)
+    push af
+    ld a,c
+    ld (__rt_bank),a
+    ld b,#7f
+    out (c),c
+    pop af
+    ret
+__rt_bank: db #c0
+"
+    },
+    Routine {
+        name: "set_bank",
+        firmware: false,
+        needs: &["__rt_set_bank"],
+        source: "set_bank equ __rt_set_bank\n"
+    },
+    Routine {
+        name: "__rt_amsdos",
+        firmware: true,
+        needs: &[],
+        source: "\
+; A program started by RUN\" does not have AMSDOS any more, and the routines for the
+; files are those of the tape: initialise it, and stay on the same drive
+__rt_amsdos:
+    ld a,(#bc77) ; CAS_IN_OPEN
+    cp #df ; rst 3: it is in a ROM
+    ret z
+    ld hl,(#be7d)
+    ld a,(hl)
+    push af
+    ld c,7
+    ld de,#0040
+    ld hl,#abff
+    call #bcce ; KL_INIT_BACK
+    pop bc
+    ld a,(#bc77)
+    cp #df
+    ret nz
+    ld a,b
+    cp 2
+    ret nc
+    ld hl,(#be7d)
+    ld (hl),a
+    ret
+"
+    },
+    Routine {
+        name: "__rt_file_name",
+        firmware: true,
+        needs: &["__rt_amsdos"],
+        source: "\
+; hl = a name that ends by 0, b = its length
+__rt_file_name:
+    push hl
+    call __rt_amsdos
+    pop hl
+    push hl
+    ld b,#ff
+.loop:
+    ld a,(hl)
+    inc hl
+    inc b
+    or a
+    jr nz,.loop
+    pop hl
+    ret
+"
+    },
+    Routine {
+        name: "__rt_load",
+        firmware: true,
+        needs: &["__rt_file_name"],
+        source: "\
+; the file hl goes to de. hl = its size, or 0 when it cannot be read
+__rt_load:
+    push de
+    call __rt_file_name
+    pop de
+    push de
+    call #bc77 ; CAS_IN_OPEN
+    pop hl
+    jr nc,.failed
+    cp #16 ; no header: its size is not known
+    jr z,.failed
+    push bc
+    call #bc83 ; CAS_IN_DIRECT
+    pop hl
+    jr nc,.failed
+    push hl
+    call #bc7a ; CAS_IN_CLOSE
+    pop hl
+    ret
+.failed:
+    call #bc7d ; CAS_IN_ABANDON
+    ld hl,0
+    ret
+"
+    },
+    Routine {
+        name: "load_file",
+        firmware: true,
+        needs: &["__rt_load"],
+        source: "load_file equ __rt_load\n"
+    },
+    Routine {
+        name: "save_file",
+        firmware: true,
+        needs: &["__rt_file_name"],
+        source: "\
+; bc bytes from de go to the file hl. a = 1, or 0 when it is not possible
+save_file:
+    push bc
+    push de
+    call __rt_file_name
+    pop de
+    push de
+    call #bc8c ; CAS_OUT_OPEN
+    pop hl
+    pop de
+    jr nc,.failed
+    ld bc,0
+    ld a,2 ; binary
+    call #bc98 ; CAS_OUT_DIRECT
+    jr nc,.failed
+    call #bc8f ; CAS_OUT_CLOSE
+    jr nc,.failed
+    ld a,1
+    ret
+.failed:
+    call #bc92 ; CAS_OUT_ABANDON
+    xor a
+    ret
+"
+    },
+    Routine {
+        name: "__rt_missing",
+        firmware: true,
+        needs: &["__rt_putchar"],
+        source: "\
+; a file of the program cannot be read
+__rt_missing:
+    ld hl,.text
+.loop:
+    ld a,(hl)
+    inc hl
+    or a
+    jr z,$
+    push hl
+    call __rt_putchar
+    pop hl
+    jr .loop
+.text: db \"A file of this program is missing\", 0
+"
+    },
+    Routine {
         name: "wait_vsync",
+        firmware: false,
         needs: &[],
         source: "\
 ; waits for the next vertical synchronisation, with or without the firmware
@@ -327,6 +569,7 @@ wait_vsync:
     },
     Routine {
         name: "memcpy",
+        firmware: false,
         needs: &[],
         source: "\
 ; bc bytes from de to hl
@@ -343,6 +586,7 @@ memcpy:
     },
     Routine {
         name: "memset",
+        firmware: false,
         needs: &[],
         source: "\
 ; bc bytes at hl receive a

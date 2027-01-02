@@ -1,0 +1,9 @@
+- tgt: mixed.sna
+  dep: main.c raster.asm
+  help: Build the snapshot
+  cmd: cpcc main.c -o mixed.sna
+
+- tgt: mixed.dsk
+  dep: main.c raster.asm
+  help: Build the disc, for RUN"MIXED
+  cmd: cpcc main.c -o mixed.dsk

@@ -118,7 +118,7 @@ extern void raster_line(u8 ink __reg(a)) __clobbers(bc) __nops(11);
 
 From assembly, C names are themselves: `counter`, `draw`, `draw.x` for a local,
 `file__name` for a `static`. A name BASM reserves (`a`, `next`, `print`...) gets the
-prefix `c_`.
+prefix `user_`.
 
 ## 6. Who owns the machine
 
@@ -145,8 +145,8 @@ void main(void) {              // starts with the firmware
 * Jumping out of a `__bare_metal` block (`return`, `goto`, outer `break`) is an
   error.
 
-Loading and saving (M2) go through hooks, `__hook_load` and so on, given by AMSDOS or
-by your own loader. A missing hook is a build error. A program started by `RUN"` also
+Loading and saving are two functions, `load_file` and `save_file`, given by AMSDOS or,
+with `-D OWN_LOADER`, by your own loader. A missing one is a build error. A program started by `RUN"` also
 has to initialise AMSDOS again (`KL_INIT_BACK`).
 
 ## 7. Code generation
@@ -181,9 +181,9 @@ of `cpclib-z80flow`.
 
 ## 9. Milestones
 
-* **M1, mixed program** (this one): print with the firmware, run a hand-written
+* **M1, mixed program** (done): print with the firmware, run a hand-written
   raster, come back, print again. The four crates, the `cpcc` command, SNA and DSK.
-* **M2, files and demo needs**: load/save hooks with AMSDOS, `bndbuild` task, `__bank`
+* **M2, files and demo needs** (done): load/save hooks with AMSDOS, `bndbuild` task, `__bank`
   and `__align`, interrupt handlers in C, struct assignment.
 * **M3, speed**: register allocation, inlining, `long`, use of `__clobbers`. Inlining is
   done on the IR: all the files are compiled together and variables are static, so a
@@ -199,5 +199,5 @@ of `cpclib-z80flow`.
 |---|---|
 | Slow code for the inner loops | They are written in assembly; M3 |
 | A peephole rule breaks the code | Execution tests with and without it, `--no-opt` |
-| Static locals and interrupts | A function used by both an interrupt and the main program is to be refused (M2) |
+| Static locals and interrupts | A function used by both an interrupt and the main program is refused |
 | The firmware after bare metal | bemu test; the CRTC and the inks are documented as yours to restore |

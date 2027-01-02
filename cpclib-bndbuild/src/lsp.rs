@@ -473,6 +473,12 @@ pub const TASK_TYPES: &[TaskType] = &[
         example: "asmfmt -i main.asm"
     },
     TaskType {
+        names: CPCC_CMDS,
+        description: "Compile C files to a snapshot, a disc, a binary or a BASM source",
+        synopsis: "cpcc [OPTIONS] --output <OUTPUT> <INPUTS>...",
+        example: "cpcc game.c music.c -o game.sna"
+    },
+    TaskType {
         names: BASMOPT_CMDS,
         description: "Detect (and optionally fix) suboptimal Z80 instruction sequences",
         synopsis: "basmopt [OPTIONS] <SOURCE>",
