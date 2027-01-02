@@ -682,11 +682,14 @@ impl Optimiser {
                 }
                 // over a jump
                 if let Some(Arg::If(condition)) = op.args.first()
-                    && let Some(Item::Op(other)) = self.items.get(i + 1)
+                    && let over = (i + 1..there)
+                        .find(|j| !matches!(self.items[*j], Item::Note(_)))
+                        .unwrap_or(i + 1)
+                    && let Some(Item::Op(other)) = self.items.get(over)
                     && other.op == "jp"
                     && other.args.len() == 1
                     && other.target().is_some()
-                    && first_op(i + 2) == there
+                    && first_op(over + 1) == there
                 {
                     let inverse = match *condition {
                         "z" => "nz",
@@ -696,7 +699,7 @@ impl Optimiser {
                     };
                     let new = Insn::new("jp", vec![Arg::If(inverse), other.args[0].clone()]);
                     changes.push((i, Some(new)));
-                    changes.push((i + 1, None));
+                    changes.push((over, None));
                 }
             }
             let mut done = vec![false; self.items.len()];
@@ -1377,6 +1380,73 @@ impl Window<'_> {
                 let new = Insn::new("ld", vec![second.args[0].clone(), first.args[1].clone()]);
                 return Some((2, vec![new]));
             }
+        }
+
+        // the order of the operands does not matter
+        if let (Some((kept, R8::A)), Some(third)) = (copy(first), op(2))
+            && second.op == "ld"
+            && r(second, 0) == Some(R8::A)
+            && let Some(other @ (Arg::R(_) | Arg::Imm(_) | Arg::Ind(Pair::HL))) = second.args.get(1)
+            && other.bits() & kept.bit() == 0
+            && matches!(third.op, "add" | "and" | "or" | "xor")
+            && third.args.last() == Some(&Arg::R(kept))
+            && dead(kept.bit(), 3)
+            // it is known to be 0, and the other value may be needed elsewhere
+            && *other != Arg::R(R8::A)
+        {
+            let mut new = third.clone();
+            *new.args.last_mut().unwrap() = other.clone();
+            return Some((3, vec![new]));
+        }
+
+        // `while (n--)`: the old value is tested, and `dec` on a pair leaves the flags
+        if let (Some(pair), Some(a), Some(b), Some(back), Some(high), Some(low)) = (
+            on_pair(first, "dec").or(on_pair(first, "inc")),
+            op(1),
+            op(2),
+            op(3),
+            op(4),
+            op(5)
+        ) && pair_copy(a, b) == Some((Pair::HL, pair))
+            && on_pair(back, if first.op == "dec" { "inc" } else { "dec" }) == Some(Pair::HL)
+            && copy(high) == Some((R8::A, R8(5)))
+            && low.op == "or"
+            && r(low, 0) == Some(R8(6))
+            && dead(H | L, 6)
+        {
+            return Some((
+                6,
+                vec![
+                    Insn::ld(R8::A, pair.high()),
+                    Insn::new("or", vec![pair.low().into()]),
+                    first.clone(),
+                ]
+            ));
+        }
+
+        // *p++ where p is in BC or DE
+        if let (Some(pair), Some(a), Some(b), Some(back), Some(access)) = (
+            on_pair(first, "dec").or(on_pair(first, "inc")),
+            op(1),
+            op(2),
+            op(3),
+            op(4)
+        ) && pair_copy(a, b) == Some((Pair::HL, pair))
+            && on_pair(back, if first.op == "dec" { "inc" } else { "dec" }) == Some(Pair::HL)
+            && dead(H | L, 5)
+            && access.op == "ld"
+            && matches!(
+                access.args.as_slice(),
+                [Arg::Ind(Pair::HL), Arg::R(R8::A)] | [Arg::R(R8::A), Arg::Ind(Pair::HL)]
+            )
+        {
+            let mut access = access.clone();
+            for arg in &mut access.args {
+                if *arg == Arg::Ind(Pair::HL) {
+                    *arg = Arg::Ind(pair);
+                }
+            }
+            return Some((5, vec![access, first.clone()]));
         }
 
         // a counter that is in a register

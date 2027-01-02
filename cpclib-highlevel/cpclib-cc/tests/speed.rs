@@ -208,3 +208,18 @@ void main(void) {
     assert!(!code.contains(&"xor 128"), "{code:#?}");
     assert!(function(&asm, "high").contains(&"cp 192"), "{asm}");
 }
+
+#[test]
+fn the_sequences_of_a_loop() {
+    let source = "
+u8 all(const u8 *p, u8 n) { u8 s = 0; do s ^= *p++; while (--n); return s; }
+void fill(u8 *p, unsigned n, u8 v) { while (n--) *p++ = v; }
+u8 (*volatile by_address)(const u8 *, u8) = all;
+void (*volatile pfill)(u8 *, unsigned, u8) = fill;
+u8 t[300];
+void main(void) { pfill(t, 299, 5); t[7] = 9; out(t[298]); out(t[299]); out(by_address(t, 9)); out(by_address(t, 10)); }";
+    assert_eq!(run(&format!("{OUT}{source}")).values, [5, 0, 9, 12]);
+    let asm = assembly(source);
+    let code = function(&asm, "all");
+    assert!(code.len() <= 11, "{code:#?}");
+}
