@@ -93,6 +93,16 @@ __rt_own_machine:
 "
     },
     Routine {
+        name: "__rt_call_hl",
+        firmware: false,
+        needs: &[],
+        source: "\
+; calls what is at hl
+__rt_call_hl:
+    jp (hl)
+"
+    },
+    Routine {
         name: "__rt_mul16",
         firmware: false,
         needs: &[],

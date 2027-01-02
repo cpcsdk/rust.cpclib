@@ -1454,6 +1454,10 @@ impl Generator<'_> {
                 let note = Some(name.to_string());
                 self.call_to(format!("#{at:04x}"), reads, writes).note = note;
             },
+            Callee::Ptr(_) if call.is_through_hl() => {
+                self.runtime.insert("__rt_call_hl");
+                self.call_to("__rt_call_hl", reads | machine::H | machine::L, ALL);
+            },
             Callee::Ptr(_) => {
                 // the address has been written in the instruction
                 self.calls_by_pointer += 1;
@@ -1535,7 +1539,16 @@ impl Generator<'_> {
 
         let mut pushed: Vec<(&Expr, Destination)> = Vec::new();
         let mut direct: Vec<(&Expr, Reg)> = Vec::new();
-        for (e, at) in &call.args {
+        let target = match &call.callee {
+            Callee::Ptr(target) => Some(&**target),
+            _ => None
+        };
+        let hl = (
+            ArgLoc::Reg(Reg::HL),
+            target.filter(|_| call.is_through_hl())
+        );
+        let args = call.args.iter().map(|(e, at)| (e, at));
+        for (e, at) in args.chain(hl.1.map(|target| (target, &hl.0))) {
             match at {
                 ArgLoc::Reg(reg) if e.as_const().is_some() || is_direct(e) => {
                     direct.push((e, *reg));
@@ -1543,7 +1556,7 @@ impl Generator<'_> {
                 _ => pushed.push((e, Destination::Arg(*at)))
             }
         }
-        if let Callee::Ptr(target) = &call.callee {
+        if let Some(target) = target.filter(|_| !call.is_through_hl()) {
             pushed.push((target, Destination::Target));
         }
         // the first one pushed is the last one popped: A has to be that one

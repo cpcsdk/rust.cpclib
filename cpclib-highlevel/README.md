@@ -83,7 +83,8 @@ __bare_metal {
 IX and IY are also saved when the function runs some assembly. The other registers
 (`AF'`, `BC'`, `DE'`, `HL'`) never are: C does not use them, your assembly may. As
 variables are static, a function used both by an interrupt and by the rest of the
-program is refused, when it has variables. What an assembly file calls by itself during
+program is refused, when it has variables or calls by pointer something that receives
+an argument in `hl`. What an assembly file calls by itself during
 an interrupt is not seen.
 
 ## Files

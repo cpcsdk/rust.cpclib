@@ -1,7 +1,7 @@
 //! Programs the code generator or the optimiser got wrong, one test for each
 
 mod common;
-use common::{PRELUDE, compile, error, run_files, values, with_stack};
+use common::{PRELUDE, compile, error, execute_with, run_files, values, with_stack};
 
 /// The assembly source of a program, optimised
 fn assembly(source: &str) -> String {
@@ -104,19 +104,49 @@ fn a_volatile_second_operand_is_read() {
     }
 }
 
-/// The address of a call by pointer is written in the instruction
+/// The address of a call by pointer is written in the instruction when HL is an argument:
+/// an interrupt would change it
 #[test]
-fn a_call_by_pointer_shared_with_an_interrupt() {
-    let message = error(
-        "#include <cpc/hardware.h>
-volatile u8 a, state; void first(void) { a = 1; } void second(void) { a = 2; }
-void (*volatile steps[2])(void) = {first, second};
-void step(void) { a = a + 1; a = a + 2; a = a + 3; a = a + 4; a = a + 5; a = a + 6; steps[state](); }
-__interrupt void tick(void) { step(); }
-void main(void) { __bare_metal { set_interrupt(tick); step(); step(); } }"
-    );
+fn calls_by_pointer_shared_with_an_interrupt() {
+    let source = |functions: &str, types: &str, arguments: &str| {
+        format!(
+            "#include <cpc/hardware.h>
+volatile u16 a, b, in_tick; volatile u8 state;
+{functions}
+void (*volatile steps[2])({types}) = {{first, second}};
+void step(void) {{ a = a + 1; a = a - 1; a = a + 2; a = a - 2; a = a + 3; a = a - 3; steps[state]({arguments}); }}
+__interrupt void tick(void) {{ in_tick = in_tick + 1; state = 1; step(); state = 0; }}
+void main(void) {{ __bare_metal {{
+    set_interrupt(tick); for (u16 i = 0; i < 300; i++) steps[0]({arguments}); step(); disable_interrupts();
+}} out(b == in_tick); }}"
+        )
+    };
+    let message = error(&source(
+        "extern void first(u16 x), second(u16 x);",
+        "u16 x",
+        "1"
+    ));
     assert!(
         message.contains("`step` is used by the interrupt"),
         "{message}"
     );
+    let source = format!(
+        "{PRELUDE}{}",
+        source(
+            "void first(void) { a = a + 1; } void second(void) { b = b + 1; }",
+            "void",
+            ""
+        )
+    );
+    with_stack(move || {
+        for optimise in [false, true] {
+            let (code, asm) =
+                compile(&[("t.c", &source)], optimise, true).unwrap_or_else(|e| panic!("{e}"));
+            for period in [97, 211, 503] {
+                let values = execute_with(&code, Some(period)).values;
+                assert_eq!(values[0], 1, "{asm}");
+            }
+            assert!(!optimise || asm.contains("jp (hl)"), "{asm}");
+        }
+    });
 }

@@ -1126,6 +1126,9 @@ impl Optimiser {
                 continue;
             }
             call.op = "jp";
+            if call.args[0] == Arg::Imm("__rt_call_hl".into()) {
+                call.args[0] = Arg::Ind(Pair::HL);
+            }
             self.items[i] = Item::Note(String::new());
         }
         self.items

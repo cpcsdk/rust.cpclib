@@ -181,6 +181,18 @@ pub struct Call {
     pub clobbers: Option<Vec<Reg>>
 }
 
+impl Call {
+    /// A call by pointer whose address goes in HL, as no argument is there. Otherwise,
+    /// the address is written in the instruction, which an interrupt could do too.
+    pub fn is_through_hl(&self) -> bool {
+        matches!(self.callee, Callee::Ptr(_))
+            && !self
+                .args
+                .iter()
+                .any(|(_, at)| matches!(at, ArgLoc::Reg(reg) if reg.overlaps(Reg::HL)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expr {
     pub width: Width,
