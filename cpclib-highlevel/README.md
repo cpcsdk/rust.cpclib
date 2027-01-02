@@ -138,6 +138,8 @@ compiler does not analyse it: any C name it contains counts as used.
 
 ## What is computed while compiling
 
+`_Static_assert(sizeof map == 512, "two pages");` verifies a constant.
+
 Constant expressions, conditions, and the calls of a C function whose arguments are
 known, when it only uses its own variables: `line_address(10)` costs nothing. A call
 without result is never removed, as it may be there to wait.

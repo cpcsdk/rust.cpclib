@@ -345,3 +345,26 @@ fn an_undefined_variable_is_shown_in_c() {
         "{message}"
     );
 }
+
+#[test]
+fn static_assertions() {
+    assert_eq!(
+        values(
+            "u8 map[512]; _Static_assert(sizeof map == 512, \"two \" \"pages\"); _Static_assert(1);",
+            "_Static_assert(-1 < 0); int x = {5,}; out(x);"
+        ),
+        [5]
+    );
+    for (source, expected) in [
+        (
+            "_Static_assert(sizeof(int) == 4, \"int has 32 bits\");",
+            "int has 32 bits"
+        ),
+        ("u8 x; _Static_assert(x);", "a constant is expected"),
+        ("_Static_assert(0);", "this is false"),
+        ("_Static_assert(0, 1);", "a message is expected")
+    ] {
+        let message = error(&format!("{source} void main(void) {{ }}"));
+        assert!(message.contains(expected), "{source}: {message}");
+    }
+}

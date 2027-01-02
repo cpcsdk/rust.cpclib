@@ -1156,8 +1156,31 @@ impl<'a> Parser<'a> {
         Ok(ty)
     }
 
+    /// `_Static_assert(sizeof map == 512, "two pages");`
+    fn static_assert(&mut self) -> Result<bool> {
+        if !self.take("_Static_assert") {
+            return Ok(false);
+        }
+        self.expect("(")?;
+        let loc = self.loc();
+        let value = self.constant_expression()?;
+        let mut message = "this is false".to_owned();
+        if self.take(",") {
+            if self.peek().kind != Kind::Str {
+                return self.error("a message is expected");
+            }
+            message = String::from_utf8_lossy(&self.string()?).into_owned();
+        }
+        self.expect(")")?;
+        self.expect(";")?;
+        if value == 0 {
+            return self.error_at(loc, message);
+        }
+        Ok(true)
+    }
+
     fn external_declaration(&mut self) -> Result<()> {
-        if self.take(";") {
+        if self.take(";") || self.static_assert()? {
             return Ok(());
         }
         let token = self.peek().clone();
@@ -1643,6 +1666,7 @@ impl<'a> Parser<'a> {
             let loc = self.loc();
             let value = self.assignment()?;
             if braces {
+                self.take(",");
                 self.expect("}")?;
             }
             let value = self.convert(value, &ty, loc)?;
@@ -2049,7 +2073,7 @@ impl Parser<'_> {
             if is_declaration {
                 self.local_declarations()?;
             }
-            else {
+            else if !self.static_assert()? {
                 self.statement()?;
             }
         }
@@ -3536,6 +3560,7 @@ fn is_keyword(name: &str) -> bool {
             | "volatile"
             | "while"
             | "_Bool"
+            | "_Static_assert"
             | "__at"
             | "__align"
             | "__bank"
